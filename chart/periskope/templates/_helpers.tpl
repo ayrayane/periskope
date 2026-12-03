@@ -59,3 +59,14 @@ env:
 {{- define "periskope.anyFixes" -}}
 {{- range .Values.instances }}{{ if .fixes }}true{{ end }}{{ end -}}
 {{- end }}
+
+{{- /* Labels of every pod: the chart's own labels plus .Values.podLabels. An empty value drops a label, so a values file
+can turn off one that a shared file set. The chart's own labels stay: selectors and network policies rely on them. */ -}}
+{{- define "periskope.podLabels" -}}
+{{- $labels := dict }}
+{{- range $k, $v := .root.Values.podLabels }}
+{{- if hasKey $.labels $k }}{{ fail (printf "podLabels.%s: the chart sets this label itself, its selectors and network policies rely on it" $k) }}{{ end }}
+{{- if not (or (kindIs "invalid" $v) (eq (toString $v) "")) }}{{ $_ := set $labels $k (toString $v) }}{{ end }}
+{{- end }}
+{{- toYaml (merge $labels .labels) }}
+{{- end }}

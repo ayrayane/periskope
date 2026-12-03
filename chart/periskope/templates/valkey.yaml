@@ -6,7 +6,9 @@ spec:
   replicas: 1
   selector: { matchLabels: { app: periskope-valkey } }
   template:
-    metadata: { labels: { app: periskope-valkey } }
+    metadata:
+      labels:
+        {{- include "periskope.podLabels" (dict "root" . "labels" (dict "app" "periskope-valkey")) | nindent 8 }}
     spec:
       securityContext: { runAsNonRoot: true, runAsUser: 999, seccompProfile: { type: RuntimeDefault } }
       automountServiceAccountToken: false

@@ -14,7 +14,9 @@ spec:
   backoffLimit: 20
   ttlSecondsAfterFinished: 86400
   template:
-    metadata: { labels: { app: periskope-migrate } }
+    metadata:
+      labels:
+        {{- include "periskope.podLabels" (dict "root" . "labels" (dict "app" "periskope-migrate")) | nindent 8 }}
     spec:
       restartPolicy: OnFailure
       {{- include "periskope.pod" . | nindent 6 }}
