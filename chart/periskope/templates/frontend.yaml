@@ -6,7 +6,8 @@ spec:
   selector: { matchLabels: { app: periskope-frontend } }
   template:
     metadata:
-      labels: { app: periskope-frontend }
+      labels:
+        {{- include "periskope.podLabels" (dict "root" . "labels" (dict "app" "periskope-frontend")) | nindent 8 }}
       annotations: { checksum/config: {{ include (print $.Template.BasePath "/config.yaml") . | sha256sum }} }
     spec:
       securityContext: { runAsNonRoot: true, runAsUser: 101, seccompProfile: { type: RuntimeDefault } }

@@ -7,7 +7,8 @@ spec:
   selector: { matchLabels: { app: periskope-collector, instance: {{ .slug }} } }
   template:
     metadata:
-      labels: { app: periskope-collector, instance: {{ .slug }} }
+      labels:
+        {{- include "periskope.podLabels" (dict "root" $ "labels" (dict "app" "periskope-collector" "instance" .slug)) | nindent 8 }}
       annotations: { checksum/config: {{ include (print $.Template.BasePath "/config.yaml") $ | sha256sum }} }
     spec:
       {{- include "periskope.pod" $ | nindent 6 }}

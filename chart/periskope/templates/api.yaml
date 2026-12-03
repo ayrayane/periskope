@@ -6,7 +6,8 @@ spec:
   selector: { matchLabels: { app: periskope-api } }
   template:
     metadata:
-      labels: { app: periskope-api }
+      labels:
+        {{- include "periskope.podLabels" (dict "root" . "labels" (dict "app" "periskope-api")) | nindent 8 }}
       annotations: { checksum/config: {{ include (print $.Template.BasePath "/config.yaml") . | sha256sum }} }
     spec:
       {{- include "periskope.pod" . | nindent 6 }}

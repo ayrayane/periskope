@@ -1,0 +1,10 @@
+suite: extra pod labels cannot replace the chart's own
+templates: [api.yaml]
+set:
+  host: periskope.test
+  instances: [{ slug: gl-prod, name: Prod, url: https://gl-prod.test }]
+  podLabels: { app: other }
+tests:
+  - it: refuses to replace a label the selectors rely on
+    asserts:
+      - failedTemplate: { errorPattern: "podLabels.app: the chart sets this label itself" }

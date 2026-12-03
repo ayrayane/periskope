@@ -27,6 +27,7 @@ image:
   pullSecret: ""                  # also used for valkey and postgres
 
 host: periskope.example.com
+podLabels: {}                     # extra labels on every pod (team, cost centre, the label a NetworkPolicy lets out to GitLab); "" drops one a shared file set
 # Score-drop alerts: name of a Secret holding the webhook in key `url` (Mattermost incoming webhook or any JSON endpoint). Empty: no alerts.
 alerts:
   secret: ""

@@ -1,0 +1,20 @@
+suite: extra pod labels
+templates: [api.yaml, collectors.yaml, frontend.yaml, migrate.yaml, scheduler.yaml, valkey.yaml, config.yaml]
+set:
+  host: periskope.test
+  instances: [{ slug: gl-prod, name: Prod, url: https://gl-prod.test }]
+  podLabels: { team: securite, egress-gitlab: "true", unset: "" }
+tests:
+  - it: puts them on every pod, next to the chart's own, and drops an empty one
+    templates: [api.yaml, collectors.yaml, frontend.yaml, migrate.yaml, scheduler.yaml, valkey.yaml]
+    documentIndex: 0
+    asserts:
+      - equal: { path: spec.template.metadata.labels.team, value: securite }
+      - equal: { path: spec.template.metadata.labels.egress-gitlab, value: "true" }
+      - notExists: { path: spec.template.metadata.labels.unset }
+      - exists: { path: spec.template.metadata.labels.app }
+  - it: never touches a selector, which an upgrade cannot change
+    template: collectors.yaml
+    documentIndex: 0
+    asserts:
+      - equal: { path: spec.selector.matchLabels, value: { app: periskope-collector, instance: gl-prod } }
