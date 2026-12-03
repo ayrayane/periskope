@@ -4,7 +4,7 @@ import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-qu
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, DEMO, DtWork, ProjectRow, Summary } from "../api";
+import { api, DEMO, DtWork, meQuery, ProjectRow, Summary } from "../api";
 import GroupNav, { ScopeCrumbs, useScopeData } from "../components/GroupNav";
 import { Help } from "../components/Help";
 import { ENVS, EnvFilter, ExportBar, HeatmapCard, scopeQuery, TrendCard } from "../components/Pilot";
@@ -105,7 +105,11 @@ export default function Portfolio() {
       <span className="kpi-label">{label}<span className="kpi-sub">{sub}</span></span>
     </Link>
   );
-  const nothing = s?.total === 0 && <p className="empty">{env ? "Aucun projet dans cet environnement." : "Aucun projet dans votre périmètre. Vous voyez les projets dont vous êtes membre dans GitLab."}</p>;
+  // Rights still being read (the banner says so): an empty list is not yet « nothing in your scope ».
+  const me = useQuery(meQuery);
+  const reading = !!me.data?.pending?.length && !me.data.reads_all;
+  const READING = "Vos droits GitLab sont encore en lecture : vos projets apparaîtront ici d'eux-mêmes.";
+  const nothing = s?.total === 0 && <p className="empty">{reading ? READING : env ? "Aucun projet dans cet environnement." : "Aucun projet dans votre périmètre. Vous voyez les projets dont vous êtes membre dans GitLab."}</p>;
 
   const mesure = (
     <>
@@ -228,7 +232,7 @@ export default function Portfolio() {
       {projects.isSuccess && rows.length === 0 && (
         <p className="empty">{env && env !== "none"
           ? `Aucun projet ne correspond avec le topic « ${env} ». Les topics GitLab sont relus à chaque synchronisation.`
-          : "Aucun projet dans votre périmètre ne correspond. Vous voyez les projets dont vous êtes membre dans GitLab."}</p>
+          : reading ? READING : "Aucun projet dans votre périmètre ne correspond. Vous voyez les projets dont vous êtes membre dans GitLab."}</p>
       )}
 
       {rows.length > 0 && <div className="table" role="table" aria-label="Projets" aria-rowcount={rows.length + 1}>

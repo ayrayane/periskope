@@ -215,6 +215,7 @@ def test_every_sort_pages_to_the_end(client, db):
 
 def test_rights_still_being_read_are_said_then_served(client, monkeypatch):
     """A first sign-in: until the collector has written the memberships, the API says which instances are still read."""
+    import asyncio
     import json
 
     import redis
@@ -234,12 +235,23 @@ def test_rights_still_being_read_are_said_then_served(client, monkeypatch):
     monkeypatch.setitem(api.state, "verifier", Keycloak())
     monkeypatch.setattr(auth, "MEMBERSHIP_WAIT_S", 0.2)
     valkey = redis.Redis.from_url(os.environ["PERISKOPE_VALKEY_URL"])
+
+    async def last_login():
+        pool = await connect(os.environ["PERISKOPE_DATABASE_URL"])
+        try:
+            return await pool.fetchval("SELECT last_login FROM users WHERE sub = $1", sub)
+        finally:
+            await pool.close()
+
     try:
         me = client.get("/api/v1/me").json()
         assert me["pending"] == ["gl"] and me["namespaces"] == []
+        signed_in = asyncio.run(last_login())
         # Nothing is shown meanwhile, and that incomplete scope is not kept for the next call.
         assert client.get("/api/v1/projects").json()["items"] == []
         assert not [k for k in api.state.get("viewers", {}) if k[0] == sub]
+        # Asked again while waiting, the sign-in is not written again.
+        assert asyncio.run(last_login()) == signed_in
         # The collector's answer, as resolve_memberships writes it.
         valkey.set(f"members:{sub}:gl", json.dumps({"groups": ["team-a"], "projects": []}), ex=900)
         me = client.get("/api/v1/me").json()

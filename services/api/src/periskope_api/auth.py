@@ -86,7 +86,9 @@ async def viewer(db: asyncpg.Pool, arq: ArqRedis, verifier: Verifier, claims: di
     role = verifier.role(claims)
     await db.execute(
         "INSERT INTO users (sub, username, email, roles, groups, last_login) VALUES ($1, $2, $3, $4, $5, now())"
-        " ON CONFLICT (sub) DO UPDATE SET username = $2, email = $3, roles = $4, groups = $5, last_login = now()",
+        " ON CONFLICT (sub) DO UPDATE SET username = $2, email = $3, roles = $4, groups = $5, last_login = now()"
+        # While rights are still being read the page asks every second: the sign-in is written again only when it changed or is a minute old.
+        " WHERE users.last_login < now() - interval '1 minute' OR (users.username, users.email, users.roles, users.groups) IS DISTINCT FROM ($2, $3, $4, $5)",
         sub, username, email, [role], claims.get("groups", []),
     )
     if role == "admin":
