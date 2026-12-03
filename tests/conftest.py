@@ -30,3 +30,19 @@ def database_url():
                    env={**os.environ, "PERISKOPE_DATABASE_URL": url}, check=True, capture_output=True)
     yield url
     asyncio.run(admin(f"DROP DATABASE {name} WITH (FORCE)"))
+
+
+@pytest.fixture(autouse=True)
+def fake_gitlab_clock(monkeypatch):
+    """The fake GitLab's data is dated: analyses judge it at its own NOW, not at today's date, or it ages out after 30 days."""
+    from datetime import datetime
+
+    from fake_gitlab import NOW
+    from periskope_checks import context
+
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW
+
+    monkeypatch.setattr(context, "datetime", Frozen)

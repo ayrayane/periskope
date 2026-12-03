@@ -381,9 +381,13 @@ def test_admin_routes(client):
 
     # A bulk decision writes many rows at the same instant: paging one row at a time still serves each of them once.
     async def bulk():
+        from datetime import UTC, datetime
+
         pool = await connect(os.environ["PERISKOPE_DATABASE_URL"])
-        await pool.executemany("INSERT INTO audit_log (at, actor, action, target) VALUES ('2026-11-02 10:00:00+00', 'root', 'page.test', $1)",
-                               [(f"organisation/check:c{i}",) for i in range(3)])
+        # The audit partitions start at the current month: the same instant, taken now.
+        at = datetime.now(UTC).replace(microsecond=0)
+        await pool.executemany("INSERT INTO audit_log (at, actor, action, target) VALUES ($1, 'root', 'page.test', $2)",
+                               [(at, f"organisation/check:c{i}") for i in range(3)])
         await pool.close()
     asyncio.run(bulk())
     seen, cursor = [], {}
