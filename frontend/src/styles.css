@@ -116,7 +116,6 @@ th { font-size: 0.85rem; color: var(--muted); }
 .bulk { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 14px; margin-bottom: 12px; background: var(--surface); border: 1px solid var(--accent); border-radius: var(--radius); position: sticky; top: 0; z-index: 1; }
 .bulk input { padding: 6px 8px; border: 1px solid var(--field-line); border-radius: var(--radius); background: var(--bg); color: var(--ink); font: inherit; }
 .bulk button:not(.primary) { background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 14px; }
-.chip select { background: transparent; color: inherit; border: 0; font: inherit; }
 .diff h3 { font-size: 0.95rem; margin: 12px 0 4px; }
 .diff h3.lost { color: var(--fail); }
 .diff h3.gained { color: var(--pass); }
@@ -153,7 +152,7 @@ button.secondary:hover { border-color: var(--accent); }
 code, .mono { overflow-wrap: anywhere; }
 .score strong, .row > [role="cell"]:nth-child(4), td:has(> a[href^="/r/"]) { font-variant-numeric: tabular-nums; }
 button, .chip, a { touch-action: manipulation; }
-.chip, .chip input, .chip select, input[type="checkbox"] { cursor: pointer; }
+.chip, .chip input, input[type="checkbox"] { cursor: pointer; }
 input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
 button, .chip, .tabs button, .row, a { transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease; }
 button.primary:hover:not(:disabled) { filter: brightness(1.08); }
@@ -704,3 +703,27 @@ button.sort { text-transform: inherit; letter-spacing: inherit; font-size: inher
 .dim-list .gap-bar { grid-column: 2; grid-row: 2; height: 6px; }
 .dim-list .gap-pct { grid-column: 3; grid-row: 1 / 3; }
 @media (max-width: 720px) { .gaps .gap-list { grid-template-columns: 1fr; } .fam-filter button { font-size: 0.8rem; } }
+
+/* Filter dropdowns: a pill that opens a short list, with a soft drop-in. */
+.select { position: relative; display: inline-flex; }
+.select > .chip { color: var(--ink); gap: 8px; }
+.select-label { color: var(--muted); }
+.select-value { font-weight: 600; white-space: nowrap; }
+.select-chevron { width: 12px; height: 12px; color: var(--muted); transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.select > .chip[aria-expanded="true"] { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.select > .chip[aria-expanded="true"] .select-chevron { transform: rotate(180deg); color: var(--accent); }
+.select [role="listbox"] { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; min-width: max(100%, 180px); max-height: 320px; overflow-y: auto;
+  margin: 0; padding: 6px; list-style: none; background: var(--card, var(--surface)); border-radius: 16px;
+  box-shadow: 0 0 0 1px var(--line), 0 14px 36px rgb(20 20 40 / 0.18); transform-origin: top left; animation: select-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.select [role="option"] { display: flex; align-items: center; gap: 8px; padding: 8px 12px 8px 8px; border-radius: 10px; font-size: 0.9rem; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease; }
+.select [role="option"].active { background: var(--accent-soft); }
+.select [role="option"][aria-selected="true"] { color: var(--accent); font-weight: 600; }
+.select-check { width: 14px; height: 14px; flex: none; opacity: 0; transform: scale(0.6); transition: opacity 120ms ease, transform 160ms ease; }
+.select [aria-selected="true"] .select-check { opacity: 1; transform: none; }
+.select [role="listbox"].end { left: auto; right: 0; transform-origin: top right; }
+@keyframes select-in { from { opacity: 0; transform: translateY(-6px) scale(0.97); } }
+@media (prefers-reduced-motion: reduce) {
+  .select [role="listbox"] { animation: none; }
+  .select-chevron, .select-check, .select [role="option"] { transition: none; }
+}

@@ -8,6 +8,7 @@ import { useScopeData } from "../components/GroupNav";
 import { EnvFilter, scopeQuery } from "../components/Pilot";
 import { Score, Skeleton } from "../components/status";
 import { Age, NOT_MEASURED, Priority, Response, RESPONSES, Severity, SevTag, span, urgent, VulnBar } from "../components/Vulns";
+import Select from "../components/Select";
 
 const SCANNER: Record<string, string> = {
   dependency_scanning: "Dépendances", container_scanning: "Image de conteneur", sast: "Code (SAST)", dast: "Application (DAST)",
@@ -91,20 +92,10 @@ export default function Vulnerabilities() {
           <span className="sr-only">{byProject ? "Rechercher un projet" : "Rechercher une CVE ou un titre"}</span>
           <input type="search" placeholder={byProject ? "Nom du projet" : "CVE ou titre"} value={search} onChange={(e) => setSearch(e.target.value)} />
         </label>
-        <label className="chip">
-          <span className="sr-only">Instance GitLab</span>
-          <select value={instance ?? ""} onChange={(e) => set({ instance: e.target.value || null, namespace: null, cve: null })}>
-            <option value="">Toutes les instances</option>
-            {instances.map((i) => <option key={i.slug} value={i.slug}>{i.name}</option>)}
-          </select>
-        </label>
+        <Select label="Instance GitLab" hideLabel value={instance ?? ""} onChange={(v) => set({ instance: v || null, namespace: null, cve: null })}
+          options={[["", "Toutes les instances"], ...instances.map((i) => [i.slug, i.name] as const)]} />
         {namespace && <button type="button" className="chip" onClick={() => set({ namespace: null, cve: null })} aria-label={`Retirer le filtre groupe ${namespace}`}>Groupe {namespace} ✕</button>}
-        {!byProject && <label className="chip">
-          <span className="sr-only">Sévérité</span>
-          <select value={severity} onChange={(e) => set({ severite: e.target.value || null })}>
-            {LEVELS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
-          </select>
-        </label>}
+        {!byProject && <Select label="Sévérité" hideLabel value={severity} onChange={(v) => set({ severite: v || null })} options={LEVELS} />}
       </form>}
 
       {(byCve || byProject) && summary.data && summary.data.total > 0 && <Coverage s={summary.data} bucket={bucket} onBucket={(b) => set({ couverture: b === bucket ? null : b })}
