@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { api, Check, meQuery, ScopeRow } from "../api";
 import { when } from "../components/status";
+import Select from "../components/Select";
 import { practice } from "../labels";
 
 type Where = { instance?: string; project?: string };
@@ -51,16 +52,10 @@ export function ScopeEditor({ where, canEdit }: { where: Where; canEdit: boolean
         <label className="search"><span className="sr-only">Filtrer</span>
           <input type="search" placeholder="Preuve ou activité" value={filter.q} onChange={(e) => setFilter({ ...filter, q: e.target.value })} />
         </label>
-        <label className="chip">Type
-          <select value={filter.target} onChange={(e) => setFilter({ ...filter, target: e.target.value })}>
-            <option value="all">tous</option><option value="check">preuves</option><option value="activity">activités</option>
-          </select>
-        </label>
-        <label className="chip">Décision
-          <select value={filter.decision} onChange={(e) => setFilter({ ...filter, decision: e.target.value })}>
-            <option value="all">toutes</option><option value="retained">retenues</option><option value="excluded">écartées</option>
-          </select>
-        </label>
+        <Select label="Type" value={filter.target} onChange={(target) => setFilter({ ...filter, target })}
+          options={[["all", "tous"], ["check", "preuves"], ["activity", "activités"]]} />
+        <Select label="Décision" value={filter.decision} onChange={(decision) => setFilter({ ...filter, decision })}
+          options={[["all", "toutes"], ["retained", "retenues"], ["excluded", "écartées"]]} />
       </form>
 
       {canEdit && selected.size > 0 && (
@@ -118,12 +113,8 @@ export default function ScopePage() {
     <section aria-labelledby="scope-title">
       <div className="page-head">
         <h1 id="scope-title" tabIndex={-1}>Cadrage</h1>
-        <label className="chip">Niveau
-          <select value={instance} onChange={(e) => setInstance(e.target.value)}>
-            <option value="">Organisation</option>
-            {instances.data?.map((i) => <option key={i.slug} value={i.slug}>Instance {i.name}</option>)}
-          </select>
-        </label>
+        <Select label="Niveau" value={instance} onChange={setInstance}
+          options={[["", "Organisation"], ...(instances.data ?? []).map((i) => [i.slug, `Instance ${i.name}`] as const)]} />
       </div>
       <p className="muted">Une preuve ou une activité écartée sort du score, de la couverture et de la feuille de route. La décision la plus précise l'emporte : projet, puis instance, puis organisation. Les analyses passées ne changent pas.</p>
       <ScopeEditor key={instance} where={{ instance: instance || undefined }} canEdit={!!me.data?.admin} />

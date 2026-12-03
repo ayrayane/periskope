@@ -4,6 +4,7 @@ import { FormEvent, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, projectUrl } from "../api";
 import { TRIGGER, when } from "../components/status";
+import Select from "../components/Select";
 
 interface Overview {
   instances: { slug: string; name: string; url: string; enterprise: boolean; space_dormant: boolean; last_sync_at: string | null; tracked: number;
@@ -204,12 +205,8 @@ function Audit() {
   return (
     <section className="group" aria-labelledby="a-audit">
       <h2 id="a-audit">Journal d'audit</h2>
-      <label className="chip">Action
-        <select value={action} onChange={(e) => setAction(e.target.value)}>
-          <option value="">toutes</option><option value="run">lancements</option><option value="scope">cadrage</option>
-          <option value="project">projets</option><option value="fix">corrections dans GitLab</option><option value="settings">réglages</option><option value="instance">instances</option>
-        </select>
-      </label>
+      <Select label="Action" value={action} onChange={setAction} options={[["", "toutes"], ["run", "lancements"], ["scope", "cadrage"],
+        ["project", "projets"], ["fix", "corrections dans GitLab"], ["settings", "réglages"], ["instance", "instances"]]} />
       {log.data && !rows.length ? <p className="muted">Aucune entrée.</p> : (
         <div className="table-scroll"><table aria-labelledby="a-audit">
           <thead><tr><th scope="col">Date</th><th scope="col">Auteur</th><th scope="col">Action</th><th scope="col">Cible</th><th scope="col">Détail</th></tr></thead>
