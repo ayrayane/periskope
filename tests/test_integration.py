@@ -297,6 +297,40 @@ async def test_sync_projects_applies_exclusions(db, tmp_path):
     assert rows[7][1] is False and rows[7][0] != "team-a/app"
 
 
+async def test_sync_follows_every_root_group(db, tmp_path):
+    import httpx
+    from periskope_clients.gitlab import GitLab
+    from periskope_collector.sync import sync_projects
+
+    roots = ["team-a"]
+    listings = {"team-a": [7], "new-root": [31], "sandbox": [32]}
+
+    def gitlab(request):
+        path = request.url.path.removeprefix("/api/v4")
+        if path == "/groups":
+            assert request.url.params["top_level_only"] == "true"
+            return httpx.Response(200, json=[{"full_path": r} for r in roots])
+        root = path.split("/")[2]
+        if root not in listings:
+            return httpx.Response(404)
+        return httpx.Response(200, json=[{"id": i, "path_with_namespace": f"{root}/p{i}", "namespace": {"full_path": root, "kind": "group"},
+                                          "default_branch": "main"} for i in listings[root]])
+
+    (tmp_path / "t").write_text("x")
+    gl = GitLab("https://gitlab.test", tmp_path / "t", transport=httpx.MockTransport(gitlab))
+    instance = INSTANCE.model_copy(update={"tracked_namespaces": ["*"], "excluded_namespaces": ["sandbox"]})
+    assert (await sync_projects(db, gl, instance))["seen"] == 1
+    # A root group created after the deployment: the next sync takes it, no values to edit. An excluded one is not even read.
+    roots += ["new-root", "sandbox"]
+    assert (await sync_projects(db, gl, instance))["seen"] == 2
+    assert await db.fetchval("SELECT enabled FROM projects WHERE path = 'new-root/p31'")
+    assert await db.fetchval("SELECT count(*) FROM projects WHERE path LIKE 'sandbox/%'") == 0
+    # Deleted between the listing and its read: skipped, and nothing is retired on its account.
+    roots.append("gone")
+    result = await sync_projects(db, gl, instance)
+    assert result["truncated"] and result["disabled"] == 0
+
+
 def test_scope_api(client, db, tmp_path):
     import asyncio
 

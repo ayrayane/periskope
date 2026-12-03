@@ -21,9 +21,13 @@ def exclusion(p: dict[str, Any], excluded_namespaces: list[str]) -> str | None:
         return "projet archivé"
     if not p.get("default_branch") or p.get("empty_repo"):
         return "projet vide"
-    if any(ns == e or ns.startswith(e + "/") for e in excluded_namespaces):
+    if under(ns, excluded_namespaces):
         return "namespace exclu"
     return None
+
+
+def under(ns: str, namespaces: list[str]) -> bool:
+    return any(ns == e or ns.startswith(e + "/") for e in namespaces)
 
 
 async def sync_projects(db: asyncpg.Pool, gl: GitLab, instance: Instance) -> dict[str, int]:
@@ -31,10 +35,24 @@ async def sync_projects(db: asyncpg.Pool, gl: GitLab, instance: Instance) -> dic
     seen: list[int] = []
     rows = []
     truncated = False
-    for root in instance.tracked_namespaces:
+    roots = [r for r in instance.tracked_namespaces if r != "*"]
+    found: set[str] = set()
+    if "*" in instance.tracked_namespaces:
+        # Every top-level group, listed again at each sync: a root group created after the deployment joins on its own.
+        groups = await gl.pages("/groups", top_level_only="true", all_available="true", max_pages=50)
+        if groups is None:
+            raise RuntimeError("liste des groupes racines illisible avec le jeton de service")
+        truncated |= groups[1]
+        found = {g["full_path"] for g in groups[0]} - set(roots)
+        roots += sorted(g for g in found if not under(g, instance.excluded_namespaces))
+    for root in roots:
         # Keyset pagination of 100, no per-project call: about ten calls for 1,000 projects.
         res = await gl.pages(f"/groups/{root.replace('/', '%2F')}/projects", include_subgroups="true", order_by="id",
                              sort="asc", pagination="keyset", max_pages=200)
+        if res is None and root in found:
+            # Deleted since it was listed: its projects are left as they are until the next sync.
+            truncated = True
+            continue
         if res is None:
             raise RuntimeError(f"groupe {root} illisible avec le jeton de service")
         truncated |= res[1]
