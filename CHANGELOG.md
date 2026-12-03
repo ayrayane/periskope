@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 1.7.1 — 2026-12-03
+
+- Chart: `podLabels`, extra labels on every pod (a team or cost-centre label, or the one a cluster NetworkPolicy requires to let a pod out to GitLab), set from the values instead of patching the rendered manifests at each upgrade. An empty value drops a label a shared values file set; the chart's own labels stay (selectors and network policies rely on them, a podLabels entry naming one is refused) and selectors are untouched.
+- Project sync: `trackedNamespaces: ["*"]` follows every top-level group of the instance, listed again at each sync, so a root group created after the deployment joins without editing the values (excluded namespaces still apply and are not read). A listed group deleted before its projects are read is skipped and retires nothing. Group create, rename and destroy system-hook events now queue a sync too: a renamed or deleted group moves or removes its projects without project events of their own.
+- Filter dropdowns (audit log, scope, vulnerabilities): a pill that opens an animated list with a check on the current choice, driven from the keyboard like a select, without motion under reduced-motion.
+- First sign-in: while rights are still being read, the empty dashboard says so instead of « Aucun projet »; `/me`, asked every second during that wait, no longer rewrites the user's row each time.
+- Tests: the fake GitLab's dated data is judged at its own date (two tests had broken as the calendar moved on).
+
+### Since 1.7.0, documentation
 
 - Delivered versions, contract only (no code change): for each brick chosen, the GitOps job merges the code SBOM from DT with the CycloneDX SBOM Trivy generates for the brick's OCI image in Harbor, and uploads the result back into the brick's DT project before building the delivered version. Periskope then sees the image's CVEs too, read once with the brick's VEX. Checked on DT 5.2.1 with an SBOM from Trivy 0.58.1 (CycloneDX 1.6); pulling from Harbor itself is not checked (no Harbor on the lab).
 
