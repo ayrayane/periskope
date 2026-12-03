@@ -309,6 +309,40 @@ async def test_sync_projects_applies_exclusions(db, tmp_path):
     assert rows[7][1] is False and rows[7][0] != "team-a/app"
 
 
+async def test_sync_follows_every_root_group(db, tmp_path):
+    import httpx
+    from periskope_clients.gitlab import GitLab
+    from periskope_collector.sync import sync_projects
+
+    roots = ["team-a"]
+    listings = {"team-a": [7], "new-root": [31], "sandbox": [32]}
+
+    def gitlab(request):
+        path = request.url.path.removeprefix("/api/v4")
+        if path == "/groups":
+            assert request.url.params["top_level_only"] == "true"
+            return httpx.Response(200, json=[{"full_path": r} for r in roots])
+        root = path.split("/")[2]
+        if root not in listings:
+            return httpx.Response(404)
+        return httpx.Response(200, json=[{"id": i, "path_with_namespace": f"{root}/p{i}", "namespace": {"full_path": root, "kind": "group"},
+                                          "default_branch": "main"} for i in listings[root]])
+
+    (tmp_path / "t").write_text("x")
+    gl = GitLab("https://gitlab.test", tmp_path / "t", transport=httpx.MockTransport(gitlab))
+    instance = INSTANCE.model_copy(update={"tracked_namespaces": ["*"], "excluded_namespaces": ["sandbox"]})
+    assert (await sync_projects(db, gl, instance))["seen"] == 1
+    # A root group created after the deployment: the next sync takes it, no values to edit. An excluded one is not even read.
+    roots += ["new-root", "sandbox"]
+    assert (await sync_projects(db, gl, instance))["seen"] == 2
+    assert await db.fetchval("SELECT enabled FROM projects WHERE path = 'new-root/p31'")
+    assert await db.fetchval("SELECT count(*) FROM projects WHERE path LIKE 'sandbox/%'") == 0
+    # Deleted between the listing and its read: skipped, and nothing is retired on its account.
+    roots.append("gone")
+    result = await sync_projects(db, gl, instance)
+    assert result["truncated"] and result["disabled"] == 0
+
+
 def test_scope_api(client, db, tmp_path):
     import asyncio
 
@@ -393,9 +427,13 @@ def test_admin_routes(client):
 
     # A bulk decision writes many rows at the same instant: paging one row at a time still serves each of them once.
     async def bulk():
+        from datetime import UTC, datetime
+
         pool = await connect(os.environ["PERISKOPE_DATABASE_URL"])
-        await pool.executemany("INSERT INTO audit_log (at, actor, action, target) VALUES ('2026-11-02 10:00:00+00', 'root', 'page.test', $1)",
-                               [(f"organisation/check:c{i}",) for i in range(3)])
+        # The audit partitions start at the current month: the same instant, taken now.
+        at = datetime.now(UTC).replace(microsecond=0)
+        await pool.executemany("INSERT INTO audit_log (at, actor, action, target) VALUES ($1, 'root', 'page.test', $2)",
+                               [(at, f"organisation/check:c{i}") for i in range(3)])
         await pool.close()
     asyncio.run(bulk())
     seen, cursor = [], {}

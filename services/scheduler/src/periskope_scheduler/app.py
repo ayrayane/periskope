@@ -28,7 +28,8 @@ TZ = ZoneInfo(env("TIMEZONE", "Europe/Paris"))
 QUIET = timedelta(minutes=10)
 LOCK_KEY, LOCK_TTL_S = "scheduler:lock", 60
 TASKS = {"vuln_feeds": "feeds_at", "sync_projects": "sync_at", "catch_up": "catch_up_at", "rollup_history": "rollup_at"}
-SYSTEM_EVENTS = {"project_create", "project_rename", "project_transfer", "project_destroy"}
+# A renamed or deleted group moves or removes its projects without a project event of their own.
+SYSTEM_EVENTS = {"project_create", "project_rename", "project_transfer", "project_destroy", "group_create", "group_rename", "group_destroy"}
 ALERTS_EVERY_S = 300
 DT_EVERY_S = 3600
 # A vulnerability source older than this no longer reports new CVEs (P6).

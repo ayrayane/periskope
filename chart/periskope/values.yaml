@@ -8,7 +8,7 @@ instances: []
 #    spaceDormant: false           # true: idle projects re-analysed weekly (7 days) or monthly (6 months), not nightly
 #    sonarUrl: https://sonar.example.com
 #    sonarTokenSecret: sonar-token-gl-prod  # key "token": a user token able to browse the projects
-#    trackedNamespaces: [platform]
+#    trackedNamespaces: [platform]   # ["*"]: every top-level group, a root group created later joins on its own
 #    excludedNamespaces: [platform/sandbox]
 #    # Without Crossplane: existing Secrets holding key "token" (read_api + read_repository, admin-wide read).
 #    tokenSecret: gitlab-token-gl-prod
