@@ -7,6 +7,7 @@
 - Filter dropdowns (audit log, scope, vulnerabilities): a pill that opens an animated list with a check on the current choice, driven from the keyboard like a select, without motion under reduced-motion.
 - First sign-in: while rights are still being read, the empty dashboard says so instead of « Aucun projet »; `/me`, asked every second during that wait, no longer rewrites the user's row each time.
 - Tests: the fake GitLab's dated data is judged at its own date (two tests had broken as the calendar moved on).
+- Frontend: react-router 7.18.7. Every 6.x has a high-severity open redirect and a ReDoS in route matching, and `npm audit` stopped the pipeline; the pages and links behave as before.
 
 ### Since 1.7.0, documentation
 
