@@ -68,7 +68,13 @@ async def resolve_memberships(ctx: dict[str, Any], sub: str, username: str, emai
     found = await memberships(ctx["gl"], username, email, match=env("IDENTITY_MATCH", "verified_email"),
                               ldap_only=env("GITLAB_LDAP_ONLY", "false") == "true")
     value = found or {"groups": [], "projects": []}
-    await ctx["redis"].set(f"members:{sub}:{ctx['instance'].slug}", json.dumps(value), ex=MEMBERSHIP_TTL_S)
+    slug = ctx["instance"].slug
+    await ctx["redis"].set(f"members:{sub}:{slug}", json.dumps(value), ex=MEMBERSHIP_TTL_S)
+    if found:
+        # GitLab's member events name the GitLab account: this index finds whose cached rights to drop (scheduler gitlab_hook).
+        index = f"members-of:{slug}:{found['username'].lower()}"
+        await ctx["redis"].sadd(index, sub)
+        await ctx["redis"].expire(index, MEMBERSHIP_TTL_S)
 
 
 async def list_branches(ctx: dict[str, Any], project_id: int) -> None:

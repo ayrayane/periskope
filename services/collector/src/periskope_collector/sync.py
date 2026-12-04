@@ -19,6 +19,9 @@ def exclusion(p: dict[str, Any], excluded_namespaces: list[str]) -> str | None:
         return "projet personnel"
     if p.get("archived"):
         return "projet archivé"
+    # Deleted with a delay: GitLab keeps it some days, renamed "-deletion_scheduled-<id>" when its group is the one going.
+    if p.get("marked_for_deletion_on") or p.get("marked_for_deletion_at") or "-deletion_scheduled-" in p["path_with_namespace"]:
+        return "suppression programmée dans GitLab"
     if not p.get("default_branch") or p.get("empty_repo"):
         return "projet vide"
     if under(ns, excluded_namespaces):
@@ -172,4 +175,5 @@ async def memberships(gl: GitLab, username: str, email: str | None, match: str =
     else:
         # shortcut: 2,000 groups and projects at most, the rest unseen (never wrongly shown); page further if anyone reaches it.
         log.warning("memberships_truncated", username=username)
-    return {"groups": sorted(groups), "projects": sorted(projects.items()), "maintains": sorted(maintained), "at": datetime.now(UTC).isoformat()}
+    return {"username": username, "groups": sorted(groups), "projects": sorted(projects.items()), "maintains": sorted(maintained),
+            "at": datetime.now(UTC).isoformat()}

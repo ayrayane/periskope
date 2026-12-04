@@ -29,6 +29,7 @@ from periskope_db import scope as scope_db
 from periskope_db import settings as hot
 from periskope_db.vulns import EPSS, FINDINGS, KEV, RESPONSES, overdue, rules
 from pydantic import BaseModel, Field
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from periskope_api import admin as admin_routes
 from periskope_api import dtrack as dt_routes
@@ -65,8 +66,9 @@ def problem(status: int, detail: Any) -> JSONResponse:
     return JSONResponse(body, status_code=status, media_type="application/problem+json")
 
 
-@app.exception_handler(HTTPException)
-async def http_error(_: Request, e: HTTPException) -> JSONResponse:
+# Starlette's: a route that does not exist answers in the same shape as a refused one.
+@app.exception_handler(StarletteHTTPException)
+async def http_error(_: Request, e: StarletteHTTPException) -> JSONResponse:
     return problem(e.status_code, e.detail)
 
 
@@ -754,9 +756,14 @@ async def cancel_run(run_id: int, me: Me) -> None:
 
 
 @api.get("/checks")
-async def checks(me: Me) -> list[dict]:
-    decisions = {r["target_id"]: dict(r) for r in await state["db"].fetch(
-        "SELECT target_id, decision, reason, author, updated_at FROM scope_decisions WHERE target = 'check' AND instance IS NULL")}
+async def checks(me: Me, instance: str | None = None, project: str | None = None) -> list[dict]:
+    """The catalogue with the decision in force: the organisation's, or for a project the most precise of its own, its instance's and the organisation's."""
+    pid = (await project_row(me, instance, project))["id"] if instance and project else None
+    rows = await state["db"].fetch(
+        "SELECT target_id, decision, reason, author, updated_at FROM scope_decisions WHERE target = 'check'"
+        " AND (instance IS NULL OR (instance = $1 AND (project_id IS NULL OR project_id = $2)))"
+        " ORDER BY project_id IS NOT NULL, instance IS NOT NULL", instance if pid else None, pid)
+    decisions = {r["target_id"]: dict(r) for r in rows}  # ascending precision: the most precise is written last
     return [{**c._asdict(), "scope": decisions.get(c.id), "fix": FIXES.get(c.id)} for c in CHECKS]
 
 
@@ -863,7 +870,7 @@ async def delete_scope(target_id: str, me: Me, target: Literal["check", "activit
         if before is None:
             raise HTTPException(404, "aucune décision à ce niveau")
         await conn.execute("INSERT INTO audit_log (actor, action, target, before) VALUES ($1, 'scope.delete', $2, $3)",
-                           me.username, f"{project or instance or 'organisation'}/{target}:{target_id}", before)
+                           me.username, f"{f'{instance}:{project}' if project else instance or 'organisation'}/{target}:{target_id}", before)
     await after_scope_change(instance, project_id)
 
 

@@ -30,6 +30,9 @@ LOCK_KEY, LOCK_TTL_S = "scheduler:lock", 60
 TASKS = {"vuln_feeds": "feeds_at", "sync_projects": "sync_at", "catch_up": "catch_up_at", "rollup_history": "rollup_at"}
 # A renamed or deleted group moves or removes its projects without a project event of their own.
 SYSTEM_EVENTS = {"project_create", "project_rename", "project_transfer", "project_destroy", "group_create", "group_rename", "group_destroy"}
+# A member added, removed or changed on a group (…_group) or a project (…_team): that person's next call reads GitLab again.
+MEMBER_EVENTS = {"user_add_to_group", "user_remove_from_group", "user_update_for_group",
+                 "user_add_to_team", "user_remove_from_team", "user_update_for_team"}
 ALERTS_EVERY_S = 300
 DT_EVERY_S = 3600
 # A vulnerability source older than this no longer reports new CVEs (P6).
@@ -54,6 +57,12 @@ async def lifespan(app: FastAPI):
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
+async def forget_all_members(arq: ArqRedis, instance: str) -> None:
+    keys = [k async for k in arq.scan_iter(f"members:*:{instance}")] + [k async for k in arq.scan_iter(f"members-of:{instance}:*")]
+    if keys:
+        await arq.delete(*keys)
+
+
 def webhook_secret(instance: str) -> str:
     return (secret(f"gitlab-webhook-{instance}") / "token").read_text().strip()
 
@@ -70,7 +79,16 @@ async def gitlab_hook(instance: str, request: Request, x_gitlab_token: str = Hea
     arq: ArqRedis = state["arq"]
     await arq.set(f"webhook:last:{instance}", int(datetime.now().timestamp()))
     name = event.get("event_name") or event.get("object_kind")
+    if name in MEMBER_EVENTS:
+        index = f"members-of:{instance}:{(event.get('user_username') or '').lower()}"
+        subs = await arq.smembers(index)
+        # shortcut: a membership read already running when the event lands writes the old rights back for 15 min; rare, re-read after it if seen.
+        await arq.delete(index, *(f"members:{s.decode()}:{instance}" for s in subs))
+        return {"forgot": len(subs)}
     if name in SYSTEM_EVENTS:
+        if name in ("group_rename", "group_destroy"):
+            # A path freed by a rename or a deletion can come back as another group: nobody keeps rights read under the old one.
+            await forget_all_members(arq, instance)
         await arq.enqueue_job("run_sync", _queue_name=queue(instance), _job_id=f"sync:{instance}", _defer_by=timedelta(minutes=2))
         return {"queued": "sync"}
     gitlab_id = (event.get("project") or {}).get("id") or event.get("project_id")

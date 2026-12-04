@@ -6,10 +6,11 @@ COPY . .
 RUN npm run build
 
 # config.json (Keycloak realm and client) is mounted by the chart over the default.
-FROM docker.io/nginxinc/nginx-unprivileged:1.30-alpine
-# OS patches published since the base image was built (the image scan blocks fixable criticals); then back to the unprivileged user.
-USER root
-RUN apk upgrade --no-cache
+# The official image: nginxinc/nginx-unprivileged stopped at 1.30.6 (October 2026) and missed nginx's own security releases.
+FROM docker.io/library/nginx:1.30-alpine
+# OS patches published since the base image was built (the image scan blocks fixable criticals). Then made unprivileged like the
+# chart runs it (uid 101, read-only root, /tmp and /var/cache/nginx mounted): pid file in /tmp, no user switch.
+RUN apk upgrade --no-cache && sed -i -e 's,^pid .*,pid /tmp/nginx.pid;,' -e '/^user /d' /etc/nginx/nginx.conf
 USER 101
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /src/dist /usr/share/nginx/html

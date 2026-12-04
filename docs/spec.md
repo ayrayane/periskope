@@ -207,19 +207,21 @@ Aucun mot de passe dans l'outil : l'authentification passe entièrement par le K
 
 **Flux.** Le frontend React fait un *Authorization Code + PKCE* sur le realm Keycloak, reçoit un jeton d'accès court et un jeton de rafraîchissement, et présente le jeton d'accès en `Authorization: Bearer` à l'API. L'API **ne crée pas de session** : il valide le jeton à chaque appel (signature contre le JWKS mis en cache 5 min, `iss`, `aud`, `exp`, `azp`). Un utilisateur inconnu est créé en base à la volée depuis les claims (`sub`, `preferred_username`, `email`, `groups`). Le `sub` est la clé, jamais le login — un login peut changer.
 
-**Trois rôles**, portés par les rôles ou groupes Keycloak et recopiés à chaque connexion :
+**Rôles.** Le rôle Keycloak (recopié à chaque connexion) ne décide que de l'administration ; lancer et cadrer suivent GitLab :
 
-| Rôle | Voit | Peut lancer une analyse | Peut cadrer le périmètre | Administre |
+| Qui | Voit | Peut lancer une analyse | Peut cadrer le périmètre | Administre |
 | --- | --- | --- | --- | --- |
-| `viewer` | son périmètre | non | non | non |
-| `maintainer` | son périmètre | sur ses projets | dérogation projet uniquement | non |
-| `admin` | tout | partout | organisation et projet | réglages, synchronisation, purge |
+| membre GitLab (Guest à Developer) | son périmètre | non | non | non |
+| Maintainer ou Owner GitLab du groupe ou du projet | son périmètre | sur ces projets | dérogation projet uniquement | non |
+| rôle Keycloak `admin` | tout | partout | organisation et projet | réglages, synchronisation, purge |
+
+Le rôle Keycloak `maintainer` ne donne plus le lancement (audit de sécurité de la v1) : un mainteneur Keycloak qui n'est que Developer dans GitLab est refusé.
 
 **Périmètre visible : l'appartenance GitLab fait foi.** Un utilisateur non-admin voit exactement les projets dont il est membre dans GitLab, sur chaque instance, directement ou par un groupe, quel que soit son rôle. Aucune table de correspondance à maintenir : qui voit un projet dans GitLab le voit dans Periskope, et perd l'accès le jour où il quitte le groupe.
 
 1. **Identification sur chaque instance.** Le `preferred_username` Keycloak est cherché dans les utilisateurs de l'instance (`/users?username=`), avec l'e-mail en repli si les noms diffèrent. Un utilisateur absent d'une instance n'y voit rien.
 2. **Appartenances, calculées par le collecteur.** L'API ne parle jamais à GitLab : c'est un job `resolve_memberships` du collecteur de l'instance qui, avec le jeton de service, récupère les appartenances de l'utilisateur (`/users/:id/memberships`), groupes et projets. Un groupe donne accès à tous les projets suivis sous son chemin.
-3. **Cache.** Le résultat — la liste des `(instance, namespace)` et `(instance, projet)` visibles — est gardé 15 minutes dans Valkey. L'API lit ce cache ; s'il manque ou a expiré, elle met le job en file en priorité haute et attend jusqu'à 2 secondes. Si le collecteur n'a pas répondu, l'API ne confond pas « pas encore lu » et « aucun droit » : `/me` nomme les instances dont les droits sont encore en lecture, et l'interface attend en l'affichant (« Lecture de vos droits GitLab ») puis s'ouvre d'elle-même ; après 15 secondes elle s'ouvre avec un bandeau et se recharge dès que les droits sont lus. Une entrée encore utilisée est relue avant d'expirer : une personne au travail ne retombe pas sur un cache vide. Un retrait de GitLab est effectif dans Periskope en 15 minutes au plus.
+3. **Cache.** Le résultat — la liste des `(instance, namespace)` et `(instance, projet)` visibles — est gardé 15 minutes dans Valkey. L'API lit ce cache ; s'il manque ou a expiré, elle met le job en file en priorité haute et attend jusqu'à 2 secondes. Si le collecteur n'a pas répondu, l'API ne confond pas « pas encore lu » et « aucun droit » : `/me` nomme les instances dont les droits sont encore en lecture, et l'interface attend en l'affichant (« Lecture de vos droits GitLab ») puis s'ouvre d'elle-même ; après 15 secondes elle s'ouvre avec un bandeau et se recharge dès que les droits sont lus. Une entrée encore utilisée est relue avant d'expirer : une personne au travail ne retombe pas sur un cache vide. Un ajout, un retrait ou un changement de rôle dans GitLab (groupe ou projet) arrive par le hook système : le cache de cette personne est effacé, et sa page suivante relit ses droits, en moins d'une minute (le périmètre calculé est gardé une minute par jeton). Un groupe renommé ou supprimé efface le cache de toute l'instance, car un chemin libéré peut revenir sous un autre groupe. Sans hook, ou si un événement se perd, un changement est effectif en 15 minutes au plus.
 4. **Compléments.** Les droits accordés à la main par un admin (un RSSI qui n'est membre d'aucun groupe, par exemple) s'ajoutent à ce périmètre ; le rôle Keycloak `admin` voit tout.
 
 Un filtre de périmètre est appliqué dans la couche d'accès aux données, pas dans les vues : toute requête sur `projects` et `runs` passe par un `visible_to(user)` qui ajoute la condition. Une ressource hors périmètre renvoie **404**, pas 403 — l'existence d'un projet est elle-même une information.

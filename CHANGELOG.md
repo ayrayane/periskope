@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.7.2 — 2026-12-04
+
+- Frontend image: the official nginx image (1.30.8), made unprivileged at build time. `nginxinc/nginx-unprivileged` stopped at 1.30.6 in October and carries four critical CVEs fixed since (HTTP/2, HTTP/3 and mail proxy use-after-free, HTTP/2 window overflow); the image scan stopped the 1.7.1 pipeline on them.
+- Rights: a member added, removed or changed in GitLab (group or project) reaches Periskope in under a minute instead of 15: the system hook drops that person's cached rights, and a renamed or deleted group drops them for the whole instance.
+- Audit log: withdrawing a scope decision names its target with the instance, like setting it does.
+- Errors: every error, a route that does not exist included, answers in the same problem+json shape, so an admin route refused to a non-admin cannot be told apart from a route that does not exist.
+- Evidence tab: a check set aside on the project or its instance shows as set aside, not as missing with a fix offered (`/checks?instance=&project=` returns the decision in force for that project).
+- Sync: a project GitLab is about to delete (delayed deletion, or under a group renamed `-deletion_scheduled-`) is no longer tracked.
+- Spec: the role table follows the code (launching and scoping go by the GitLab level, not the Keycloak role).
+
 ## 1.7.1 — 2026-12-03
 
 - Chart: `podLabels`, extra labels on every pod (a team or cost-centre label, or the one a cluster NetworkPolicy requires to let a pod out to GitLab), set from the values instead of patching the rendered manifests at each upgrade. An empty value drops a label a shared values file set; the chart's own labels stay (selectors and network policies rely on them, a podLabels entry naming one is refused) and selectors are untouched.

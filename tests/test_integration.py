@@ -275,7 +275,8 @@ async def test_sync_projects_applies_exclusions(db, tmp_path):
                 "archived": False, "empty_repo": False, "last_activity_at": "2026-10-27T10:00:00Z", **kw}
 
     listing = [p(7, "team-a/app", topics=["Prod", "python"]), p(8, "team-a/sub/lib"), p(11, "team-a/old", archived=True), p(12, "team-a/empty", default_branch=None),
-               p(13, "team-a/sandbox/try")]
+               p(13, "team-a/sandbox/try"), p(14, "team-a/going", marked_for_deletion_on="2026-12-10"),
+               p(15, "team-a/sub-deletion_scheduled-42/lib")]
     gl = GitLab("https://gitlab.test", tmp_path / "t", transport=httpx.MockTransport(lambda r: httpx.Response(200, json=listing)))
     (tmp_path / "t").write_text("x")
     instance = INSTANCE.model_copy(update={"excluded_namespaces": ["team-a/sandbox"]})
@@ -288,9 +289,10 @@ async def test_sync_projects_applies_exclusions(db, tmp_path):
     assert rows["team-a/old"] == (False, "projet archivé")
     assert rows["team-a/empty"] == (False, "projet vide")
     assert rows["team-a/sandbox/try"] == (False, "namespace exclu")
+    assert rows["team-a/going"] == rows["team-a/sub-deletion_scheduled-42/lib"] == (False, "suppression programmée dans GitLab")
     # Projects no longer listed are disabled, their history kept.
     assert rows["team-ab/other"] == (False, "supprimé ou sorti des groupes suivis")
-    assert result["seen"] == 5
+    assert result["seen"] == 7
 
     # A listing cut short (page limit reached) retires none of the projects it did not reach.
     async def cut(*a, **kw):
@@ -372,6 +374,26 @@ def test_scope_api(client, db, tmp_path):
     assert rows[("activity", "Version control")]["level"] == "projet" and not rows[("activity", "Version control")]["inherited"]
     assert client.delete("/api/v1/scope/Version control?target=activity&instance=gl&project=team-a/app").status_code == 204
     assert client.get("/api/v1/projects/gl/team-a/app").json()["statuses"]["Version control"]["status"] == "implemented"
+
+    async def audited():
+        pool = await connect(os.environ["PERISKOPE_DATABASE_URL"])
+        rows = await pool.fetch("SELECT action, target FROM audit_log WHERE actor = 'alice' AND action LIKE 'scope.%' ORDER BY at DESC LIMIT 2")
+        await pool.close()
+        return {r["action"]: r["target"] for r in rows}
+    # The decision and its withdrawal name the same target, instance included.
+    assert asyncio.run(audited()) == dict.fromkeys(("scope.put", "scope.delete"), "gl:team-a/app/activity:Version control")
+
+    # An evidence set aside on the project shows as such on that project's evidence, not on the organisation's catalogue.
+    check = client.get("/api/v1/checks").json()[0]["id"]
+    aside = {"target": "check", "target_id": check, "decision": "excluded", "reason": "couvert par un autre outil"}
+    assert client.put("/api/v1/scope", json={"instance": "gl", "project": "team-a/app", "items": [aside]}).status_code == 200
+    mine = {c["id"]: c["scope"] for c in client.get("/api/v1/checks?instance=gl&project=team-a/app").json()}
+    assert mine[check]["decision"] == "excluded"
+    assert {c["id"]: c["scope"] for c in client.get("/api/v1/checks").json()}[check] is None
+    assert client.delete(f"/api/v1/scope/{check}?target=check&instance=gl&project=team-a/app").status_code == 204
+    client.who["v"] = Viewer(f"s-{uuid.uuid4().hex}", "bob", namespaces=frozenset({("gl", "team-b")}))
+    assert client.get("/api/v1/checks?instance=gl&project=team-a/app").status_code == 404  # existence is information
+    client.who["v"] = member
     summary = client.get("/api/v1/projects/summary").json()
     assert "Version control" not in [g["activity"] for g in summary["gaps"]]
     assert [r["path"] for r in summary["lowest"]] and all(g["level"] <= 3 for g in summary["gaps"])
@@ -415,7 +437,9 @@ async def test_dormant_projects_are_spaced_when_the_instance_asks(db):
 def test_admin_routes(client):
     import asyncio
     client.who["v"] = Viewer(f"s-{uuid.uuid4().hex}", "alice", namespaces=frozenset({("gl", "team-a")}))
-    assert client.get("/api/v1/admin/overview").status_code == 404  # not even told the area exists
+    # Not even told the area exists: the same answer as a route that does not exist.
+    refused, missing = client.get("/api/v1/admin/overview"), client.get("/api/v1/admin/nothing-here")
+    assert refused.status_code == missing.status_code == 404 and refused.json() == missing.json()
     client.who["v"] = Viewer(f"s-{uuid.uuid4().hex}", "root", admin=True)
     overview = client.get("/api/v1/admin/overview").json()
     assert overview["instances"][0]["slug"] == "gl" and overview["instances"][0]["tracked"] == 4
@@ -667,6 +691,53 @@ def test_empty_webhook_secret_accepts_nothing(tmp_path, monkeypatch):
     hook = TestClient(scheduler.app)  # no lifespan: the check happens before any database or queue access
     assert hook.post("/hooks/gitlab/gl", json={"object_kind": "push"}).status_code == 401
     assert hook.post("/hooks/gitlab/gl", json={"object_kind": "push"}, headers={"X-Gitlab-Token": ""}).status_code == 401
+
+
+def test_member_events_drop_cached_rights(tmp_path, monkeypatch):
+    """A right given or taken in GitLab reaches Periskope on the person's next call, not 15 min later."""
+    import asyncio
+
+    import httpx
+    from arq import create_pool
+    from arq.connections import RedisSettings
+    from periskope_collector import worker
+    from periskope_scheduler import app as scheduler
+
+    (tmp_path / "gitlab-webhook-gl").mkdir()
+    (tmp_path / "gitlab-webhook-gl" / "token").write_text("s3cret")
+    monkeypatch.setenv("PERISKOPE_SECRETS_DIR", str(tmp_path))
+    alice, bob = f"s-{uuid.uuid4().hex}", f"s-{uuid.uuid4().hex}"
+
+    async def found(*_a, **_k):
+        return {"username": "Alice", "groups": ["team-a"], "projects": [], "maintains": []}
+    monkeypatch.setattr(worker, "memberships", found)
+
+    async def scenario():
+        arq = await create_pool(RedisSettings.from_dsn(os.environ.get("PERISKOPE_TEST_VALKEY_URL", "redis://localhost:56379")))
+        monkeypatch.setitem(scheduler.state, "instances", {"gl": INSTANCE})
+        monkeypatch.setitem(scheduler.state, "arq", arq)
+        hook = httpx.AsyncClient(transport=httpx.ASGITransport(app=scheduler.app), base_url="http://s", headers={"X-Gitlab-Token": "s3cret"})
+        try:
+            # The collector's read of alice's rights also notes her GitLab account.
+            await worker.resolve_memberships({"redis": arq, "gl": None, "instance": INSTANCE}, alice, "alice", None)
+            await arq.set(f"members:{bob}:gl", "{}", ex=900)
+            assert await arq.smembers("members-of:gl:alice") == {alice.encode()}
+            # Bob is added to a project: alice's rights stay cached.
+            r = await hook.post("/hooks/gitlab/gl", json={"event_name": "user_add_to_team", "user_username": "bob"})
+            assert r.json() == {"forgot": 0} and await arq.exists(f"members:{alice}:gl")
+            r = await hook.post("/hooks/gitlab/gl", json={"event_name": "user_remove_from_group", "user_username": "ALICE"})
+            assert r.json() == {"forgot": 1}
+            assert not await arq.exists(f"members:{alice}:gl", "members-of:gl:alice") and await arq.exists(f"members:{bob}:gl")
+            # A renamed group: nobody keeps rights read under the old path.
+            r = await hook.post("/hooks/gitlab/gl", json={"event_name": "group_rename", "full_path": "team-b"})
+            assert r.json() == {"queued": "sync"} and not await arq.exists(f"members:{bob}:gl")
+        finally:
+            await arq.delete(f"members:{alice}:gl", f"members:{bob}:gl", "members-of:gl:alice", "arq:job:sync:gl")
+            await arq.zrem("collect:gl", "sync:gl")
+            await hook.aclose()
+            await arq.aclose()
+
+    asyncio.run(scenario())
 
 
 def test_exploitation_feeds_set_priority_and_deadline(client, database_url, monkeypatch):

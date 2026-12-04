@@ -16,8 +16,8 @@ from pydantic import BaseModel, Field
 def router(state: dict[str, Any], current, audit) -> APIRouter:
     async def admin(me: Annotated[Viewer, Depends(current)]) -> Viewer:
         if not me.admin:
-            # Same answer as a missing page: the admin area's existence tells nothing to others.
-            raise HTTPException(404, "introuvable")
+            # Word for word a missing route's answer: the admin area's existence tells nothing to others.
+            raise HTTPException(404)
         return me
 
     Admin = Annotated[Viewer, Depends(admin)]

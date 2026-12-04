@@ -51,7 +51,8 @@ export default function Project() {
 
   const project = useQuery({ queryKey: ["project", url], queryFn: () => api<P>(url) });
   const scope = useScopeData();
-  const checks = useQuery({ queryKey: ["checks"], queryFn: () => api<Check[]>("/checks"), staleTime: Infinity });
+  // This project's decisions, not only the organisation's: an evidence set aside here shows as such (the scope page refreshes it).
+  const checks = useQuery({ queryKey: ["checks", url], queryFn: () => api<Check[]>(`/checks?${new URLSearchParams({ instance, project: path })}`) });
   const activities = useQuery({ queryKey: ["activities"], queryFn: () => api<{ items: Activity[] }>("/activities"), staleTime: Infinity });
   const activeId = project.data?.active_run;
   // Live state by polling: every 3 s, every 10 s once the run is two minutes old (wherever it was launched from).
