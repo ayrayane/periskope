@@ -17,8 +17,9 @@ from fastapi import HTTPException
 from periskope_core.settings import env, queue
 from periskope_db import Viewer
 
-# Lowest to highest. "auditor" reads every project without administering; "maintainer" is kept for old realms (same as viewer).
-ROLES = ("viewer", "maintainer", "auditor", "admin")
+# Lowest to highest. "auditor" reads every project without administering; "cert" reads every project too, decides on CVEs and keeps
+# the environment profiles (the cyber cell); "maintainer" is kept for old realms (same as viewer).
+ROLES = ("viewer", "maintainer", "auditor", "cert", "admin")
 MEMBERSHIP_WAIT_S = 2.0
 # A cached entry this close to its end is read again in the background: someone at work never meets an expired one.
 MEMBERSHIP_REFRESH_S = 300
@@ -93,10 +94,6 @@ async def viewer(db: asyncpg.Pool, arq: ArqRedis, verifier: Verifier, claims: di
     )
     if role == "admin":
         return Viewer(sub, username, admin=True)
-    grants = await db.fetch("SELECT instance, scope_kind, scope_value, role FROM permissions WHERE subject = $1", sub)
-    # Before the memberships: an admin named by hand does not wait for GitLab.
-    if any(g["scope_kind"] == "all" and g["role"] == "admin" and g["instance"] is None for g in grants):
-        return Viewer(sub, username, admin=True)
     namespaces: set[tuple[str, str]] = set()
     projects: set[tuple[str, int]] = set()
     maintains: set[tuple[str, str]] = set()
@@ -110,18 +107,7 @@ async def viewer(db: asyncpg.Pool, arq: ArqRedis, verifier: Verifier, claims: di
         projects |= {(slug, pid) for _, pid in found.get("projects", [])}
         # Launching and scoping follow GitLab: Maintainer or Owner of the group or project, whatever the Keycloak role.
         maintains |= {(slug, path) for path in found.get("maintains", [])}
-    for g in grants:
-        insts = [g["instance"]] if g["instance"] else slugs
-        # "all" on an instance is the empty namespace: every project of it (see Viewer.where).
-        target = {(i, "" if g["scope_kind"] == "all" else g["scope_value"] or "") for i in insts}
-        if g["scope_kind"] == "project":
-            projects |= {(r["instance"], r["gitlab_id"]) for r in await db.fetch(
-                "SELECT instance, gitlab_id FROM projects WHERE path = $1 AND instance = ANY($2::text[])", g["scope_value"], insts)}
-        elif g["scope_kind"] in ("namespace", "all"):
-            namespaces |= target
-        if g["role"] in ("maintainer", "admin"):
-            maintains |= target
-    return Viewer(sub, username, reads_all=role == "auditor", namespaces=frozenset(namespaces), projects=frozenset(projects),
+    return Viewer(sub, username, reads_all=role in ("auditor", "cert"), cert=role == "cert", namespaces=frozenset(namespaces), projects=frozenset(projects),
                   maintains=frozenset(maintains), pending=frozenset(pending))
 
 

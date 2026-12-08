@@ -80,14 +80,12 @@ def short_wait(monkeypatch):
 INSTANCE = Instance(slug="gl", name="GitLab", url="https://gitlab.test", tracked_namespaces=["team-a"])
 
 
-def scope(database_url, claims, members=None, permissions=(), arq=None):
+def scope(database_url, claims, members=None, arq=None):
     arq = arq or Arq(members or {})
 
     async def run():
         pool = await connect(database_url)
         await bootstrap(pool, {"gl": INSTANCE})
-        for p in permissions:
-            await pool.execute("INSERT INTO permissions (subject, instance, scope_kind, scope_value, role) VALUES ($1, $2, $3, $4, $5)", claims["sub"], *p)
         v = await viewer(pool, arq, verifier(), claims)
         await pool.close()
         return v, arq
@@ -141,37 +139,6 @@ def test_unverified_email_never_reaches_gitlab(database_url):
     sub = f"u-{uuid.uuid4().hex}"
     v, arq = scope(database_url, {"sub": sub, "preferred_username": "mallory", "email": "victim@corp.test", "email_verified": False})
     assert v.namespaces == frozenset() and arq.jobs and arq.jobs[0][1][2] is None
-
-
-def test_hand_granted_rights(database_url):
-    sub = f"u-{uuid.uuid4().hex}"
-    v, _ = scope(database_url, {"sub": sub, "preferred_username": "carol"}, permissions=[("gl", "namespace", "team-z", "admin")])
-    # An admin right on one namespace is not an admin of everything.
-    assert not v.admin and ("gl", "team-z") in v.namespaces and ("gl", "team-z") in v.maintains
-    sub2 = f"u-{uuid.uuid4().hex}"
-    v2, _ = scope(database_url, {"sub": sub2, "preferred_username": "dan"}, permissions=[(None, "all", None, "admin")])
-    assert v2.admin
-
-
-def test_hand_granted_project_and_instance(database_url):
-    sub, path, gid = f"u-{uuid.uuid4().hex}", f"team-y/{uuid.uuid4().hex[:8]}", uuid.uuid4().int % 10**9
-
-    async def run():
-        pool = await connect(database_url)
-        await bootstrap(pool, {"gl": INSTANCE})
-        await pool.execute("INSERT INTO projects (instance, gitlab_id, path, namespace_path, namespace_kind, default_branch)"
-                           " VALUES ('gl', $1, $2, 'team-y', 'group', 'main')", gid, path)
-        await pool.execute("INSERT INTO permissions (subject, instance, scope_kind, scope_value, role) VALUES ($1, 'gl', 'project', $2, 'viewer'),"
-                           " ($1, 'gl', 'all', NULL, 'viewer')", sub, path)
-        v = await viewer(pool, Arq({}), verifier(), {"sub": sub, "preferred_username": "erin"})
-        where, params = v.where()
-        seen = await pool.fetchval(f"SELECT count(*) FROM projects p WHERE p.instance = 'gl' AND {where}", *params)
-        total = await pool.fetchval("SELECT count(*) FROM projects WHERE instance = 'gl'")
-        await pool.close()
-        return v, seen, total
-    v, seen, total = asyncio.run(run())
-    # A project grant is that project; an instance grant without a namespace is the whole instance, read only.
-    assert ("gl", gid) in v.projects and seen == total and not v.maintains
 
 
 def test_admins_listed_in_the_deployment(monkeypatch):

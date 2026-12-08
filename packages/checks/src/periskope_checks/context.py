@@ -89,8 +89,14 @@ query($path: ID!, $branch: String!) {
     tags: pipelines(scope: TAGS, first: 5) { nodes { ...ran } }
   }
 }
-fragment ran on Pipeline { jobs(statuses: [SUCCESS, FAILED], first: 100) { nodes { name } pageInfo { hasNextPage } } }
+fragment ran on Pipeline { jobs(statuses: [SUCCESS, FAILED], first: 100) { nodes { name failureMessage } pageInfo { hasNextPage } } }
 """
+
+
+def ran(job: dict) -> bool:
+    """A failed job ran only when its own script failed: a runner, timeout or scheduling failure means the tool never ran to the end."""
+    message = job.get("failureMessage")
+    return not message or "script failure" in message
 
 
 class Tree(NamedTuple):
@@ -180,7 +186,7 @@ class Context:
         if project.get("any") is None:
             return None
         jobs = [p.get("jobs") or {} for alias in ("any", "branch", "tags") for p in nodes(project, alias) or []]
-        return ({j["name"] for js in jobs for j in js.get("nodes") or []}, any((js.get("pageInfo") or {}).get("hasNextPage") for js in jobs))
+        return ({j["name"] for js in jobs for j in js.get("nodes") or [] if ran(j)}, any((js.get("pageInfo") or {}).get("hasNextPage") for js in jobs))
 
     def dt_sboms(self) -> list[str]:
         """Versions of the project running in a Dependency-Track tree with their SBOM: Dependency-Track analyses their components."""

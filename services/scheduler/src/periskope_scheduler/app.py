@@ -16,7 +16,7 @@ from arq.connections import ArqRedis, RedisSettings
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 from periskope_core.settings import env, instances, queue, secret
-from periskope_db import connect, vulns
+from periskope_db import connect, decisions, environment, vulns
 from periskope_db import settings as hot
 from periskope_db.bootstrap import bootstrap
 
@@ -84,6 +84,7 @@ async def gitlab_hook(instance: str, request: Request, x_gitlab_token: str = Hea
         subs = await arq.smembers(index)
         # shortcut: a membership read already running when the event lands writes the old rights back for 15 min; rare, re-read after it if seen.
         await arq.delete(index, *(f"members:{s.decode()}:{instance}" for s in subs))
+        log.info("member_event", instance=instance, gitlab_event=name, forgot=len(subs))
         return {"forgot": len(subs)}
     if name in SYSTEM_EVENTS:
         if name in ("group_rename", "group_destroy"):
@@ -96,6 +97,11 @@ async def gitlab_hook(instance: str, request: Request, x_gitlab_token: str = Hea
         return {"queued": None}
     project_id = await state["db"].fetchval("SELECT id FROM projects WHERE instance = $1 AND gitlab_id = $2 AND enabled", instance, gitlab_id)
     if project_id is None:
+        # Created empty, set aside until its first commit: that push brings it in at the next sync rather than at night.
+        if await state["db"].fetchval("SELECT true FROM projects WHERE instance = $1 AND gitlab_id = $2 AND excluded_reason = 'projet vide'",
+                                      instance, gitlab_id):
+            await arq.enqueue_job("run_sync", _queue_name=queue(instance), _job_id=f"sync:{instance}", _defer_by=timedelta(minutes=2))
+            return {"queued": "sync"}
         return {"queued": None}
     # shortcut: the job id dedupes events within the quiet window instead of sliding it; a sliding window needs a debounce key.
     await arq.enqueue_job("analyse_project", project_id, "webhook", _queue_name=queue(instance),
@@ -132,6 +138,7 @@ async def cron_loop() -> None:
                 if dtrack.configured() and await redis.set(f"scheduler:dt:{int(now.timestamp() // DT_EVERY_S)}", 1, nx=True, ex=2 * DT_EVERY_S):
                     await dt_sync()
                 if await redis.set(f"scheduler:alerts:{int(now.timestamp() // ALERTS_EVERY_S)}", 1, nx=True, ex=2 * ALERTS_EVERY_S):
+                    log.info("decisions", **await decisions.lapse(state["db"]))
                     log.info("ledger", **await vulns.ledger(state["db"]))
                     await alerts()
                 for task, field in TASKS.items():
@@ -159,6 +166,9 @@ async def dt_sync() -> None:
     except Exception:
         # DT down: yesterday's trees stay, and the sources age until the stale alert says so.
         log.exception("dt_sync_failed")
+        return
+    # New findings and vectors: scored again in their project's environment.
+    log.info("environment", **await environment.refresh(state["db"]))
 
 
 async def sync_projects() -> None:
@@ -262,7 +272,7 @@ async def alerts() -> None:
         f"SELECT p.id, p.instance, p.path, l.key, l.response, l.deadline_at, {REFERENTS} AS owners FROM vuln_ledger l JOIN projects p ON p.id = l.project_id"
         " WHERE l.closed_at IS NULL AND l.priority = 'critical' AND l.opened_at > now() - interval '7 days' ORDER BY l.opened_at")
     stale = [r for r in await db.fetch("SELECT name, completed_at FROM vuln_sources") if r["completed_at"] is None or r["completed_at"] < datetime.now(TZ) - STALE] \
-        if dtrack.configured() or env("KEV_URL", "") or env("EPSS_URL", "") else []
+        if dtrack.configured() or env("KEV_URL", "") or env("EPSS_URL", "") or env("CERTFR_URL", "") else []
     async with httpx.AsyncClient(timeout=10) as client:
         for r in drops:
             link = f" {base}/p/{r['instance']}/{r['path']}" if base else ""

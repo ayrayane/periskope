@@ -29,6 +29,7 @@ env:
   - { name: PERISKOPE_GITLAB_LDAP_ONLY, value: {{ .Values.identity.gitlabLdapOnly | quote }} }
   - { name: PERISKOPE_KEV_URL, value: {{ .Values.vulnFeeds.kevUrl | quote }} }
   - { name: PERISKOPE_EPSS_URL, value: {{ .Values.vulnFeeds.epssUrl | quote }} }
+  - { name: PERISKOPE_CERTFR_URL, value: {{ .Values.vulnFeeds.certfrUrl | quote }} }
   - { name: PERISKOPE_FEEDS_PROXY, value: {{ .Values.vulnFeeds.proxy | quote }} }
   - { name: PERISKOPE_DT_URL, value: {{ .Values.dependencyTrack.url | quote }} }
   - { name: PERISKOPE_DT_INSTANCE, value: {{ .Values.dependencyTrack.instance | default (first .Values.instances).slug | quote }} }

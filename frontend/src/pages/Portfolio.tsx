@@ -69,10 +69,20 @@ export default function Portfolio() {
     else next.delete(key);
     setParams(next, { replace: true });
   };
+  // Names read A to Z first, scores and dates highest first; a second click on the same column reverses it.
+  const usual = (key: Sort) => (key === "name" ? "asc" : "desc");
+  const dir = params.get("dir") === "asc" || params.get("dir") === "desc" ? params.get("dir") : usual(sort);
+  const sortBy = (key: Sort) => {
+    const next = new URLSearchParams(params);
+    const d = sort === key ? (dir === "asc" ? "desc" : "asc") : usual(key);
+    if (key === "name") next.delete("sort"); else next.set("sort", key);
+    if (d === usual(key)) next.delete("dir"); else next.set("dir", d);
+    setParams(next, { replace: true });
+  };
   const sortHeader = (key: Sort, label: string) => (
-    <div role="columnheader" aria-sort={sort === key ? (key === "name" ? "ascending" : "descending") : "none"}>
-      <button type="button" className="sort" onClick={() => set("sort", key === "name" ? null : key)}>
-        {label}
+    <div role="columnheader" aria-sort={sort === key ? (dir === "asc" ? "ascending" : "descending") : "none"}>
+      <button type="button" className="sort" onClick={() => sortBy(key)}>
+        {label}<span className="th-arrow" aria-hidden="true">{sort === key ? (dir === "asc" ? "↑" : "↓") : "↕"}</span>
       </button>
     </div>
   );

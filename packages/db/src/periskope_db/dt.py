@@ -7,10 +7,16 @@ from typing import Any
 
 import asyncpg
 
+from periskope_db.environment import base_score
+
 NOT_CONCERNED = {"NOT_AFFECTED", "FALSE_POSITIVE"}
 CLOSED = NOT_CONCERNED | {"RESOLVED"}
 SEVERITIES = ("critical", "high", "medium", "low", "info", "unknown")
 OUTSIDE = "Dependency-Track (hors version livrée)"
+# Two sources this far apart on a CVE's base score: the CERT arbitrates.
+CONTESTED = 2.0
+# In the SBOM, a component that is not needed at run time (a build or test dependency).
+NOT_RUNTIME = {"OPTIONAL", "EXCLUDED"}
 
 
 def is_exception(row: dict) -> bool:
@@ -55,19 +61,32 @@ async def rebuild(conn: asyncpg.Connection) -> None:
             seen = f["attributed_at"].isoformat() if f["attributed_at"] else None
             item = s["findings"].setdefault(f["key"], {"key": f["key"], "cve": f["cve"], "severity": f["severity"], "title": f["title"] or f["key"],
                                                        "type": "dependency_track", "detected_at": seen, "envs": [], "trees": [], "components": [],
-                                                       "vector": f["vector"], "kev": False, "epss": None})
+                                                       "vector": None, "kev": False, "epss": None, "scores": {}, "dev_only": True})
             if SEVERITIES.index(f["severity"]) < SEVERITIES.index(item["severity"]):
                 item["severity"] = f["severity"]
             if seen and (item["detected_at"] is None or seen < item["detected_at"]):
                 item["detected_at"] = seen
             item["kev"] |= f["kev"]
             item["epss"] = max(filter(lambda x: x is not None, (item["epss"], f["epss"])), default=None)
-            item["vector"] = item["vector"] or f["vector"]
+            # Each source's vector and score; the working vector is the highest scored (prudent), the spread tells a contested score.
+            if f["vector"] and (value := base_score(f["vector"])) is not None:
+                source = (f["source"] or "?").upper()
+                if value >= item["scores"].get(source, {}).get("score", -1):
+                    item["scores"][source] = {"vector": f["vector"], "score": value}
+            elif f["vector"] and not item["vector"]:
+                item["vector"] = f["vector"]
+            item["dev_only"] &= (f["scope"] or "").upper() in NOT_RUNTIME
             # A delivered version runs in production; a version outside them, in no known environment.
             env = {None: "prod", "none": None}.get(b["env"], b["env"])
             for k, v in (("envs", env), ("trees", b["tree"]), ("components", f"{f['component_name']}@{f['component_version'] or ''}")):
                 if v is not None and v not in item[k]:
                     item[k].append(v)
+    for s in state.values():
+        for item in s["findings"].values():
+            if item["scores"]:
+                values = [x["score"] for x in item["scores"].values()]
+                item["vector"] = max(item["scores"].values(), key=lambda x: x["score"])["vector"]
+                item["contested"] = max(values) - min(values) >= CONTESTED
     await conn.execute("DELETE FROM dt_state")
     await conn.executemany("INSERT INTO dt_state (project_id, findings, bricks) VALUES ($1, $2, $3)",
                            [(p, list(s["findings"].values()), s["bricks"]) for p, s in state.items()])

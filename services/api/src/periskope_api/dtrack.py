@@ -15,7 +15,8 @@ from periskope_db.dt import OUTSIDE
 STATUS = ("CASE WHEN f.state = 'RESOLVED' THEN 'resolved' WHEN f.state IN ('NOT_AFFECTED', 'FALSE_POSITIVE') THEN 'not_concerned'"
           " WHEN f.suppressed OR f.response IN ('WILL_NOT_FIX', 'CAN_NOT_FIX') THEN 'exception' ELSE 'open' END")
 # The feeds of the finding's CVE: Periskope's mirror first, else what DT says.
-JOIN_FEEDS = "LEFT JOIN vuln_kev k ON k.cve = f.key LEFT JOIN vuln_epss e ON e.cve = f.key"
+JOIN_FEEDS = ("LEFT JOIN vuln_kev k ON k.cve = f.key LEFT JOIN vuln_epss e ON e.cve = f.key LEFT JOIN vuln_epss_peak ep ON ep.cve = f.key"
+              " LEFT JOIN vuln_certfr cf ON cf.cve = f.key")
 SEV = "array_position(ARRAY['critical', 'high', 'medium', 'low', 'info', 'unknown'], f.severity)"
 STALE_DAYS = 2
 # The findings of DT versions that still run: an active brick of at least one active delivered version, or an active project in none.
@@ -33,9 +34,11 @@ def router(state: dict[str, Any], current, scoped) -> APIRouter:
     r = APIRouter(prefix="/api/v1")
 
     async def response_sql() -> str:
-        """SSVC response of DT finding f in tree t: a delivered version runs in prod; outside them, no environment is known: counted as prod."""
+        """SSVC response of DT finding f in tree t: a delivered version runs in prod; outside them, no environment is known: counted as prod.
+        The policy on DT's own data: the project's environment profile and the CERT's decisions apply in the vulnerability views (vulns.rules)."""
         threshold = (await hot.load(state["db"])).epss_high_pct / 100
-        return f"ssvc(f.kev OR k.cve IS NOT NULL, coalesce(e.score, f.epss), {threshold}, f.severity, f.vector, coalesce(t.env, 'prod') = 'prod')"
+        return (f"ssvc(f.kev OR k.cve IS NOT NULL OR cf.cve IS NOT NULL, coalesce(ep.score, e.score, f.epss), {threshold}, f.severity, f.vector,"
+                f" coalesce(t.env, 'prod') = 'prod', coalesce(k.ransomware, false))")
 
     def visible(me: Viewer, instance=None, namespace=None, environment=None) -> tuple[str, list]:
         """Bricks b of the viewer's projects; a brick no GitLab project matches is shown to those who read everything."""
@@ -98,7 +101,7 @@ def router(state: dict[str, Any], current, scoped) -> APIRouter:
         response = await response_sql()
         found = await db.fetch(
             f"SELECT f.key, bool_or(f.cve) AS cve, min(f.title) AS title, min({SEV}) AS rank, min(array_position(ARRAY['immediate', 'out_of_cycle', 'scheduled', 'deferred'], {response})) AS rrank,"
-            f" bool_or(f.kev OR k.cve IS NOT NULL) AS kev, max(coalesce(e.score, f.epss)) AS epss,"
+            f" bool_or(f.kev OR k.cve IS NOT NULL) AS kev, max(coalesce(ep.score, e.score, f.epss)) AS epss,"
             f" array_agg(DISTINCT b.name || ' ' || coalesce(b.version, '') || ' · ' || coalesce(f.component_name, '') || '@' || coalesce(f.component_version, '')) AS where_"
             f" FROM dt_findings f JOIN dt_bricks b ON b.uuid = f.project JOIN dt_trees t ON t.uuid = b.root {JOIN_FEEDS}"
             f" WHERE b.root = {n} AND b.active AND {STATUS} = 'open' AND {cond} GROUP BY f.key ORDER BY rrank, rank, f.key", *params)
@@ -135,7 +138,7 @@ def router(state: dict[str, Any], current, scoped) -> APIRouter:
         response = await response_sql()
         places = await db.fetch(
             f"SELECT t.uuid AS tree_uuid, coalesce(t.name, '{OUTSIDE}') AS tree, CASE WHEN t.uuid IS NULL THEN 'none' END AS env, coalesce(t.active, true) AS tree_active, b.name AS brick, b.version, b.active, p.instance, p.path,"
-            f" f.component_name, f.component_version, f.title, f.severity, f.vector, f.kev OR k.cve IS NOT NULL AS kev, coalesce(e.score, f.epss) AS epss,"
+            f" f.component_name, f.component_version, f.title, f.severity, f.vector, f.source, f.scope, f.kev OR k.cve IS NOT NULL AS kev, coalesce(ep.score, e.score, f.epss) AS epss,"
             f" f.state, f.response AS analysis_response, f.justification, f.detail, f.analysed_at, f.expires_on, f.attributed_at,"
             f" {STATUS} AS status, {response} AS response"
             f" FROM dt_findings f JOIN dt_projects b ON b.uuid = f.project LEFT JOIN dt_bricks m ON m.uuid = b.uuid LEFT JOIN dt_trees t ON t.uuid = m.root"

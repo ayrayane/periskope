@@ -47,13 +47,13 @@ async def run_analysis(ctx: dict[str, Any], run_id: int) -> None:
     await analyse(ctx["db"], ctx["gl"], run_id, enterprise=ctx["instance"].enterprise, sonar=ctx["sonar"])
 
 
-async def analyse_project(ctx: dict[str, Any], project_id: int, trigger: str) -> int | None:
-    """Webhook and nightly runs: create the run on the default branch when it fires, then analyse."""
+async def analyse_project(ctx: dict[str, Any], project_id: int, trigger: str, requested_by: str | None = None) -> int | None:
+    """Webhook, nightly and admin « analyse all » runs: create the run on the default branch when it fires, then analyse."""
     branch = await ctx["db"].fetchval("SELECT default_branch FROM projects WHERE id = $1 AND enabled", project_id)
     if not branch:
         return None
     try:
-        run_id = await runs.create(ctx["db"], project_id, branch, trigger, None)
+        run_id = await runs.create(ctx["db"], project_id, branch, trigger, requested_by)
     except runs.AlreadyActive:
         return None
     await run_analysis(ctx, run_id)

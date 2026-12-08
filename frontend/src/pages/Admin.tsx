@@ -2,7 +2,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FormEvent, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, projectUrl } from "../api";
+import { api, ApiError, projectUrl } from "../api";
 import { TRIGGER, when } from "../components/status";
 import Select from "../components/Select";
 
@@ -20,18 +20,25 @@ export default function Admin() {
   const client = useQueryClient();
   const overview = useQuery({ queryKey: ["admin-overview"], queryFn: () => api<Overview>("/admin/overview"), refetchInterval: 10_000 });
   const sync = useMutation({ mutationFn: (slug: string) => api(`/admin/instances/${slug}/sync`, { method: "POST" }) });
+  const analyseAll = useMutation({
+    mutationFn: (slug: string) => api<{ queued: number }>(`/admin/instances/${slug}/analyse`, { method: "POST" }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["admin-overview"] }),
+  });
   const cancel = useMutation({
     mutationFn: (id: number) => api(`/runs/${id}`, { method: "DELETE" }),
     onSuccess: () => client.invalidateQueries({ queryKey: ["admin-overview"] }),
   });
-  if (overview.isError) return <><h1 tabIndex={-1}>Administration</h1><p className="error" role="alert">{(overview.error as Error).message}</p></>;
+  // The API answers a non-admin exactly like a missing route: say what it means here rather than « Not Found ».
+  if (overview.isError) return <><h1 tabIndex={-1}>Administration</h1><p className="error" role="alert">{(overview.error as ApiError).status === 404
+    ? "Cet espace est réservé aux administrateurs de Periskope." : (overview.error as Error).message}</p></>;
   if (!overview.data) return <p className="page-status" role="status">Chargement…</p>;
   const o = overview.data;
 
   return (
     <section aria-labelledby="admin-title" className="admin">
       <h1 id="admin-title" tabIndex={-1}>Administration</h1>
-      <p className="muted">Les instances, leurs quotas et le déploiement se règlent dans <code>periskope-deploy</code>, par merge request. Ici : l'état du service et les réglages à chaud.</p>
+      <p className="muted">Les instances, leurs quotas et le déploiement se règlent dans <code>periskope-deploy</code>, par merge request. Ici : l'état du service et les réglages à chaud.
+        Le contexte des applications (exposition, SSO, données, criticité) se règle dans les <Link to="/admin/profils">profils d'environnement</Link>.</p>
 
       <section className="group" aria-labelledby="a-instances">
         <h2 id="a-instances">Instances GitLab</h2>
@@ -45,7 +52,11 @@ export default function Admin() {
                 <td>{when(i.last_sync_at)}{i.oldest_overdue && <><br /><span className="error small">en retard depuis {when(i.oldest_overdue)}</span></>}</td>
                 <td>{i.queued}</td>
                 <td>{i.collector ? <span className="badge tone-pass">actif · {i.collector.j_ongoing ?? 0} en cours</span> : <span className="badge tone-fail">aucun collecteur</span>}</td>
-                <td><button type="button" className="secondary" disabled={sync.isPending} aria-label={`Synchroniser ${i.name}`} onClick={() => sync.mutate(i.slug)}>Synchroniser</button></td>
+                <td><div className="row-actions">
+                  <button type="button" className="secondary" disabled={sync.isPending} aria-label={`Synchroniser ${i.name}`} onClick={() => sync.mutate(i.slug)}>Synchroniser</button>
+                  <button type="button" className="secondary" disabled={analyseAll.isPending} aria-label={`Analyser tous les projets de ${i.name}`}
+                    onClick={() => confirm(`Analyser maintenant les ${i.tracked} projets suivis de ${i.name} ? Les analyses passent en file, au rythme du collecteur.`) && analyseAll.mutate(i.slug)}>Analyser tout</button>
+                </div></td>
               </tr>
             ))}
           </tbody>
@@ -53,6 +64,8 @@ export default function Admin() {
         <p className="small" role="status">
           {sync.isSuccess && <span className="muted">Synchronisation de {o.instances.find((i) => i.slug === sync.variables)?.name} demandée.</span>}
           {sync.isError && <span className="error">{(sync.error as Error).message}</span>}
+          {analyseAll.isSuccess && <span className="muted"> {analyseAll.data.queued} analyses de {o.instances.find((i) => i.slug === analyseAll.variables)?.name} mises en file.</span>}
+          {analyseAll.isError && <span className="error">{(analyseAll.error as Error).message}</span>}
         </p>
       </section>
 

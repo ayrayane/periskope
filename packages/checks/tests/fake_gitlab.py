@@ -97,7 +97,7 @@ def transport(data: dict[str, Any]) -> httpx.MockTransport:
                 blobs = [{"path": p, "rawSize": len(t), "rawTextBlob": t} for p, t in files.items() if p in wanted]
                 return httpx.Response(200, json={"data": {"project": {"repository": {"blobs": {"nodes": blobs}}}}})
             if "...ran" in body["query"]:
-                ran = data["ran"] is not None and {"nodes": [{"jobs": {"nodes": [{"name": n} for n in data["ran"]], "pageInfo": {"hasNextPage": data["cut"]}}}]}
+                ran = data["ran"] is not None and {"nodes": [{"jobs": {"nodes": [{"name": n} if isinstance(n, str) else n for n in data["ran"]], "pageInfo": {"hasNextPage": data["cut"]}}}]}
                 return httpx.Response(200, json={"data": {"project": {"any": ran, "branch": ran, "tags": ran} if ran else None}})
             if "jobArtifacts" in body["query"] and data.get("artifacts_down"):  # a monorepo's thousands of artifacts: GitLab gives up
                 return httpx.Response(504, json={"message": "timeout"})

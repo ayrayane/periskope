@@ -138,6 +138,7 @@ h1:focus { outline: none; }
 
 /* Administration */
 .admin-nav { display: flex; gap: 14px; }
+.row-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 button.secondary { background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 12px; font-weight: 600; }
 button.secondary:hover { border-color: var(--accent); }
 .admin-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 16px; }
@@ -423,7 +424,8 @@ button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--ink-p
 .distribution figcaption { font-size: 1.1rem; font-weight: 650; }
 
 /* GitLab navigation: instances, then groups and subgroups */
-main { max-width: 1480px; }
+/* The whole screen: wide tables use the sides instead of scrolling */
+main { max-width: none; padding-inline: clamp(16px, 2.5vw, 48px); }
 .with-nav { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 24px; align-items: start; }
 .group-nav { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow: auto; padding: 14px 10px; background: var(--card); border-radius: 24px; box-shadow: 0 2px 16px rgb(20 20 40 / 0.05); display: grid; gap: 4px; }
 .nav-all { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; border-radius: 14px; color: var(--ink); font-weight: 650; text-decoration: none; }
@@ -590,7 +592,9 @@ table.t-fixed td { overflow-wrap: anywhere; }
 .vuln-detail { position: sticky; top: 12px; }
 .vuln-table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
 .vuln-table th { text-align: left; font-weight: 600; color: var(--muted); padding: 8px 10px; border-bottom: 1px solid var(--line); }
-.vuln-table td { padding: 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.vuln-table td { padding: 10px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+/* A table wider than its card scrolls inside the card, never the page */
+.card:has(> table) { overflow-x: auto; }
 .vuln-table .num { text-align: right; font-variant-numeric: tabular-nums; }
 .vuln-table tr.selected td { background: var(--accent-soft); }
 .vuln-key { font-weight: 600; text-align: left; font-family: inherit; }
@@ -598,7 +602,10 @@ table.t-fixed td { overflow-wrap: anywhere; }
 .vuln-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin: 4px 0 14px; }
 .sev-tag { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .card-more { margin: 14px 0 0; font-weight: 600; }
-@media (max-width: 860px) { .vulns-split { grid-template-columns: 1fr; } .vuln-detail { position: static; } }
+@media (max-width: 1200px) { .vulns-split { grid-template-columns: 1fr; } .vuln-detail { position: static; } }
+/* A delivered version: its CVE table is the point, so it gets the larger column, and the whole width below 1600px */
+.version-split { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); }
+@media (max-width: 1600px) { .version-split { grid-template-columns: minmax(0, 1fr); } }
 
 /* Layout fixes from the desktop review (1280 to 1920 px). */
 .kpi-sub { display: block; margin-top: 4px; font-size: 0.78rem; font-weight: 600; }
@@ -727,3 +734,46 @@ button.sort { text-transform: inherit; letter-spacing: inherit; font-size: inher
   .select [role="listbox"] { animation: none; }
   .select-chevron, .select-check, .select [role="option"] { transition: none; }
 }
+
+/* The CERT: a CVE in context, decisions, the queue, environment profiles. */
+.nav-count { display: inline-block; min-width: 20px; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--fail); color: #fff; font-size: 0.75rem; font-weight: 700; text-align: center; }
+.cert-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 420px); gap: 20px; align-items: start; margin-bottom: 20px; }
+.cert-col { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+@media (max-width: 1100px) { .cert-split { grid-template-columns: minmax(0, 1fr); } }
+.cert-facts { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; margin: 0 0 8px; }
+.cert-facts li { display: flex; flex-wrap: wrap; gap: 6px; }
+.cert-facts a.badge { text-decoration: none; }
+.cert-score { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; white-space: nowrap; }
+.break { overflow-wrap: anywhere; }
+.cert-decisions { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 12px; }
+.cert-decisions > li { padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); }
+.cert-decisions p { margin: 4px 0; }
+.cert-decision-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cert-form form { display: flex; flex-direction: column; gap: 16px; }
+.cert-form fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.cert-form legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
+.cert-form .status-filter { align-self: flex-start; }
+.cert-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.cert-choice { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; min-height: 44px; border: 1px solid var(--line); border-radius: var(--radius); cursor: pointer; background: var(--surface); }
+.cert-choice.on { border: 2px solid var(--accent); background: var(--accent-soft); }
+.cert-choice input { margin-top: 4px; accent-color: var(--accent); }
+.cert-choice > span { display: flex; flex-direction: column; }
+.cert-check { display: flex; gap: 10px; align-items: flex-start; font-size: 0.92rem; cursor: pointer; }
+.cert-check input { margin-top: 4px; accent-color: var(--accent); }
+.cert-field { display: flex; flex-direction: column; gap: 6px; font-weight: 600; }
+.cert-field textarea, .cert-field input, .cert-target select { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px solid var(--field-line); border-radius: 8px; background: var(--surface); color: var(--ink); }
+.cert-target select { max-width: 100%; }
+.cert-lapse { padding: 12px 14px; border-radius: var(--radius); background: var(--na-bg); }
+.cert-lapse ul { margin: 6px 0 0; }
+.cert-impact { padding: 10px 12px; border-radius: var(--radius); background: var(--accent-soft); margin: 0; }
+.cert-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0; padding: 10px 14px; border-radius: var(--radius); background: var(--card); box-shadow: 0 2px 12px rgb(20 20 40 / 0.06); }
+.cert-bulk strong { margin-right: auto; }
+a.button-link { display: inline-flex; align-items: center; min-height: 36px; padding: 6px 12px; border-radius: var(--radius); background: var(--accent); color: var(--accent-ink); font-weight: 600; text-decoration: none; }
+.section-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.profile-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.profile-card { display: flex; flex-direction: column; gap: 6px; text-align: left; padding: 14px 16px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+.profile-card.on { border: 2px solid var(--accent); background: var(--accent-soft); }
+.profile-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.profiles select { font: inherit; padding: 4px 8px; border: 1px solid var(--field-line); border-radius: 8px; background: var(--surface); color: var(--ink); max-width: 100%; }
+.warn-text { color: var(--amber); font-weight: 600; }
+.cert-history { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }

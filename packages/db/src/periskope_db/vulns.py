@@ -7,12 +7,41 @@ import asyncpg
 
 from periskope_db import settings as hot
 
-# A finding f of project p (project_status s) with the exploitation feeds of its CVE: k (KEV) and e (EPSS), empty without a mirror.
+
+def applies(d: str) -> str:
+    """Decision row d covers project p: the organisation, p's instance, a group holding p, or p itself."""
+    return (f"({d}.scope = 'org' OR ({d}.instance = p.instance AND ({d}.scope = 'instance' OR ({d}.scope = 'project' AND p.path = {d}.path)"
+            f" OR ({d}.scope = 'group' AND (p.namespace_path = {d}.path OR left(p.namespace_path, length({d}.path) + 1) = {d}.path || '/')))))")
+
+
+# The cyber cell's decision that holds for finding f of project p: the most precise scope wins (project, group, instance, organisation),
+# then the latest taken.
+DECISION = (
+    "SELECT d.id, d.direction, d.response, d.decided_at FROM cert_decisions d WHERE d.key = f->>'key' AND d.status = 'active' AND d.expires_at > now()"
+    f" AND {applies('d')} ORDER BY array_position(ARRAY['project', 'group', 'instance', 'org'], d.scope), length(coalesce(d.path, '')) DESC,"
+    " d.decided_at DESC LIMIT 1")
+# A finding f of project p (project_status s) with what is known of its CVE: k (KEV), e (EPSS today), ep (EPSS at its 30-day peak),
+# cf (CERT-FR alert), ve (its CVSS in the project's environment) and cd (the cyber cell's decision); each empty when unknown.
 FINDINGS = ("jsonb_array_elements(s.vuln_findings) f LEFT JOIN vuln_kev k ON k.cve = f->>'key'"
-            " LEFT JOIN vuln_epss e ON e.cve = f->>'key'")
+            " LEFT JOIN vuln_epss e ON e.cve = f->>'key' LEFT JOIN vuln_epss_peak ep ON ep.cve = f->>'key'"
+            " LEFT JOIN vuln_certfr cf ON cf.cve = f->>'key'"
+            # Lateral: an ON clause here may not name p, which sits before the comma.
+            " LEFT JOIN LATERAL (SELECT * FROM vuln_env v WHERE v.project_id = p.id AND v.key = f->>'key') ve ON true"
+            f" LEFT JOIN LATERAL ({DECISION}) cd ON true")
 # Periskope's own feeds first, else what Dependency-Track says of its finding.
 KEV = "(k.cve IS NOT NULL OR coalesce((f->>'kev')::boolean, false))"
-EPSS = "coalesce(e.score, (f->>'epss')::real)"
+# Exploited: in CISA's KEV catalogue or in a CERT-FR alert.
+EXPLOITED = f"({KEV} OR cf.cve IS NOT NULL)"
+EPSS = "coalesce(ep.score, e.score, (f->>'epss')::real)"
+# The severity and vector in the project's environment (its profile), else the base ones.
+SEVERITY = "coalesce(ve.env_severity, f->>'severity')"
+VECTOR = "coalesce(ve.effective, f->>'vector')"
+EXPOSED = "exposed(f, p.topics)"
+# The deadline runs from the latest of: the first detection, the exploitation becoming known, the EPSS crossing the threshold, and
+# a decision raising it (the team learns of the urgency that day).
+START = (f"CASE WHEN f->>'detected_at' IS NOT NULL THEN greatest((f->>'detected_at')::timestamptz,"
+         f" CASE WHEN {EXPLOITED} THEN least(k.date_added, cf.published)::timestamptz END, ep.above_since::timestamptz,"
+         " CASE WHEN cd.direction = 'raise' THEN cd.decided_at END) END")
 RESPONSES = ("immediate", "out_of_cycle", "scheduled", "deferred")
 
 
@@ -23,25 +52,32 @@ class Rules:
     deadline: str
     # Hours by response; « deferred » has none.
     hours: dict[str, int]
+    # The response before any CERT decision: what the policy and the environment say alone.
+    policy: str = ""
+    start: str = START
 
 
 async def rules(db: asyncpg.Pool | asyncpg.Connection) -> Rules:
-    """Priority: exploited (KEV) is critical; a likely exploitation (EPSS at or above the threshold) raises the severity one level,
-    an unlikely one brings a critical down to high; without EPSS, the severity.
-    Response: SSVC from exploitation, exposure (environment) and automatability (CVSS vector); its deadline runs from the first detection."""
+    """Priority: exploited (KEV, CERT-FR) is critical; a likely exploitation (EPSS at or above the threshold) raises the severity one level,
+    an unlikely one brings a critical down to high; without EPSS, the severity. The severity is the one in the project's environment.
+    Response: SSVC from exploitation, exposure (environment) and automatability (effective vector), then the dev-only scope, the CERT's
+    decision and the floor (respond); its deadline runs from START."""
     conf = await hot.load(db)
     threshold = conf.epss_high_pct / 100
-    priority = (f"(CASE WHEN {KEV} THEN 'critical'"
-                f" WHEN {EPSS} >= {threshold} THEN (CASE f->>'severity' WHEN 'medium' THEN 'high' WHEN 'low' THEN 'medium' ELSE 'critical' END)"
-                f" WHEN {EPSS} IS NOT NULL AND f->>'severity' = 'critical' THEN 'high' ELSE f->>'severity' END)")
-    response = f"ssvc({KEV}, {EPSS}, {threshold}, f->>'severity', f->>'vector', exposed(f, p.topics))"
+    priority = (f"(CASE WHEN {EXPLOITED} THEN 'critical'"
+                f" WHEN {EPSS} >= {threshold} THEN (CASE {SEVERITY} WHEN 'medium' THEN 'high' WHEN 'low' THEN 'medium' ELSE 'critical' END)"
+                f" WHEN {EPSS} IS NOT NULL AND {SEVERITY} = 'critical' THEN 'high' ELSE {SEVERITY} END)")
+    policy = f"ssvc({EXPLOITED}, {EPSS}, {threshold}, {SEVERITY}, {VECTOR}, {EXPOSED}, coalesce(k.ransomware, false))"
+    dev_only = "coalesce((f->>'dev_only')::boolean, false)"
+    response = f"respond({policy}, {dev_only}, cd.direction, cd.response, {EXPLOITED}, {EXPOSED})"
     hours = {"immediate": conf.sla_immediate_days * 24, "out_of_cycle": conf.sla_out_of_cycle_days * 24, "scheduled": conf.sla_scheduled_days * 24}
-    return Rules(priority, response, f"CASE {response} " + " ".join(f"WHEN '{k}' THEN {v}" for k, v in hours.items()) + " END", hours)
+    return Rules(priority, response, f"CASE {response} " + " ".join(f"WHEN '{k}' THEN {v}" for k, v in hours.items()) + " END", hours,
+                 f"respond({policy}, {dev_only}, NULL, NULL, {EXPLOITED}, {EXPOSED})")
 
 
-def overdue(deadline: str) -> str:
+def overdue(r: Rules) -> str:
     """Open past its deadline; a finding without a detection date, or deferred, counts as neither late nor on time."""
-    return f"((f->>'detected_at')::timestamptz + make_interval(hours => {deadline}) < now())"
+    return f"({r.start} + make_interval(hours => {r.deadline}) < now())"
 
 
 async def ledger(db: asyncpg.Pool) -> dict[str, int]:
@@ -49,7 +85,7 @@ async def ledger(db: asyncpg.Pool) -> dict[str, int]:
     r = await rules(db)
     current = (f"SELECT p.id AS project_id, f->>'key' AS key, coalesce((f->>'detected_at')::timestamptz, now()) AS opened_at,"
                f" {r.priority} AS priority, {r.response} AS response,"
-               f" coalesce((f->>'detected_at')::timestamptz, now()) + make_interval(hours => {r.deadline}) AS deadline_at"
+               f" coalesce({r.start}, now()) + make_interval(hours => {r.deadline}) AS deadline_at"
                f" FROM projects p JOIN project_status s ON s.project_id = p.id, {FINDINGS} WHERE p.enabled AND s.vuln_findings IS NOT NULL")
     async with db.acquire() as conn, conn.transaction():
         opened = await conn.execute(

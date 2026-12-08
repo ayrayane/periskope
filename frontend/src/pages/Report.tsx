@@ -154,6 +154,9 @@ const days = (d: number | null | undefined) => (d == null ? "—" : `${Math.roun
 
 /** The five indicators for management (D11): the commitment kept on critical CVEs, real speed, the debt, SBOM trust, accepted risks. */
 function Kpis({ i }: { i: Indicators }) {
+  // Decisions of the CERT in force: the policy overruled in context, counted so they can be audited.
+  const cert = useQuery({ queryKey: ["cert-summary"], queryFn: () => api<{ active: Partial<Record<"lower" | "raise" | "not_affected" | "confirm", number>> }>("/cert/summary") });
+  const decided = cert.data?.active ?? {};
   const last = i.months.at(-1)!;
   const onTime = (m: Indicators["months"][number]) => (m.critical_fixed ? `${Math.round((100 * m.critical_on_time) / m.critical_fixed)} %` : "—");
   const trend = i.months.length > 1 ? last.overdue_stock - i.months.at(-2)!.overdue_stock : 0;
@@ -170,6 +173,8 @@ function Kpis({ i }: { i: Indicators }) {
         <div><b className={i.sbom && i.sbom.bricks && i.sbom.with_sbom < i.sbom.bricks ? "t-fail" : "t-pass"}>{i.sbom?.bricks ? `${Math.round((100 * i.sbom.with_sbom) / i.sbom.bricks)} %` : "—"}</b>
           <span>briques en prod avec un SBOM{i.sbom ? ` (${i.sbom.with_sbom} sur ${i.sbom.bricks})` : " (Dependency-Track non configuré)"}</span></div>
         <div><b className={i.exceptions?.expired ? "t-fail" : ""}>{i.exceptions ? i.exceptions.expired : "—"}</b><span>exceptions expirées, sur {i.exceptions ? i.exceptions.active + i.exceptions.expired : 0} acceptées</span></div>
+        <div><b>{(decided.lower ?? 0) + (decided.not_affected ?? 0)}</b><span>CVE baissées ou déclarées non concernées par le CERT
+          ({decided.lower ?? 0} baissées, {decided.not_affected ?? 0} non concernées, {decided.raise ?? 0} montées)</span></div>
       </section>
       <table aria-label="Indicateurs de suivi par mois" className="report-table">
         <thead><tr><th scope="col">Mois</th><th scope="col">Critiques corrigées dans les délais</th><th scope="col">Délai moyen (critique / élevée / moyenne)</th><th scope="col">Stock hors délai en fin de mois</th></tr></thead>

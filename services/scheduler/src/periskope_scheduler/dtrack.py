@@ -56,6 +56,7 @@ def finding_row(f: dict) -> dict:
     cve = v.get("vulnId") if str(v.get("vulnId", "")).startswith("CVE-") else next(
         (x.get("cveId") for x in v.get("aliases") or [] if x.get("cveId")), None)
     severity = str(v.get("severity") or "").lower()
+    description = (v.get("description") or "").lstrip()
     return {
         "component": c.get("uuid"), "vuln": v.get("uuid"), "key": cve or v.get("vulnId") or "?", "cve": cve is not None,
         "severity": severity if severity in SEVERITIES else "unknown",
@@ -64,6 +65,10 @@ def finding_row(f: dict) -> dict:
         "vector": v.get("cvssV3Vector") or v.get("cvssV4Vector"), "kev": bool(v.get("isKev") or v.get("kev")), "epss": v.get("epssScore"),
         "state": a.get("state"), "suppressed": bool(a.get("isSuppressed")),
         "attributed_at": ms((f.get("attribution") or {}).get("attributedOn")),
+        # Which database said it, and whether the component runs (CycloneDX scope: OPTIONAL and EXCLUDED do not).
+        "source": v.get("source"), "scope": c.get("scope"),
+        # Withdrawn by its CNA: NVD keeps the record with this description, and it is no vulnerability.
+        "rejected": description.startswith(("** REJECT **", "Rejected reason:")),
     }
 
 
@@ -138,7 +143,7 @@ async def sync(db: asyncpg.Pool, dt: httpx.AsyncClient | None = None) -> dict[st
             else:
                 parts = await pages(dt, f"/v1/component/project/{p['uuid']}")
                 components, no_purl = len(parts), sum(1 for c in parts if not c.get("purl"))
-            found = [finding_row(f) for f in await pages(dt, f"/v1/finding/project/{p['uuid']}", suppressed="true")]
+            found = [r for f in await pages(dt, f"/v1/finding/project/{p['uuid']}", suppressed="true") if not (r := finding_row(f))["rejected"]]
             for row in found:
                 if row["state"] not in (None, "NOT_SET") or row["suppressed"]:
                     await analysis(dt, p["uuid"], row, conf.exception_days)
@@ -159,7 +164,7 @@ async def sync(db: asyncpg.Pool, dt: httpx.AsyncClient | None = None) -> dict[st
         # Findings of the versions no longer read are dropped with the others: only what runs is kept.
         await conn.execute("DELETE FROM dt_findings")
         cols = ["project", "component", "vuln", "key", "cve", "severity", "title", "component_name", "component_version", "purl", "vector", "kev", "epss",
-                "state", "suppressed", "response", "justification", "detail", "analysed_at", "expires_on", "attributed_at"]
+                "state", "suppressed", "response", "justification", "detail", "analysed_at", "expires_on", "attributed_at", "source", "scope"]
         # A component in two places of one SBOM is one finding.
         records = list({(u, r["component"], r["vuln"]): tuple([u] + [r.get(c) for c in cols[1:]]) for u, rs in findings.items() for r in rs}.values())
         await conn.copy_records_to_table("dt_findings", records=records, columns=cols)

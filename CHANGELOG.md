@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.8.0 — 2026-12-08
+
+- Screens use the whole width of the window instead of a 1 480 px centre column; long component names, paths and vectors wrap inside their cell, and a table wider than its card scrolls inside the card, never the page. A delivered version's open CVEs get the larger column, and the full width below 1 600 px; two-column pages stack below 1 200 px.
+- Decisions, after a functional test by agents playing each role:
+  - a decision taken on a CVSS such as 6.1 was lifted at the next scheduler pass (« score revu de 6.1 à 6.1 »: the snapshot was compared as a 4-byte float);
+  - accepting and refusing the same proposal at once (double click, two tabs) could both succeed: only a pending proposal is accepted or refused, the other gets 409;
+  - a viewer outside a scope could tell which groups, projects and decisions exist from 403/404/409 answers: rights are checked first, and someone else's decision is « introuvable »;
+  - two decisions in force on the same scope: the latest wins; raising a CVE starts its deadline on the day of the decision; lift reasons and statuses in French (« 0,2 % à 60,0 % », « décision levée »).
+- CVE in our context (cyber cell): a Keycloak role `cert` reads everything, decides on CVEs and keeps the environment profiles.
+- Environment profiles: a kind of environment (exposure, SSO, data, criticality) described once, assigned to GitLab groups or projects; every CVE is scored again in it (CVSS environmental metrics, FIRST's formula through the `cvss` library, 3.x and 4.0). The environmental severity sets the priority and the modified vector feeds SSVC. A preview shows how many CVEs go down or up before a change is saved. Screen: Administration › Profils d'environnement (migration 0014).
+- CERT decisions on a CVE, for the organisation, an instance, a group or a project: lower, raise, not concerned or confirm, with VEX reasons and a duration. Floor: an exploited CVE running in prod never goes below « out of cycle ». A decision lifts itself when the threat changes (KEV, CERT-FR, EPSS past the threshold, higher CVSS). A GitLab Maintainer proposes for their group or project, the CERT accepts or refuses. Shown on the CVE sheet, counted in the report.
+- « À arbitrer » queue: new exploitations touching the park, team proposals, lifted decisions, decisions ending soon, contested scores.
+- Each source's CVSS vector (NVD, GitHub, OSV) is kept; the highest counts, and a 2-point spread marks a contested score (badge and filter on Vulnérabilités). CVEs rejected by their CNA are ignored. A build or test dependency (CycloneDX scope optional or excluded) goes one response down.
+- CERT-FR alerts (`vulnFeeds.certfrUrl`, internal mirror) count as exploitation, like KEV. A KEV CVE tied to a ransomware campaign is immediate, even outside prod.
+- EPSS kept at its 30-day peak, so a priority does not flap; the deadline runs from the latest of detection, exploitation becoming known and EPSS crossing the threshold.
+- Tests: a CVE detection date in the feeds test is relative to today (the fixed one ran out of its deadline on 5 December).
+- Administration: « Analyser tout » queues an analysis of every tracked project of an instance on its default branch (`POST /admin/instances/{instance}/analyse`), recorded in the audit log and under the admin's name. A double click within the minute queues nothing more.
+- Visibility: a project shows in Periskope from the Developer level up (group or project). Guests and Reporters no longer see it: evidence, branches and vulnerable components are more than GitLab shows them on a private project.
+- Rights come from GitLab only: the hand-granted rights table, never written by any screen or route, is dropped (migration 0013), with the code that read it and its "whole instance" namespace. Admins stay the Keycloak `admin` role and the `admins` list.
+- Portfolio: « Projet » sorts on the name shown (the path's last segment), and a second click on a column reverses it (`dir=asc|desc`, keyset paging both ways).
+- Detailed CSV: dimensions and practices under their French names, as on screen (one table per language of the code, kept equal by a test).
+- Administration opened by a non-admin says the area is for Periskope admins instead of « Not Found ».
+- Project page: the badge of an analysis launched there stays on « Terminée » or « Analyse impossible » once it ends instead of vanishing.
+- Run page: no comparison asked for an analysis that does not exist.
+- Fonts are served as files, never inlined as data: URIs the Content-Security-Policy refuses (one console error per page).
+- Scheduler log: each GitLab member event logs how many cached rights it dropped (`member_event … forgot=`).
+- CI evidence: a scanner job the runner never really played (system failure, timeout, scheduling) no longer counts as run; one whose own script failed still does.
+- Sync: the first commit of a project created empty queues a sync, so the project is followed within minutes rather than after the night's sync.
+
 ## 1.7.2 — 2026-12-04
 
 - Frontend image: the official nginx image (1.30.8), made unprivileged at build time. `nginxinc/nginx-unprivileged` stopped at 1.30.6 in October and carries four critical CVEs fixed since (HTTP/2, HTTP/3 and mail proxy use-after-free, HTTP/2 window overflow); the image scan stopped the 1.7.1 pipeline on them.

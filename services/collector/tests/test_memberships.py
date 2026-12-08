@@ -27,10 +27,11 @@ def gitlab(tmp_path):
         user = json.loads(request.content)["variables"]["username"]
         return httpx.Response(200, json={"data": {"user": {
             "groupMemberships": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [
-                node(30, group={"fullPath": f"team-{user}"}), node(5, group={"fullPath": "minimal-only"}),
+                node(30, group={"fullPath": f"team-{user}"}), node(5, group={"fullPath": "minimal-only"}), node(20, group={"fullPath": "reporter-only"}),
                 *([node(40, group={"fullPath": "lead-lea"})] if user == "lea" else [])]},
             "projectMemberships": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [
-                node(10, project={"fullPath": "x/guest", "id": "gid://gitlab/Project/42"})]}}}})
+                node(10, project={"fullPath": "x/guest", "id": "gid://gitlab/Project/42"}),
+                node(30, project={"fullPath": "x/dev", "id": "gid://gitlab/Project/43"})]}}}})
     token = tmp_path / "t"
     token.write_text("x")
     return GitLab("https://gitlab.test", token, transport=httpx.MockTransport(handle))
@@ -38,8 +39,8 @@ def gitlab(tmp_path):
 
 async def test_same_login_same_email(tmp_path):
     found = await memberships(gitlab(tmp_path), "alice", "alice@corp.test")
-    assert found["groups"] == ["team-alice"]  # minimal access does not count
-    assert [tuple(p) for p in found["projects"]] == [("x/guest", 42)]
+    assert found["groups"] == ["team-alice"]  # Developer or above: minimal access, Guest and Reporter do not count
+    assert [tuple(p) for p in found["projects"]] == [("x/dev", 43)]
 
 
 async def test_same_login_other_email_is_another_person(tmp_path):

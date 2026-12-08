@@ -54,7 +54,11 @@ export default function Project() {
   // This project's decisions, not only the organisation's: an evidence set aside here shows as such (the scope page refreshes it).
   const checks = useQuery({ queryKey: ["checks", url], queryFn: () => api<Check[]>(`/checks?${new URLSearchParams({ instance, project: path })}`) });
   const activities = useQuery({ queryKey: ["activities"], queryFn: () => api<{ items: Activity[] }>("/activities"), staleTime: Infinity });
-  const activeId = project.data?.active_run;
+  // The run followed stays once it ends (the project then has no active run): its badge says how it ended until the page changes project.
+  const [followed, setFollowed] = useState<{ url: string; id: number } | null>(null);
+  const live = project.data?.active_run;
+  useEffect(() => { if (live) setFollowed({ url, id: live }); }, [live, url]);
+  const activeId = live ?? (followed?.url === url ? followed.id : undefined);
   // Live state by polling: every 3 s, every 10 s once the run is two minutes old (wherever it was launched from).
   const active = useQuery({
     queryKey: ["run", activeId],

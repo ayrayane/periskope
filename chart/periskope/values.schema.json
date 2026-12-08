@@ -14,6 +14,7 @@
       "additionalProperties": false,
       "properties": {
         "kevUrl": { "type": "string", "pattern": "^(https?://.*)?$" },
+        "certfrUrl": { "type": "string", "pattern": "^(https?://.*)?$" },
         "epssUrl": { "type": "string", "pattern": "^(https?://.*)?$" },
         "proxy": { "type": "string", "pattern": "^(https?://.*)?$" }
       }

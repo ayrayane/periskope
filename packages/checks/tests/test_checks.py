@@ -357,6 +357,11 @@ SCANNERS = ["gitlab.secret_detection", "gitlab.image_secret_scan", "gitlab.docke
     (set_(("ran",), None), CheckStatus.UNKNOWN, "illisibles"),
     # Parallel and matrix runs carry the declared job's name with a suffix; another job starting alike is not a run of it.
     (set_(("ran",), ["semgrep-sast 1/2", "secret_detection: [api]", "container_scanning 2/2", "hadolint: [web]", "vulture 1/3"]), CheckStatus.PASS, "CI"),
+    # A job the runner never really played (system failure, timeout) is no run; a scanner whose own script failed did run.
+    (set_(("ran",), [{"name": n, "failureMessage": "There has been a runner system failure, please try again"} for n in
+                     ["semgrep-sast", "secret_detection", "container_scanning", "hadolint", "vulture"]]), CheckStatus.FAIL, "jamais exécuté"),
+    (set_(("ran",), [{"name": n, "failureMessage": "There has been a script failure. Check the job log for more information"} for n in
+                     ["semgrep-sast", "secret_detection", "container_scanning", "hadolint", "vulture"]]), CheckStatus.PASS, "CI"),
     (set_(("ran",), ["semgrep-sast-report", "secret_detection2", "container_scanning_old", "hadolint-fix", "vultures", "semgrep-sast:report", "hadolint report"]), CheckStatus.FAIL, "jamais exécuté"),
 ])
 async def test_declared_scanner_must_have_run(change, status, said, tmp_path):

@@ -98,7 +98,7 @@ def _ts(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value) if value else None
 
 
-GUEST, MAINTAINER = 10, 40
+DEVELOPER, MAINTAINER = 30, 40
 
 
 def level(node: dict[str, Any]) -> int:
@@ -106,8 +106,8 @@ def level(node: dict[str, Any]) -> int:
 
 
 def seen(node: dict[str, Any]) -> bool:
-    """Minimal access (5) does not show the group's projects in GitLab, so not in Periskope either."""
-    return level(node) >= GUEST
+    """Developer or above: Guests and Reporters do not see a project's evidence, branches and vulnerable components in Periskope."""
+    return level(node) >= DEVELOPER
 
 
 MEMBERSHIPS = """

@@ -3,6 +3,7 @@
 No `from __future__ import annotations` here: FastAPI resolves the closure-local dependencies from real annotations."""
 
 import re
+import time
 from datetime import datetime
 from typing import Annotated, Any
 
@@ -54,6 +55,20 @@ def router(state: dict[str, Any], current, audit) -> APIRouter:
         job = await state["arq"].enqueue_job("run_sync", _queue_name=queue(instance), _job_id=f"sync:{instance}")
         await audit(me, "instance.sync", instance)
         return {"queued": job is not None}
+
+    @r.post("/instances/{instance}/analyse", status_code=202)
+    async def analyse_all(instance: str, me: Admin) -> dict:
+        """Every tracked project of the instance on its default branch, queued like the nightly review."""
+        if not await state["db"].fetchval("SELECT 1 FROM gitlab_instances WHERE slug = $1 AND enabled", instance):
+            raise HTTPException(404, "instance inconnue")
+        ids = [x["id"] for x in await state["db"].fetch("SELECT id FROM projects WHERE instance = $1 AND enabled ORDER BY id", instance)]
+        # A double click within the minute queues nothing more; a project already being analysed is skipped by the collector.
+        minute = int(time.time() // 60)
+        for project_id in ids:
+            await state["arq"].enqueue_job("analyse_project", project_id, "user", me.username, _queue_name=queue(instance),
+                                           _job_id=f"all:{project_id}:{minute}")
+        await audit(me, "instance.analyse", instance, after={"projects": len(ids)})
+        return {"queued": len(ids)}
 
     @r.get("/settings")
     async def get_settings(me: Admin) -> dict:

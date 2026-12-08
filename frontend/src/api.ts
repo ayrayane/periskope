@@ -60,7 +60,9 @@ export interface Vulns { critical: number; high: number; medium: number; low: nu
 
 /** SSVC response (D14): it sets the correction deadline (Immédiat, Hors cycle, Planifié; Différé has none). */
 export type Response = "immediate" | "out_of_cycle" | "scheduled" | "deferred";
-export interface VulnItem { key: string; cve: boolean; title: string; severity: keyof Vulns; projects: number; detected_at: string | null; overdue: number; priority: keyof Vulns; response: Response; kev: boolean; epss: number | null; percentile: number | null }
+export interface VulnItem { key: string; cve: boolean; title: string; severity: keyof Vulns; projects: number; detected_at: string | null; overdue: number; priority: keyof Vulns; response: Response; kev: boolean; epss: number | null; percentile: number | null;
+  // A CERT-FR alert, sources that disagree on the CVSS score, a CERT decision in force. Older APIs do not send them.
+  certfr?: boolean; contested?: boolean; decided?: boolean }
 // envs, trees, components: where Dependency-Track finds it (type dependency_track).
 export interface VulnProject { instance: string; path: string; score: number | null; coverage: number | null; severity: keyof Vulns; type: string; detected_at: string | null; overdue: boolean; priority: keyof Vulns; response: Response; kev: boolean; epss: number | null; envs?: string[] | null; trees?: string[] | null; components?: string[] | null }
 /** A project's open vulnerabilities, counted by priority, past their deadline and exploited (KEV). */
@@ -86,7 +88,7 @@ export interface Summary { total: number; analysed: number; score: number | null
   // null: no project of the scope measured (GitLab without Ultimate).
   vulns: (Vulns & { total: number; projects: number; exposed: { instance: string; path: string; vulns: Vulns }[]; sla_hours: Sla; overdue: Sla;
     by_response: Record<Response, number>; by_priority: Partial<Record<keyof Vulns, number>>; dated: number; kev: number }) | null;
-  feeds: Record<"kev" | "epss", Feed>;
+  feeds: Record<"kev" | "epss", Feed> & { certfr?: Feed };
   // Every CVE source and its last completed update: KEV and EPSS (Periskope), NVD, GitHub, OSV (Dependency-Track).
   sources: Source[];
   // Projects of the scope per environment, whatever ?env= asks: a project is counted under each topic it carries.
@@ -253,8 +255,49 @@ export interface Me {
   username: string;
   admin: boolean;
   reads_all: boolean;
+  // The cyber cell (CERT): decides on CVEs in context and keeps the environment profiles.
+  cert?: boolean;
   // Instances whose GitLab rights are still being read. An API older than this page does not send it.
   pending?: string[];
 }
 /** Who is signed in, asked the same way everywhere so that the pages share one answer. */
 export const meQuery = { queryKey: ["me"], queryFn: () => api<Me>("/me"), staleTime: 60_000 };
+
+// The CERT: a CVE in our context, its decisions, the environment profiles and the queue of what the policy cannot settle alone.
+export type Direction = "lower" | "raise" | "not_affected" | "confirm";
+export type DecisionScope = "org" | "instance" | "group" | "project";
+export interface Decision {
+  id: number; key: string; scope: DecisionScope; instance: string | null; path: string | null; direction: Direction; response: Response | null;
+  justifications: string[]; protection: string | null; comment: string | null;
+  status: "proposed" | "active" | "refused" | "lapsed" | "expired" | "revoked";
+  snapshot: { kev: boolean; certfr: boolean; epss: number | null; cvss: number | null }; expires_at: string;
+  proposed_by: string | null; decided_by: string | null; created_at: string; decided_at: string | null; closed_at: string | null; closed_reason: string | null;
+}
+export interface CveProject {
+  instance: string; path: string; severity: keyof Vulns; env_severity: keyof Vulns; base_score: number | null; env_score: number | null; env_vector: string | null;
+  profile: string | null; priority: keyof Vulns; policy: Response; response: Response; decision: number | null; dev_only: boolean; exposed: boolean; deadline_at: string | null;
+}
+export interface CveContext {
+  key: string;
+  facts: { kev: boolean; kev_added: string | null; ransomware: boolean | null; certfr: string | null; certfr_title: string | null; certfr_published: string | null;
+    epss: number | null; percentile: number | null; epss_peak: number | null; above_since: string | null; threshold: number };
+  sources: { source: string; vector: string; score: number }[];
+  contested: boolean; projects: CveProject[]; decisions: Decision[]; can_decide: boolean; can_propose: string[]; sla_hours: Sla;
+}
+export type Exposure = "internet" | "internal" | "isolated";
+export type DataKind = "sensitive" | "internal" | "public";
+export type Criticality = "high" | "medium" | "low";
+export interface EnvProfile {
+  id: number; name: string; exposure: Exposure; sso: boolean; data: DataKind; criticality: Criticality; is_default: boolean;
+  reviewed_at: string; reviewed_by: string | null; stale: boolean; projects: number; groups: number;
+}
+export interface EnvAssignment { instance: string; path: string; kind: "group" | "project"; profile_id: number; updated_by: string | null; updated_at: string }
+export interface Profiles { profiles: EnvProfile[]; assignments: EnvAssignment[]; groups: { instance: string; path: string }[]; default: number }
+export interface QueueKey {
+  key: string; title: string | null; projects: number; prod: number; response: Response; kev_added: string | null; certfr: string | null;
+  certfr_published: string | null; contested: boolean; sources: Record<string, { vector: string; score: number }>;
+}
+export interface CertQueue {
+  threats: QueueKey[]; contested: QueueKey[]; proposals: Decision[]; lapsed: Decision[]; expiring: Decision[];
+  counts: Record<"threats" | "contested" | "proposals" | "lapsed" | "expiring", number>; total: number;
+}

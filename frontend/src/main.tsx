@@ -3,7 +3,7 @@ import { lazy, StrictMode, Suspense, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import "@fontsource-variable/plus-jakarta-sans";
 import { BrowserRouter, Link, MemoryRouter, NavLink, Route, Routes, useLocation } from "react-router-dom";
-import { ApiError, meQuery } from "./api";
+import { api, ApiError, meQuery } from "./api";
 import { Callback, RequireAuth, useUser, userManager } from "./auth";
 import Portfolio from "./pages/Portfolio";
 import Project from "./pages/Project";
@@ -16,11 +16,20 @@ const Admin = lazy(() => import("./pages/Admin"));
 const Report = lazy(() => import("./pages/Report"));
 const Vulnerabilities = lazy(() => import("./pages/Vulnerabilities"));
 const CveSheet = lazy(() => import("./pages/CveSheet"));
+const CertQueue = lazy(() => import("./pages/CertQueue"));
+const Profiles = lazy(() => import("./pages/Profiles"));
 import "./styles.css";
 
 const queries = new QueryClient({
   defaultOptions: { queries: { retry: (n, e) => n < 2 && !(e instanceof ApiError && e.status < 500), refetchOnWindowFocus: false } },
 });
+
+/** The CERT's queue in the menu, with how many subjects wait: new exploitations, proposals, lifted or ending decisions, contested scores. */
+function CertNav() {
+  const summary = useQuery({ queryKey: ["cert-summary"], queryFn: () => api<{ queue?: number }>("/cert/summary"), refetchInterval: 120_000 });
+  const n = summary.data?.queue ?? 0;
+  return <NavLink to="/arbitrer">À arbitrer{n > 0 && <span className="nav-count" aria-label={`${n} sujets`}>{n}</span>}</NavLink>;
+}
 
 function Shell() {
   const user = useUser();
@@ -52,7 +61,9 @@ function Shell() {
         <nav aria-label="Navigation principale" className="pill-nav">
           <Link to="/" aria-current={pathname === "/" || pathname === "/rapport" || pathname.startsWith("/p/") || pathname.startsWith("/r/") ? "page" : undefined}>Tableau de bord</Link>
           <NavLink to="/vulnerabilites">Vulnérabilités</NavLink>
-          {me.data?.admin && <><NavLink to="/cadrage">Cadrage</NavLink><NavLink to="/admin">Administration</NavLink></>}
+          {(me.data?.admin || me.data?.cert) && <CertNav />}
+          {me.data?.admin && <><NavLink to="/cadrage">Cadrage</NavLink><NavLink to="/admin" end>Administration</NavLink></>}
+          {me.data?.cert && !me.data.admin && <NavLink to="/admin/profils">Profils</NavLink>}
         </nav>
         <div className="user">
           <span className="small">{user?.profile.preferred_username}</span>
@@ -75,6 +86,8 @@ function Shell() {
           <Route path="/rapport" element={<Report />} />
           <Route path="/vulnerabilites" element={<Vulnerabilities />} />
           <Route path="/vulnerabilites/cve/:key" element={<CveSheet />} />
+          <Route path="/arbitrer" element={<CertQueue />} />
+          <Route path="/admin/profils" element={<Profiles />} />
           <Route path="*" element={<p className="empty">Page introuvable.</p>} />
         </Routes>
         </Suspense>

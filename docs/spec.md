@@ -186,7 +186,7 @@ Trois principes : un projet est identifié par son instance et son id GitLab, ja
 | `history_monthly` | un point par projet et par mois | `project_id`, `month`, `score`, `coverage` | `by_dimension` | clé `(project_id, month)` |
 | `activities` | une activité DSOMM importée | `uuid`, `referential_version`, `name`, `dimension`, `subdimension`, `level`, `usefulness` | `depends_on` | clé `(uuid, referential_version)` |
 | `scope_decisions` | une décision de périmètre | `target`, `target_id`, `instance`, `project_id`, `decision`, `reason`, `author`, `updated_at` | — | unique `(target, target_id, instance, project_id)` en `NULLS NOT DISTINCT` |
-| `users` / `permissions` | identités vues et droits accordés | `sub`, `username`, `last_login` / `subject`, `instance`, `scope_kind`, `scope_value`, `role` | `roles`, `groups` / — | unique `sub` ; `(subject, subject_id)` |
+| `users` | identités vues | `sub`, `username`, `last_login` | `roles`, `groups` | unique `sub` |
 | `audit_log` | une action écrivante | `at`, `actor`, `action`, `target` | `before`, `after` | Partitionnée par mois |
 
 **Ce que PostgreSQL apporte ici, au-delà du stockage de JSON** : la règle « une seule analyse active par projet et par branche » est un index unique partiel garanti par la base ; l'écriture du `run` et la mise à jour de `project_state` se font dans une même transaction ; le portefeuille, les tendances par namespace et les comparaisons s'écrivent en SQL ; la purge des preuves brutes est la suppression d'une partition, instantanée, et non des millions de suppressions de lignes.
@@ -211,22 +211,23 @@ Aucun mot de passe dans l'outil : l'authentification passe entièrement par le K
 
 | Qui | Voit | Peut lancer une analyse | Peut cadrer le périmètre | Administre |
 | --- | --- | --- | --- | --- |
-| membre GitLab (Guest à Developer) | son périmètre | non | non | non |
+| Developer GitLab du groupe ou du projet | son périmètre | non | non | non |
 | Maintainer ou Owner GitLab du groupe ou du projet | son périmètre | sur ces projets | dérogation projet uniquement | non |
-| rôle Keycloak `admin` | tout | partout | organisation et projet | réglages, synchronisation, purge |
+| rôle Keycloak `cert` (cellule cyber) | tout | non | non | décisions sur les CVE, profils d'environnement |
+| rôle Keycloak `admin` | tout | partout | organisation et projet | réglages, synchronisation, purge, et ce que fait `cert` |
 
 Le rôle Keycloak `maintainer` ne donne plus le lancement (audit de sécurité de la v1) : un mainteneur Keycloak qui n'est que Developer dans GitLab est refusé.
 
-**Périmètre visible : l'appartenance GitLab fait foi.** Un utilisateur non-admin voit exactement les projets dont il est membre dans GitLab, sur chaque instance, directement ou par un groupe, quel que soit son rôle. Aucune table de correspondance à maintenir : qui voit un projet dans GitLab le voit dans Periskope, et perd l'accès le jour où il quitte le groupe.
+**Périmètre visible : l'appartenance GitLab fait foi.** Un utilisateur non-admin voit exactement les projets dont il est membre dans GitLab au niveau **Developer ou plus** (Developer, Maintainer, Owner), sur chaque instance, directement ou par un groupe, quel que soit son rôle Keycloak. Guest et Reporter ne voient rien : les preuves, les branches et les composants vulnérables en disent plus que ce que GitLab leur montre d'un projet privé. Aucune table de correspondance à maintenir : qui développe un projet dans GitLab le voit dans Periskope, et perd l'accès le jour où il quitte le groupe ou y descend sous Developer.
 
 1. **Identification sur chaque instance.** Le `preferred_username` Keycloak est cherché dans les utilisateurs de l'instance (`/users?username=`), avec l'e-mail en repli si les noms diffèrent. Un utilisateur absent d'une instance n'y voit rien.
 2. **Appartenances, calculées par le collecteur.** L'API ne parle jamais à GitLab : c'est un job `resolve_memberships` du collecteur de l'instance qui, avec le jeton de service, récupère les appartenances de l'utilisateur (`/users/:id/memberships`), groupes et projets. Un groupe donne accès à tous les projets suivis sous son chemin.
 3. **Cache.** Le résultat — la liste des `(instance, namespace)` et `(instance, projet)` visibles — est gardé 15 minutes dans Valkey. L'API lit ce cache ; s'il manque ou a expiré, elle met le job en file en priorité haute et attend jusqu'à 2 secondes. Si le collecteur n'a pas répondu, l'API ne confond pas « pas encore lu » et « aucun droit » : `/me` nomme les instances dont les droits sont encore en lecture, et l'interface attend en l'affichant (« Lecture de vos droits GitLab ») puis s'ouvre d'elle-même ; après 15 secondes elle s'ouvre avec un bandeau et se recharge dès que les droits sont lus. Une entrée encore utilisée est relue avant d'expirer : une personne au travail ne retombe pas sur un cache vide. Un ajout, un retrait ou un changement de rôle dans GitLab (groupe ou projet) arrive par le hook système : le cache de cette personne est effacé, et sa page suivante relit ses droits, en moins d'une minute (le périmètre calculé est gardé une minute par jeton). Un groupe renommé ou supprimé efface le cache de toute l'instance, car un chemin libéré peut revenir sous un autre groupe. Sans hook, ou si un événement se perd, un changement est effectif en 15 minutes au plus.
-4. **Compléments.** Les droits accordés à la main par un admin (un RSSI qui n'est membre d'aucun groupe, par exemple) s'ajoutent à ce périmètre ; le rôle Keycloak `admin` voit tout.
+4. **Pas de droit à la main.** GitLab est la seule source : aucun écran ne donne un projet à quelqu'un qui n'en est pas Developer. Le rôle Keycloak `admin` (ou un login listé dans `admins`) voit tout, les rôles `auditor` et `cert` lisent tout ; pour qu'un RSSI suive une équipe, on lui donne le niveau Developer sur son groupe dans GitLab, ou l'un de ces rôles.
 
 Un filtre de périmètre est appliqué dans la couche d'accès aux données, pas dans les vues : toute requête sur `projects` et `runs` passe par un `visible_to(user)` qui ajoute la condition. Une ressource hors périmètre renvoie **404**, pas 403 — l'existence d'un projet est elle-même une information.
 
-**Plusieurs instances.** Un namespace n'a de sens que dans son instance : chaque droit porte l'instance (`gl-prod:plateforme/equipe-a`), et un admin peut être restreint à une instance. Un utilisateur présent sur deux instances voit les deux sous une seule identité, celle de Keycloak, quels que soient ses comptes GitLab. L'appartenance GitLab, qui fait foi pour les droits, est interrogée instance par instance, avec le jeton de service de chacune.
+**Plusieurs instances.** Un namespace n'a de sens que dans son instance : chaque droit porte l'instance (`gl-prod:plateforme/equipe-a`). Un admin l'est de toutes les instances. Un utilisateur présent sur deux instances voit les deux sous une seule identité, celle de Keycloak, quels que soient ses comptes GitLab. L'appartenance GitLab, qui fait foi pour les droits, est interrogée instance par instance, avec le jeton de service de chacune.
 
 **Traçabilité.** Toute écriture (lancement, décision de périmètre, changement de réglage, octroi de droit) part dans `audit_log` avec l'auteur réel, jamais « système ».
 
@@ -365,6 +366,22 @@ Les 174 preuves non retenues au départ restent dans le catalogue, écartées av
 
 **Et la marche à suivre.** Chaque preuve porte, en plus de son message, une action rédigée une fois pour toutes (« activer la protection de la branche par défaut », « publier un rapport CycloneDX dans les artefacts du pipeline ») et, quand il existe, le lien vers le composant CI ou la documentation maison. La feuille de route d'un projet, c'est la liste des activités retenues non en place, triée par niveau, prérequis satisfaits et utilité DSOMM.
 
+## Vulnérabilités dans notre contexte : la politique et le CERT
+
+La politique automatique traite la masse ; le CERT (rôle `cert`) ajuste ce qu'elle ne peut pas savoir. Tout se calcule à la lecture, dans `periskope_db.vulns` : une seule définition pour l'API, le registre et les alertes.
+
+**Exploitation.** Une CVE est exploitée si elle est au catalogue KEV de la CISA ou dans une alerte CERT-FR (`vulnFeeds.certfrUrl`, miroir interne au format JSON du CERT-FR). Liée à une campagne de rançongiciel (KEV), elle passe en Immédiat même hors prod. L'EPSS retenu est le plus haut des 30 derniers jours : la priorité ne change pas tous les jours.
+
+**Délai.** Il part de la date la plus récente entre la première détection, l'entrée dans KEV ou CERT-FR et le passage du seuil EPSS. Une CVE déjà au-dessus du seuil au premier relevé garde sa date de détection.
+
+**Le score reçu.** Periskope garde le vecteur CVSS de chaque source que Dependency-Track rapproche (NVD, GitHub, OSV) et retient le plus haut. Deux sources à 2 points ou plus l'une de l'autre : la CVE est « score contestée », dans la file du CERT. Une CVE rejetée par son CNA est ignorée. Une dépendance de build ou de test (portée CycloneDX `optional` ou `excluded`) descend d'un cran.
+
+**Profils d'environnement.** Un profil décrit un type d'environnement une fois : exposition (Internet, réseau interne, poste isolé), accès derrière le SSO, données traitées, criticité métier. Il s'affecte à un groupe GitLab (valable pour ses sous-groupes et ses projets) ou à un projet (qui l'emporte). Ce qui n'en a pas prend le profil par défaut, prudent (Internet, sans SSO, données sensibles, criticité haute) : rien d'oublié n'est sous-évalué. Periskope recalcule le score CVSS environnemental de chaque CVE (formule FIRST, bibliothèque `cvss`, CVSS 3.x et 4.0) : réseau interne → `MAV:A`, poste isolé → `MAV:L`, SSO → `MPR:L`, données → `CR`, criticité → `IR` et `AR`. La sévérité recalculée fixe la priorité, et le vecteur modifié alimente SSVC : une faille sur un service interne n'est plus « attaquable par le réseau sans privilège ». Modifier un profil recalcule toutes les applications qui l'utilisent ; l'écran montre avant l'enregistrement combien de CVE baissent ou montent. Chaque changement porte une raison et part au journal d'audit ; un profil non revu depuis un an est signalé.
+
+**Décisions du CERT.** Sur une CVE, pour toute l'organisation, une instance, un groupe ou un projet (la plus précise l'emporte) : baisser ou monter la réponse, déclarer non concerné, ou confirmer la politique. Une raison au moins, tirée des justifications VEX pour baisser (absent à l'exécution, code jamais appelé, fonction désactivée, entrée inatteignable, protection en place à nommer) ou du contexte pour monter. Durée de 1 à 365 jours. Une CVE exploitée qui tourne en prod ne descend jamais sous Hors cycle, sauf « non concerné ». Chaque décision garde ce qui était connu ce jour-là (KEV, CERT-FR, EPSS, CVSS) : une entrée dans KEV ou CERT-FR, un EPSS qui passe le seuil ou un CVSS revu à la hausse la lève d'elle-même. Un Maintainer GitLab propose pour son groupe ou son projet ; le CERT valide ou refuse (quatre yeux).
+
+**File « À arbitrer ».** Nouvelles exploitations touchant le parc (15 jours), propositions des équipes, décisions levées (30 jours), décisions qui expirent sous 15 jours, scores contestés. Le reste suit la politique sans intervention.
+
 ## API REST
 
 FastAPI, préfixe `/api/v1`, JSON uniquement, authentification Bearer Keycloak sur tout sauf `/api/v1/health` et la réception des webhooks. Schéma OpenAPI généré depuis les modèles Pydantic et servi sur `/api/v1/openapi.json`. Les listes lisent `project_state`, jamais `runs` : le portefeuille de 30 000 projets se pagine sur un index, il ne se calcule pas.
@@ -389,7 +406,14 @@ FastAPI, préfixe `/api/v1`, JSON uniquement, authentification Bearer Keycloak s
 | `GET /roadmap` | tous | Activités retenues non en place, avec la marche à suivre |
 | `GET /stats/trend` | tous | Série de scores par instance, namespace et période |
 | `POST /admin/instances/{instance}/sync` | admin | Relance la synchronisation d'une instance |
+| `POST /admin/instances/{instance}/analyse` | admin | Met en file une analyse de chaque projet suivi de l'instance (branche par défaut) |
 | `GET` / `PUT /admin/settings` | admin | Réglages à chaud (heures, seuils) |
+| `GET /cves/{key}/context` | tous | Une CVE dans le périmètre : menace (KEV, CERT-FR, EPSS), score de chaque source, score environnemental et réponse de chaque projet, décisions |
+| `POST /cves/{key}/decisions` | cert, admin ; maintainer propose | Décision du CERT, ou proposition d'un Maintainer pour son groupe ou son projet |
+| `POST /decisions/{id}/accept`, `/refuse`, `/extend` ; `DELETE /decisions/{id}` | cert, admin | Valide ou refuse une proposition, prolonge, lève (une équipe retire sa propre proposition) |
+| `GET /cert/queue` ; `GET /cert/summary` | cert, admin ; tous | La file « À arbitrer » ; les décisions en vigueur par sens |
+| `GET` / `POST /profiles` ; `PUT` / `DELETE /profiles/{id}` ; `GET /profiles/{id}/history` | cert, admin | Profils d'environnement |
+| `PUT /profile-assignments` ; `POST /profiles/preview` | cert, admin | Affecte un profil à un groupe ou un projet ; effet d'un changement avant de l'enregistrer |
 | `POST /hooks/gitlab/{instance}` | GitLab (secret) | Reçoit push, merge, pipeline et hooks système ; répond 202 et met en file, sur le service `scheduler` |
 | `GET /health` | public | État de l'API, de PostgreSQL, de Valkey et des collecteurs, instance par instance |
 

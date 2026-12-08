@@ -205,12 +205,21 @@ def test_every_sort_pages_to_the_end(client, db):
     asyncio.run(seed())
     client.who["v"] = Viewer(f"s-{uuid.uuid4().hex}", "root", admin=True)
     for sort in ("name", "score", "last_run"):
-        seen, cursor = [], ""
-        while cursor is not None:
-            page = client.get(f"/api/v1/projects?sort={sort}&limit=1&cursor={cursor}").json()
-            seen += [p["path"] for p in page["items"]]
-            cursor = page["next_cursor"]
-        assert seen == [path for _, path, _ in PROJECTS], sort
+        orders = {}
+        for direction in ("asc", "desc"):
+            seen, cursor = [], ""
+            while cursor is not None:
+                page = client.get(f"/api/v1/projects?sort={sort}&dir={direction}&limit=1&cursor={cursor}").json()
+                seen += [p["path"] for p in page["items"]]
+                cursor = page["next_cursor"]
+            whole = [p["path"] for p in client.get(f"/api/v1/projects?sort={sort}&dir={direction}&limit=200").json()["items"]]
+            assert seen == whole and sorted(seen) == sorted(path for _, path, _ in PROJECTS), (sort, direction)
+            orders[direction] = seen
+        if sort == "name":  # the name shown, the path's last segment
+            names = [p.rsplit("/", 1)[-1].lower() for p in orders["asc"]]
+            assert names == sorted(names) == ["app", "lib", "other", "x"] and orders["desc"] == orders["asc"][::-1]
+    # Ties keep the id order and projects without a key come last, whichever the direction.
+    assert orders["asc"][-1] == orders["desc"][-1]
 
 
 def test_rights_still_being_read_are_said_then_served(client, monkeypatch):
@@ -414,7 +423,8 @@ def test_scope_api(client, db, tmp_path):
         ("team-a/app", "prod"), ("team-a/sub/lib", "dev")}
     assert client.get("/api/v1/projects/export.csv?instance=gl&env=dev").text.count("\n") == 2
     detail = client.get("/api/v1/projects/export.csv?instance=gl&detail=true")
-    assert "attachment" in detail.headers["content-disposition"] and "Version control" in detail.text
+    # Dimensions and practices under the names the screens use.
+    assert "attachment" in detail.headers["content-disposition"] and "Gestion de versions" in detail.text and "Version control" not in detail.text
     client.who["v"] = Viewer(f"s-{uuid.uuid4().hex}", "nobody")
     assert client.get("/api/v1/projects/export.csv").text.lstrip("\ufeff").count("\n") == 1  # header only
     assert client.get("/api/v1/groups/heatmap").json()["rows"] == [] and client.get("/api/v1/projects/trend").json()["declining"] == []
@@ -448,6 +458,20 @@ def test_admin_routes(client):
     assert client.get("/api/v1/admin/settings").json()["changed"]["catch_up_at"]["updated_by"] == "root"
     assert client.get("/api/v1/admin/audit?action=settings").json()["items"][0]["after"] == {"catch_up_at": "02:15", "on_demand_per_hour": 5}
     client.put("/api/v1/admin/settings", json={"catch_up_at": "01:00", "on_demand_per_hour": 10})
+
+    # « Analyser tout »: one job per tracked project of the instance, which the collector runs as the admin's request.
+    import redis
+
+    valkey = redis.Redis.from_url(os.environ["PERISKOPE_VALKEY_URL"])
+    assert client.post("/api/v1/admin/instances/nowhere/analyse").status_code == 404
+    assert client.post("/api/v1/admin/instances/gl/analyse").json() == {"queued": 4}
+    jobs = [j for j in valkey.zrange("collect:gl", 0, -1) if j.startswith(b"all:")]
+    try:
+        assert len(jobs) == 4
+        assert client.get("/api/v1/admin/audit?action=instance.analyse").json()["items"][0]["after"] == {"projects": 4}
+    finally:
+        valkey.zrem("collect:gl", *jobs)
+        valkey.delete(*[b"arq:job:" + j for j in jobs])
 
     # A bulk decision writes many rows at the same instant: paging one row at a time still serves each of them once.
     async def bulk():
@@ -693,6 +717,37 @@ def test_empty_webhook_secret_accepts_nothing(tmp_path, monkeypatch):
     assert hook.post("/hooks/gitlab/gl", json={"object_kind": "push"}, headers={"X-Gitlab-Token": ""}).status_code == 401
 
 
+async def test_first_push_brings_an_empty_project_in(db, tmp_path, monkeypatch):
+    """A project created empty is set aside; its first commit queues a sync instead of waiting for the night."""
+    import httpx
+    from arq import create_pool
+    from arq.connections import RedisSettings
+    from periskope_scheduler import app as scheduler
+
+    (tmp_path / "gitlab-webhook-gl").mkdir()
+    (tmp_path / "gitlab-webhook-gl" / "token").write_text("s3cret")
+    monkeypatch.setenv("PERISKOPE_SECRETS_DIR", str(tmp_path))
+    await db.execute("INSERT INTO projects (instance, gitlab_id, path, namespace_path, namespace_kind, default_branch, excluded_reason, enabled)"
+                     " VALUES ('gl', 9960, 'team-a/new', 'team-a', 'group', NULL, 'projet vide', false),"
+                     " ('gl', 9961, 'team-a/old', 'team-a', 'group', 'main', 'projet archivé', false)")
+    arq = await create_pool(RedisSettings.from_dsn(os.environ.get("PERISKOPE_TEST_VALKEY_URL", "redis://localhost:56379")))
+    monkeypatch.setitem(scheduler.state, "instances", {"gl": INSTANCE})
+    monkeypatch.setitem(scheduler.state, "arq", arq)
+    monkeypatch.setitem(scheduler.state, "db", db)
+    hook = httpx.AsyncClient(transport=httpx.ASGITransport(app=scheduler.app), base_url="http://s", headers={"X-Gitlab-Token": "s3cret"})
+
+    def push(gitlab_id):
+        return {"object_kind": "push", "ref": "refs/heads/main", "project": {"id": gitlab_id, "default_branch": "main"}}
+    try:
+        assert (await hook.post("/hooks/gitlab/gl", json=push(9961))).json() == {"queued": None}  # archived: nothing to do
+        assert (await hook.post("/hooks/gitlab/gl", json=push(9960))).json() == {"queued": "sync"}
+    finally:
+        await arq.delete("arq:job:sync:gl")
+        await arq.zrem("collect:gl", "sync:gl")
+        await hook.aclose()
+        await arq.aclose()
+
+
 def test_member_events_drop_cached_rights(tmp_path, monkeypatch):
     """A right given or taken in GitLab reaches Periskope on the person's next call, not 15 min later."""
     import asyncio
@@ -760,9 +815,9 @@ def test_exploitation_feeds_set_priority_and_deadline(client, database_url, monk
                                                                  "knownRansomwareCampaignUse": "Known"}]}
     epss = gzip.compress(b"#model_version:v2025.03.14,score_date:2026-11-08T00:00:00+0000\ncve,epss,percentile\n"
                          b"CVE-2023-0001,0.9,0.99\nCVE-2023-0002,0.001,0.1\nCVE-2023-0003,0.4,0.97\n")
-    findings = [  # one project, three CVEs detected long ago
+    findings = [  # one project, two CVEs detected long ago and one two days ago (still within its deadline)
         {"key": "CVE-2023-0001", "cve": True, "severity": "medium", "title": "a", "type": "dependency_scanning", "detected_at": "2026-01-01T00:00:00Z"},
-        {"key": "CVE-2023-0002", "cve": True, "severity": "critical", "title": "b", "type": "dependency_scanning", "detected_at": "2026-11-05T00:00:00Z"},
+        {"key": "CVE-2023-0002", "cve": True, "severity": "critical", "title": "b", "type": "dependency_scanning", "detected_at": f"{today - timedelta(days=2)}T00:00:00Z"},
         {"key": "CVE-2023-0003", "cve": True, "severity": "low", "title": "c", "type": "dependency_scanning", "detected_at": "2026-01-01T00:00:00Z"},
     ]
 

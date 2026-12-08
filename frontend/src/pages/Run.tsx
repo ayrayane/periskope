@@ -20,7 +20,7 @@ export default function Run() {
   const diff = useQuery({
     queryKey: ["diff", id, run.data?.status],
     queryFn: () => api<Diff>(`/runs/${id}/diff`),
-    enabled: run.data?.status !== "queued" && run.data?.status !== "running",
+    enabled: !!run.data && run.data.status !== "queued" && run.data.status !== "running",
     retry: false,
   });
   const checks = useQuery({ queryKey: ["checks"], queryFn: () => api<Check[]>("/checks"), staleTime: Infinity });

@@ -45,6 +45,8 @@ export default function Vulnerabilities() {
   const listQs = new URLSearchParams(scope);
   if (get("q")) listQs.set("q", get("q")!);
   if (severity) listQs.set("severity", severity);
+  const contested = get("conteste") === "1";
+  if (contested) listQs.set("contested", "true");
   const list = useQuery({ queryKey: ["vulns", listQs.toString()], enabled: byCve, queryFn: () => api<{ measured: number; items: VulnItem[]; sla_hours: Sla }>(`/vulnerabilities?${listQs}`), placeholderData: keepPreviousData });
   const projects = useQuery({
     queryKey: ["vuln-projects", key, scope.toString()], enabled: !!key,
@@ -96,6 +98,8 @@ export default function Vulnerabilities() {
           options={[["", "Toutes les instances"], ...instances.map((i) => [i.slug, i.name] as const)]} />
         {namespace && <button type="button" className="chip" onClick={() => set({ namespace: null, cve: null })} aria-label={`Retirer le filtre groupe ${namespace}`}>Groupe {namespace} ✕</button>}
         {!byProject && <Select label="Sévérité" hideLabel value={severity} onChange={(v) => set({ severite: v || null })} options={LEVELS} />}
+        {!byProject && <button type="button" className="chip" aria-pressed={contested} onClick={() => set({ conteste: contested ? null : "1" })}
+          title="Les sources (NVD, GitHub, OSV) s'écartent de 2 points ou plus sur le score CVSS">Scores contestés{contested ? " ✕" : ""}</button>}
       </form>}
 
       {(byCve || byProject) && summary.data && summary.data.total > 0 && <Coverage s={summary.data} bucket={bucket} onBucket={(b) => set({ couverture: b === bucket ? null : b })}
@@ -147,7 +151,7 @@ export default function Vulnerabilities() {
                         {v.cve && <span className="muted small vuln-title">{v.title}</span>}
                       </td>
                       <td><SevTag s={v.severity} /></td>
-                      <td><Priority p={v.priority} kev={v.kev} epss={v.epss} /> <Response r={v.response} /></td>
+                      <td><Priority p={v.priority} kev={v.kev} epss={v.epss} /> <Response r={v.response} /> <CertTags v={v} /></td>
                       <td><Age since={v.detected_at} overdue={v.overdue > 0} deadline={list.data!.sla_hours[v.response]} />
                         {v.overdue > 0 && v.overdue < v.projects && <span className="muted small vuln-title">{v.overdue} projet{v.overdue > 1 ? "s" : ""} sur {v.projects}</span>}</td>
                       <td className="num">{v.projects}</td>
@@ -194,6 +198,15 @@ export default function Vulnerabilities() {
       )}
     </article>
   );
+}
+
+/** What the CERT adds to a CVE: a CERT-FR alert, sources that disagree on its score, a decision in force. */
+function CertTags({ v }: { v: VulnItem }) {
+  return <>
+    {v.certfr && <span className="badge tone-fail" title="Alerte CERT-FR : exploitation active">CERT-FR</span>}
+    {v.contested && <span className="badge tone-warn" title="Les sources s'écartent de 2 points ou plus sur le score CVSS : le CERT tranche">Score contesté</span>}
+    {v.decided && <span className="badge tone-info" title="Une décision du CERT s'applique à au moins un projet">Décision CERT</span>}
+  </>;
 }
 
 /** A project's group path, breakable after each « / » so a narrow column wraps between segments, never inside a name. */
@@ -330,7 +343,7 @@ function Deadlines({ v, feeds, sources }: { v: NonNullable<Summary["vulns"]>; fe
         </tbody>
       </table>
       <p className="muted small">{none ? "KEV et EPSS non configurés (miroir interne, valeurs vulnFeeds du chart) : l'exploitation n'est pas connue, la réponse suit la sévérité et l'environnement."
-        : `Exploitation : ${feed("KEV", feeds.kev)} · ${feed("EPSS", feeds.epss)}.`}</p>
+        : `Exploitation : ${feed("KEV", feeds.kev)} · ${feed("EPSS", feeds.epss)}${feeds.certfr?.configured ? ` · ${feed("CERT-FR", feeds.certfr)}` : ""}.`}</p>
       {mirrors.length > 0 && <p className="small sources">Sources de CVE de Dependency-Track : {mirrors.map((x, i) => (
         <span key={x.name}>{i > 0 && " · "}{x.name} {x.completed_at ? `du ${day(x.completed_at)}` : "jamais mise à jour"}
           {stale(x) && <span className="badge tone-fail">plus de 2 jours</span>}</span>))}</p>}

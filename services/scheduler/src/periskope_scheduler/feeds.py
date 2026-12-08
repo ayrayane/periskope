@@ -1,4 +1,4 @@
-"""KEV and EPSS, from the official sites or an internal mirror: read each night, a table replaced only by a feed that parsed."""
+"""KEV, EPSS and CERT-FR alerts, from the official sites or an internal mirror: read each night, a table replaced only by a feed that parsed."""
 from __future__ import annotations
 
 import csv
@@ -15,6 +15,7 @@ import certifi
 import httpx
 import structlog
 from periskope_core.settings import env
+from periskope_db import settings as hot
 
 log = structlog.get_logger()
 
@@ -42,10 +43,44 @@ def parse_epss(raw: bytes) -> tuple[list[tuple[str, float, float]], str | None]:
     return [(r["cve"].strip().upper(), float(r["epss"]), float(r["percentile"])) for r in csv.DictReader(io.StringIO(text))], published
 
 
+def parse_certfr(raw: bytes) -> tuple[list[tuple[str, str, str | None, date | None]], str | None]:
+    """CERT-FR alerts (active exploitation) as the mirror gathers them: a JSON list of CERT-FR documents, or {"items": [...]}, each in
+    CERT-FR's own JSON (reference, title, cves as names or {"name"}, revisions with revision_date). One row per CVE: its earliest alert."""
+    doc = json.loads(raw)
+    items = (doc.get("items") or doc.get("alerts") or []) if isinstance(doc, dict) else doc
+    day = lambda v: date.fromisoformat(str(v)[:10]) if v else None
+    rows: dict[str, tuple[str, str, str | None, date | None]] = {}
+    for a in items:
+        reference = a.get("reference") or a.get("ref")
+        published = day(a.get("date") or min((r.get("revision_date") for r in a.get("revisions") or [] if r.get("revision_date")), default=None))
+        for c in a.get("cves") or []:
+            cve = (c if isinstance(c, str) else c.get("name") or "").strip().upper()
+            if cve.startswith("CVE-") and reference and (cve not in rows or (published and (rows[cve][3] is None or published < rows[cve][3]))):
+                rows[cve] = (cve, reference, a.get("title"), published)
+    latest = max((r[3] for r in rows.values() if r[3]), default=None)
+    return list(rows.values()), latest.isoformat() if latest else None
+
+
 FEEDS: dict[str, Any] = {
     "kev": ("KEV_URL", parse_kev, "vuln_kev", ["cve", "date_added", "due_date", "ransomware"]),
     "epss": ("EPSS_URL", parse_epss, "vuln_epss", ["cve", "score", "percentile"]),
+    "certfr": ("CERTFR_URL", parse_certfr, "vuln_certfr", ["cve", "reference", "title", "published"]),
 }
+
+
+async def epss_peak(conn: asyncpg.Connection, threshold: float) -> None:
+    """Each CVE's highest EPSS of about the last 30 days, and since when it is at or above the threshold. A CVE already above it when
+    first seen crossed it at an unknown date (-infinity): its deadline keeps running from its detection.
+    shortcut: a peak older than 30 days falls back to today's score, not to the second highest of the window; a daily history would."""
+    await conn.execute(
+        "INSERT INTO vuln_epss_peak (cve, score, seen_on, above_since) SELECT cve, score, current_date,"
+        " CASE WHEN score >= $1 THEN '-infinity'::date END FROM vuln_epss"
+        " ON CONFLICT (cve) DO UPDATE SET score = excluded.score, seen_on = current_date"
+        " WHERE excluded.score >= vuln_epss_peak.score OR vuln_epss_peak.seen_on < current_date - 30", threshold)
+    await conn.execute("DELETE FROM vuln_epss_peak p WHERE NOT EXISTS (SELECT 1 FROM vuln_epss e WHERE e.cve = p.cve)")
+    await conn.execute(
+        "UPDATE vuln_epss_peak SET above_since = CASE WHEN score >= $1 THEN coalesce(above_since, current_date) END"
+        " WHERE (score >= $1) <> (above_since IS NOT NULL)", threshold)
 
 
 # A dated archive (a pipeline drops one file a day in Nexus): {date} is tried from today back, a missing day is skipped.
@@ -106,6 +141,8 @@ async def refresh(db: asyncpg.Pool) -> None:
             async with db.acquire() as conn, conn.transaction():
                 await conn.execute(f"TRUNCATE {table}")
                 await conn.copy_records_to_table(table, records=rows, columns=columns)
+                if name == "epss":
+                    await epss_peak(conn, (await hot.load(conn)).epss_high_pct / 100)
                 await conn.execute(
                     "INSERT INTO vuln_feeds (name, url, fetched_at, rows, published, error) VALUES ($1, $2, now(), $3, $4, NULL)"
                     " ON CONFLICT (name) DO UPDATE SET url = $2, fetched_at = now(), rows = $3, published = $4, error = NULL",

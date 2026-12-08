@@ -79,7 +79,7 @@ function Version({ uuid }: { uuid: string }) {
   if (!v.data) return <Skeleton lines={6} label="Chargement de la version…" />;
   const { tree, bricks, findings } = v.data;
   return (
-    <div className="vulns-split">
+    <div className="vulns-split version-split">
       <section className="card" aria-labelledby="version-bricks">
         <h2 id="version-bricks">{tree.name}</h2>
         <p className="card-sub">{treeKind(tree.env)} · lu dans Dependency-Track le {day(tree.synced_at)}</p>
@@ -105,7 +105,7 @@ function Compare({ a, b }: { a: string; b: string }) {
       {d.bricks.length === 0 ? <p className="muted">Mêmes versions de briques.</p> : (
         <ul className="plain">{d.bricks.map((x) => <li key={x.name}><strong>{x.name}</strong> : {x.a ?? "absente"} → {x.b ?? "absente"}</li>)}</ul>
       )}
-      <div className="vulns-split">
+      <div className="vulns-split version-split">
         <div><h3 className="vulns-sub">Seulement dans {d.a.name} ({d.only_a.length})</h3><Findings items={d.only_a} empty="Aucune." /></div>
         <div><h3 className="vulns-sub">Seulement dans {d.b.name} ({d.only_b.length})</h3><Findings items={d.only_b} empty="Aucune." /></div>
       </div>

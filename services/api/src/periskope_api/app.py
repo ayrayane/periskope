@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, R
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
+from periskope_core import labels
 from periskope_core.catalog import CHECKS, FIXES
 from periskope_core.diff import diff
 from periskope_core.referential import ACTIVITIES, REFERENTIAL_VERSION
@@ -27,11 +28,12 @@ from periskope_core.settings import env, queue
 from periskope_db import Viewer, connect, runs
 from periskope_db import scope as scope_db
 from periskope_db import settings as hot
-from periskope_db.vulns import EPSS, FINDINGS, KEV, RESPONSES, overdue, rules
+from periskope_db.vulns import EPSS, FINDINGS, KEV, RESPONSES, SEVERITY, overdue, rules
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from periskope_api import admin as admin_routes
+from periskope_api import cert as cert_routes
 from periskope_api import dtrack as dt_routes
 from periskope_api import fixit as fixit_routes
 from periskope_api.auth import Settings, Verifier, viewer
@@ -128,7 +130,7 @@ async def health() -> dict:
 
 @api.get("/me")
 async def me_(me: Me) -> dict:
-    return {"sub": me.sub, "username": me.username, "admin": me.admin, "reads_all": me.reads_all,
+    return {"sub": me.sub, "username": me.username, "admin": me.admin, "reads_all": me.reads_all, "cert": me.cert,
             "namespaces": sorted(f"{i}:{n}" for i, n in me.namespaces),
             "maintains": sorted(f"{i}:{n}" for i, n in me.maintains),
             # Instances whose GitLab rights are still being read: the interface waits and asks again.
@@ -146,7 +148,8 @@ async def list_instances(me: Me) -> list[dict]:
     return [dict(r) for r in rows if r["slug"] in mine]
 
 
-SORTS = {"score": "s.score", "name": "p.path", "last_run": "s.last_success_at"}
+# "name" is the name the list shows, the path's last segment: sorting on the full path looked unsorted.
+SORTS = {"score": "s.score", "name": "lower(regexp_replace(p.path, '^.*/', ''))", "last_run": "s.last_success_at"}
 
 
 # A project's environment is a GitLab topic it carries (any case); "none" stands for the projects carrying none of them.
@@ -201,6 +204,7 @@ async def list_projects(
     trend: Literal["up", "down"] | None = None,
     vuln_coverage: Literal["reporting", "clean", "blind", "unmeasured"] | None = None,
     sort: Literal["score", "name", "last_run"] = "name",
+    dir: Literal["asc", "desc"] | None = None,
     cursor: str | None = None,
     limit: int = Query(50, ge=1, le=200),
 ) -> dict:
@@ -229,8 +233,9 @@ async def list_projects(
     if vuln_coverage:
         conds.append(f"{COVERAGE} = {arg(vuln_coverage)}")
     key = SORTS[sort]
-    # Keyset on (sort key, id); NULL keys sort last.
-    order = f"{key} {'DESC' if sort != 'name' else 'ASC'} NULLS LAST, p.id"
+    descending = (dir or ("asc" if sort == "name" else "desc")) == "desc"
+    # Keyset on (sort key, id) in either direction; NULL keys sort last.
+    order = f"{key} {'DESC' if descending else 'ASC'} NULLS LAST, p.id"
     if cursor:
         try:
             last_key, last_id = json.loads(base64.urlsafe_b64decode(cursor))
@@ -239,12 +244,11 @@ async def list_projects(
                 last_key = datetime.fromisoformat(last_key)
         except (ValueError, TypeError):
             raise HTTPException(400, "curseur invalide") from None
-        if sort == "name":
-            conds.append(f"(p.path, p.id) > ({arg(last_key)}, {arg(last_id)})")
-        elif last_key is None:
+        if last_key is None:
             conds.append(f"{key} IS NULL AND p.id > {arg(last_id)}")
         else:
-            conds.append(f"({key} < {arg(last_key)} OR ({key} = {arg(last_key)} AND p.id > {arg(last_id)}) OR {key} IS NULL)")
+            past = "<" if descending else ">"
+            conds.append(f"({key} {past} {arg(last_key)} OR ({key} = {arg(last_key)} AND p.id > {arg(last_id)}) OR {key} IS NULL)")
     # The page first, then the latest run of its rows only: never one lookup per project of the whole portfolio.
     rows = await state["db"].fetch(
         f"SELECT page.*, (SELECT status FROM runs WHERE project_id = page.id AND branch = page.default_branch ORDER BY created_at DESC LIMIT 1)"
@@ -256,7 +260,7 @@ async def list_projects(
     nxt = None
     if len(rows) > limit:
         last = items[-1]
-        sort_value = {"score": last["score"], "name": last["path"], "last_run": last["last_success_at"]}[sort]
+        sort_value = {"score": last["score"], "name": last["path"].rsplit("/", 1)[-1].lower(), "last_run": last["last_success_at"]}[sort]
         nxt = base64.urlsafe_b64encode(json.dumps([sort_value, last["id"]], default=str).encode()).decode()
     return {"items": items, "next_cursor": nxt}
 
@@ -342,7 +346,7 @@ async def projects_summary(me: Me, instance: str | None = None, namespace: str |
         f" FROM (SELECT {practices(n)} AS x FROM projects p JOIN project_state s ON s.project_id = p.id WHERE {where}) t", *params, NAMES, LEVELS)
     r = await rules(state["db"])
     late = await state["db"].fetch(
-        f"SELECT {r.priority} AS priority, {r.response} AS response, count(*) AS n, count(*) FILTER (WHERE {overdue(r.deadline)}) AS overdue,"
+        f"SELECT {r.priority} AS priority, {r.response} AS response, count(*) AS n, count(*) FILTER (WHERE {overdue(r)}) AS overdue,"
         f" count(f->>'detected_at') AS dated, count(*) FILTER (WHERE {KEV}) AS kev"
         f" FROM projects p JOIN project_status s ON s.project_id = p.id, {FINDINGS} WHERE {where} GROUP BY 1, 2", *params)
     feeds = {r_["name"]: dict(r_) for r_ in await state["db"].fetch("SELECT name, fetched_at, rows, published, error FROM vuln_feeds")}
@@ -367,7 +371,7 @@ async def projects_summary(me: Me, instance: str | None = None, namespace: str |
                       "by_priority": {k: sum(x["n"] for x in late if x["priority"] == k) for k in ("critical", "high", "medium", "low")},
                       "dated": sum(x["dated"] for x in late if x["response"] in r.hours), "kev": sum(x["kev"] for x in late)} if measured else None,
             # KEV and EPSS: configured or not, and when last read from the mirror.
-            "feeds": {n: {"configured": bool(env(v, "")), **feeds.get(n, {})} for n, v in (("kev", "KEV_URL"), ("epss", "EPSS_URL"))},
+            "feeds": {n: {"configured": bool(env(v, "")), **feeds.get(n, {})} for n, v in (("kev", "KEV_URL"), ("epss", "EPSS_URL"), ("certfr", "CERTFR_URL"))},
             # Every CVE source with its last completed update (Periskope's feeds, DT's mirrors): older than 2 days, new CVEs go unseen.
             "sources": sources}
 
@@ -385,7 +389,7 @@ RANK = rank("f->>'severity'")
 
 @api.get("/vulnerabilities")
 async def list_vulnerabilities(me: Me, instance: str | None = None, namespace: str | None = None, environment: Env = None, q: str | None = Query(None, max_length=100),
-                               severity: Literal["critical", "high", "medium", "low", "info", "unknown"] | None = None) -> dict:
+                               severity: Literal["critical", "high", "medium", "low", "info", "unknown"] | None = None, contested: bool = False) -> dict:
     """Open vulnerabilities of the scope grouped by CVE (by title without one): worst severity and how many projects each touches."""
     where, params = scoped(me, instance, namespace, environment)
     measured = await state["db"].fetchval(
@@ -398,16 +402,20 @@ async def list_vulnerabilities(me: Me, instance: str | None = None, namespace: s
     if severity:
         params.append(SEVERITIES.index(severity) + 1)
         having = f" HAVING min({RANK}) = ${len(params)}"
+    if contested:
+        # The sources disagree on its CVSS score: the CERT arbitrates.
+        where += " AND coalesce((f->>'contested')::boolean, false)"
     # shortcut: the 1 000 most severe and widespread; a search or a severity narrows the rest.
     r = await rules(state["db"])
     rows = await state["db"].fetch(
         f"SELECT f->>'key' AS key, bool_or((f->>'cve')::boolean) AS cve, min(f->>'title') AS title, min({RANK}) AS rank, count(*) AS projects,"
         f" min({rank(r.priority)}) AS prank, min({respond_rank(r.response)}) AS rrank, bool_or({KEV}) AS kev, max({EPSS}) AS epss, max(e.percentile) AS percentile,"
-        f" min((f->>'detected_at')::timestamptz) AS detected_at, count(*) FILTER (WHERE {overdue(r.deadline)}) AS overdue"
+        f" bool_or(cf.cve IS NOT NULL) AS certfr, bool_or(coalesce((f->>'contested')::boolean, false)) AS contested, bool_or(cd.id IS NOT NULL) AS decided,"
+        f" min((f->>'detected_at')::timestamptz) AS detected_at, count(*) FILTER (WHERE {overdue(r)}) AS overdue"
         f" FROM projects p JOIN project_status s ON s.project_id = p.id, {FINDINGS} WHERE {where}"
         f" GROUP BY 1{having} ORDER BY rrank, prank, overdue DESC, rank, projects DESC, key LIMIT 1000", *params)
     return {"measured": measured, "sla_hours": r.hours,
-            "items": [{**{k: x[k] for k in ("key", "cve", "title", "projects", "detected_at", "overdue", "kev", "epss", "percentile")},
+            "items": [{**{k: x[k] for k in ("key", "cve", "title", "projects", "detected_at", "overdue", "kev", "certfr", "contested", "decided", "epss", "percentile")},
                        "severity": SEVERITIES[x["rank"] - 1], "priority": SEVERITIES[x["prank"] - 1], "response": RESPONSES[x["rrank"] - 1]} for x in rows]}
 
 
@@ -419,8 +427,9 @@ async def vulnerability_projects(me: Me, key: str = Query(..., max_length=300), 
     r = await rules(state["db"])
     rows = await state["db"].fetch(
         f"SELECT p.instance, p.path, s.score, s.coverage, f->>'severity' AS severity, f->>'type' AS type, (f->>'detected_at')::timestamptz AS detected_at,"
-        f" {r.priority} AS priority, {r.response} AS response, {KEV} AS kev, {EPSS} AS epss, f->'envs' AS envs, f->'trees' AS trees, f->'components' AS components,"
-        f" coalesce({overdue(r.deadline)}, false) AS overdue FROM projects p JOIN project_status s ON s.project_id = p.id,"
+        f" {r.priority} AS priority, {r.response} AS response, {KEV} AS kev, cf.cve IS NOT NULL AS certfr, {EPSS} AS epss, f->'envs' AS envs, f->'trees' AS trees, f->'components' AS components,"
+        f" {SEVERITY} AS env_severity, ve.base_score, ve.env_score, ve.vector AS env_vector, cd.id AS decision, coalesce((f->>'dev_only')::boolean, false) AS dev_only,"
+        f" {r.start} + make_interval(hours => {r.deadline}) AS deadline_at, coalesce({overdue(r)}, false) AS overdue FROM projects p JOIN project_status s ON s.project_id = p.id,"
         f" {FINDINGS} WHERE {where} AND f->>'key' = ${len(params)} ORDER BY {RANK}, detected_at, p.instance, p.path LIMIT 1000", *params)
     return [dict(r) for r in rows]
 
@@ -434,11 +443,11 @@ async def vulnerabilities_by_project(me: Me, instance: str | None = None, namesp
         params.append(q)
         where += f" AND strpos(lower(p.path), lower(${len(params)})) > 0"
     r = await rules(state["db"])
-    priority, deadline, hours = r.priority, r.deadline, {k: 0 for k in ("critical", "high", "medium", "low")}
+    priority, hours = r.priority, {k: 0 for k in ("critical", "high", "medium", "low")}
     by = lambda k: f"count(*) FILTER (WHERE {priority} = '{k}')"
     rows = await state["db"].fetch(
         f"SELECT p.instance, p.path, s.score, s.coverage, count(*) AS total, {', '.join(f'{by(k)} AS {k}' for k in hours)},"
-        f" count(*) FILTER (WHERE {overdue(deadline)}) AS overdue, count(*) FILTER (WHERE {KEV}) AS kev,"
+        f" count(*) FILTER (WHERE {overdue(r)}) AS overdue, count(*) FILTER (WHERE {KEV}) AS kev,"
         f" count(*) FILTER (WHERE {r.response} = 'immediate') AS immediate, count(*) FILTER (WHERE {r.response} = 'out_of_cycle') AS out_of_cycle"
         f" FROM projects p JOIN project_status s ON s.project_id = p.id, {FINDINGS} WHERE {where} GROUP BY p.id, s.score, s.coverage"
         f" ORDER BY {', '.join(f'{k} DESC' for k in hours)}, overdue DESC, total DESC, p.instance, p.path OFFSET {offset} LIMIT {limit + 1}", *params)
@@ -538,7 +547,7 @@ async def export_csv(me: Me, instance: str | None = None, namespace: str | None 
                     for name, v in sorted(statuses.items()):
                         a = ACTIVITIES[name]
                         proof = " | ".join(f"{c.title} : {results[c.id].get('message', '')}" for c in by_activity.get(name, []) if c.id in results)
-                        w.writerow([cell(x) for x in (r["instance"], r["namespace_path"], r["path"], a.dimension, name, a.level,
+                        w.writerow([cell(x) for x in (r["instance"], r["namespace_path"], r["path"], labels.dimension(a.dimension), labels.practice(name), a.level,
                                     "oui" if a.level <= r["target_level"] else "non", STATUS_FR.get(v.get("status"), v.get("status")), proof)])
                 yield buf.getvalue()
                 buf.seek(0)
@@ -879,3 +888,4 @@ app.include_router(fixit_routes.router(state, current, audit, project_row))
 app.include_router(api)
 app.include_router(dt_routes.router(state, current, scoped))
 app.include_router(admin_routes.router(state, current, audit))
+app.include_router(cert_routes.router(state, current, audit, scoped))

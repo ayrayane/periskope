@@ -2,6 +2,7 @@
 // Check results are drawn per project, then practices, scores and coverage follow Periskope's scoring rules, so every
 // screen tells the same story. Nothing leaves the browser; writes are refused (read-only demo).
 import catalog from "./catalog.json";
+import { certDemo } from "./cert";
 
 type Status = "pass" | "fail" | "unknown" | "not_applicable";
 type Check = (typeof catalog.checks)[number];
@@ -357,14 +358,25 @@ function dtRoute(p: string, q: URLSearchParams): unknown {
   return undefined;
 }
 
-function route(path: string, method: string): unknown {
+// The CERT's screens work in the demo: profiles and decisions change for the visit, in memory.
+const CERT = certDemo({ projects: PROJECTS, kev: KEV, epssOf, responseOf, now: NOW });
+const CERT_PATHS = /^\/(cert\/|cves\/|profiles|profile-assignments|decisions\/)/;
+
+function route(path: string, method: string, body: Record<string, unknown> = {}): unknown {
   const u = new URL(path, "https://demo.invalid");
   const q = u.searchParams;
   const p = decodeURIComponent(u.pathname);
   const fix = /^\/projects\/([^/]+)\/(.+?)\/fixes(?:\/([^/]+?)(\/preview)?)?$/.exec(p);
   if (fix) return demoFix(fix[1], fix[2], fix[3], !!fix[4]);
+  if (CERT_PATHS.test(p)) {
+    try {
+      return CERT.route(p, method, body);
+    } catch (e) {
+      throw new DemoError((e as { status?: number }).status ?? 500, (e as Error).message);
+    }
+  }
   if (method !== "GET") throw new DemoError(403, "Démo en lecture seule : aucune analyse ni modification n'est possible ici.");
-  if (p === "/me") return { sub: "demo", username: "demo", admin: false, reads_all: true, namespaces: [], maintains: [], pending: [] };
+  if (p === "/me") return { sub: "demo", username: "demo", admin: false, reads_all: true, cert: true, namespaces: [], maintains: [], pending: [] };
   if (p === "/instances") return INSTANCES.map(({ sonar, ...i }) => i);
   if (p === "/checks") return CHECKS.map((c) => ({ ...c, scope: null }));
   if (p === "/activities") return { version: "5.0.2", items: ACTIVITIES };
@@ -386,9 +398,15 @@ function route(path: string, method: string): unknown {
     if (q.get("trend")) items = items.filter((x) => trendOf(x) === q.get("trend"));
     if (q.get("unmeasured")) items = items.filter((x) => x.score == null || x.last_error);
     if (q.get("vuln_coverage")) items = items.filter((x) => vulnCoverage(x) === q.get("vuln_coverage"));
-    const sort = q.get("sort");
-    items = [...items].sort(sort === "score" ? (a, b) => (b.score ?? -1) - (a.score ?? -1)
-      : sort === "last_run" ? (a, b) => (b.last_success_at ?? "").localeCompare(a.last_success_at ?? "") : (a, b) => a.path.localeCompare(b.path));
+    // As the API: the name shown (last segment), scores and dates highest first, "dir" reverses, no value last.
+    const sort = q.get("sort") ?? "name";
+    const sign = (q.get("dir") ?? (sort === "name" ? "asc" : "desc")) === "asc" ? 1 : -1;
+    const key = (x: (typeof items)[number]) => (sort === "score" ? x.score : sort === "last_run" ? x.last_success_at : x.path.split("/").pop()!.toLowerCase());
+    items = [...items].sort((a, b) => {
+      const [ka, kb] = [key(a), key(b)];
+      if (ka == null || kb == null) return ka == null ? (kb == null ? 0 : 1) : -1;
+      return sign * (ka < kb ? -1 : ka > kb ? 1 : 0);
+    });
     return { items: items.map(row), next_cursor: null };
   }
   if (p === "/projects/summary") {
@@ -424,22 +442,26 @@ function route(path: string, method: string): unknown {
   if (p === "/vulnerabilities") {
     const measured = inScope(q).filter((x) => x.findings), needle = q.get("q")?.toLowerCase();
     const groups = new Map<string, { key: string; cve: boolean; title: string; severity: string; projects: number; detected_at: string; overdue: number; response: string }>();
-    for (const [f, t] of measured.flatMap((x) => x.findings!.map((f) => [f, x.topics] as const))) {
+    for (const [f, x] of measured.flatMap((x) => x.findings!.map((f) => [f, x] as const))) {
+      const t = x.topics;
       if (needle && !f.key.toLowerCase().includes(needle) && !f.title.toLowerCase().includes(needle)) continue;
       const g = groups.get(f.key) ?? { key: f.key, cve: f.cve, title: f.title, severity: f.severity, projects: 0, detected_at: f.detected_at, overdue: 0, response: "deferred" };
       g.projects++;
       if (late(f, t)) g.overdue++;
-      if (RESP.indexOf(responseOf(f, t)) < RESP.indexOf(g.response)) g.response = responseOf(f, t);
+      const r = CERT.final(x, f).response;
+      if (RESP.indexOf(r) < RESP.indexOf(g.response)) g.response = r;
       Object.assign(g, { priority: priorityOf(f), kev: KEV.has(f.key), epss: epssOf(f.key), percentile: null });
       if (f.detected_at < g.detected_at) g.detected_at = f.detected_at;
       groups.set(f.key, g);
     }
     const rank = (s: string) => SEV.indexOf(s as (typeof SEV)[number]);
+    for (const g of groups.values()) Object.assign(g, CERT.flags(g.key, measured.filter((x) => x.findings!.some((f) => f.key === g.key))));
+    if (q.get("contested")) for (const [k, g] of groups) if (!(g as { contested?: boolean }).contested) groups.delete(k);
     return { measured: measured.length, sla_hours: SLA, items: [...groups.values()].filter((g) => !q.get("severity") || g.severity === q.get("severity")).sort((a, b) => RESP.indexOf(a.response) - RESP.indexOf(b.response) || rank(priorityOf(a)) - rank(priorityOf(b)) || rank(a.severity) - rank(b.severity) || b.projects - a.projects || a.key.localeCompare(b.key)) };
   }
   if (p === "/vulnerabilities/projects") {
     return inScope(q).flatMap((x) => (x.findings ?? []).filter((f) => f.key === q.get("key")).map((f) => ({ instance: x.instance, path: x.path, score: x.score, coverage: x.coverage, severity: f.severity, type: DT_TYPES.has(f.type) && dtTrees(x) ? "dependency_track" : f.type, detected_at: f.detected_at, overdue: late(f, x.topics), priority: priorityOf(f),
-      response: responseOf(f, x.topics), kev: KEV.has(f.key), epss: epssOf(f.key), ...(DT_TYPES.has(f.type) && dtTrees(x) ? { trees: dtTrees(x), components: [] } : {}) })))
+      ...CERT.final(x, f), kev: KEV.has(f.key), epss: epssOf(f.key), ...(DT_TYPES.has(f.type) && dtTrees(x) ? { trees: dtTrees(x), components: [] } : {}) })))
       .sort((a, b) => SEV.indexOf(a.severity) - SEV.indexOf(b.severity) || a.instance.localeCompare(b.instance) || a.path.localeCompare(b.path));
   }
   if (p === "/vulnerabilities/by-project") {
@@ -516,7 +538,7 @@ function route(path: string, method: string): unknown {
 export async function demoApi<T>(path: string, init: RequestInit = {}): Promise<T> {
   await new Promise((r) => setTimeout(r, 120)); // the feel of a network round trip
   try {
-    return route(path, (init.method ?? "GET").toUpperCase()) as T;
+    return route(path, (init.method ?? "GET").toUpperCase(), typeof init.body === "string" ? JSON.parse(init.body) : {}) as T;
   } catch (e) {
     if (e instanceof DemoError) {
       const { ApiError } = await import("../api");

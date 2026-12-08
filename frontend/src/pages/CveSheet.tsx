@@ -1,8 +1,9 @@
-// Follow-up sheet of one CVE, from detection to closure: every version where DT finds it with its analysis, the versions already
-// updated, and when each project opened and closed it.
+// Follow-up sheet of one CVE, from detection to closure: the threat and its score in our environment, the CERT's decisions, every
+// version where DT finds it with its analysis, the versions already updated, and when each project opened and closed it.
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
-import { api, CveSheet as Sheet, DtPlace } from "../api";
+import { api, ApiError, CveSheet as Sheet, DtPlace } from "../api";
+import { DecisionForm, DecisionsCard, ProjectsCard, ThreatCard, useCveContext } from "../components/CertPanel";
 import { treeKind } from "../components/Dtrack";
 import { Skeleton } from "../components/status";
 import { Response, SevTag } from "../components/Vulns";
@@ -17,6 +18,8 @@ const ANSWER: Record<string, string> = { UPDATE: "mise à jour", ROLLBACK: "reto
 export default function CveSheet() {
   const { key = "" } = useParams();
   const q = useQuery({ queryKey: ["cve-sheet", key], queryFn: () => api<Sheet>(`/dt/cve/${encodeURIComponent(key)}`) });
+  const ctx = useCveContext(key);
+  const c = ctx.data;
   const first = q.data?.places[0];
   const open = q.data?.places.filter((p) => p.status === "open" && p.active && p.tree_active) ?? [];
   return (
@@ -28,7 +31,19 @@ export default function CveSheet() {
           {first.kev && <span className="badge tone-fail kev" title="Au catalogue KEV de la CISA : exploitée dans la nature">Exploitée (KEV)</span>}{first.title && <span>{first.title}</span>}
           {key.startsWith("CVE-") && <a href={`https://nvd.nist.gov/vuln/detail/${encodeURIComponent(key)}`} target="_blank" rel="noreferrer">Fiche NVD</a>}</p>}
       </header>
-      {q.isError && <p className="error" role="alert">{(q.error as Error).message}</p>}
+      {c && (
+        <div className="vulns-split cert-split">
+          <div className="cert-col">
+            <ThreatCard c={c} />
+            <ProjectsCard c={c} />
+            <DecisionsCard c={c} />
+          </div>
+          {(c.can_decide || c.can_propose.length > 0) && <DecisionForm key={c.key} c={c} />}
+        </div>
+      )}
+      {ctx.isError && <p className="error" role="alert">{(ctx.error as Error).message}</p>}
+      {/* Found by GitLab alone: Dependency-Track has no sheet for it, the context above is the whole story. */}
+      {q.isError && !(q.error instanceof ApiError && q.error.status === 404 && c?.projects.length) && <p className="error" role="alert">{(q.error as Error).message}</p>}
       {q.isLoading && <Skeleton lines={8} label="Chargement de la fiche…" />}
       {q.data && (
         <>

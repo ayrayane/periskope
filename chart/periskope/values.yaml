@@ -39,7 +39,10 @@ alerts:
 vulnFeeds:
   kevUrl: ""
   epssUrl: ""
-  proxy: ""                        # e.g. http://proxy.internal:3128, used for these two files only
+  # CERT-FR alerts (active exploitation) as an internal mirror gathers them: a JSON list of CERT-FR documents (reference, title,
+  # cves, revisions), or {"items": [...]}. A CVE in an alert counts as exploited, like KEV.
+  certfrUrl: ""
+  proxy: ""                        # e.g. http://proxy.internal:3128, used for these feeds only
   # A URL may hold {date} (YYYY-MM-DD, UTC): the most recent of the last 7 days is read, e.g. a daily archive in Nexus.
 # Prometheus Operator resources: a ServiceMonitor (scheduler), a PodMonitor (collectors) and the spec's alert rules.
 monitoring:
