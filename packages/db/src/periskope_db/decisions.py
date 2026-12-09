@@ -1,6 +1,7 @@
 """The cyber cell's decisions on a CVE: what was known when one was taken, and lifting it when the threat changes or its time runs out."""
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import asyncpg
@@ -13,18 +14,27 @@ JUSTIFICATIONS: dict[str, frozenset[str]] = {
     "not_affected": frozenset({"runtime", "path", "config", "input"}),
     "raise": frozenset({"threat", "exploit", "internet", "critical"}),
     "confirm": frozenset(),
+    # Retaining one source's score: the reason is the comment, required.
+    "source": frozenset(),
 }
-# What is known of a CVE now, each part false or empty without data: exploited (KEV, DT's flag), CERT-FR, EPSS at its peak, highest base CVSS.
+# What is known of a CVE now, each part false or empty without data: exploited (KEV, DT's flag), CERT-FR, EPSS at its peak, highest base CVSS,
+# and each source's vector (a decision retaining one source is lifted when any of them changes).
 FACTS = (
     "SELECT EXISTS (SELECT 1 FROM vuln_kev k WHERE k.cve = {key}) OR EXISTS (SELECT 1 FROM dt_findings x WHERE x.key = {key} AND x.kev) AS kev,"
     " EXISTS (SELECT 1 FROM vuln_certfr c WHERE c.cve = {key}) AS certfr,"
     " (SELECT coalesce(p.score, e.score) FROM vuln_epss e FULL JOIN vuln_epss_peak p USING (cve) WHERE cve = {key}) AS epss,"
-    " (SELECT max(v.base_score) FROM vuln_env v WHERE v.key = {key}) AS cvss")
+    # The highest base score any source gives, not the retained one: retaining a source is no threat change.
+    " coalesce((SELECT max((x.value->>'score')::double precision) FROM project_status s, jsonb_array_elements(s.vuln_findings) f,"
+    "  jsonb_each(f->'scores') x WHERE f->>'key' = {key}), (SELECT max(v.base_score) FROM vuln_env v WHERE v.key = {key})) AS cvss,"
+    " (SELECT coalesce(jsonb_agg(v ORDER BY v), '[]') FROM (SELECT DISTINCT coalesce(x.source, '') || ' ' || x.vector AS v FROM dt_findings x"
+    "  WHERE x.key = {key} AND x.vector IS NOT NULL) y) AS vectors")
 
 
 async def facts(db: asyncpg.Pool | asyncpg.Connection, key: str) -> dict[str, Any]:
     """The snapshot a decision keeps: a later change in any of these lifts it."""
-    return dict(await db.fetchrow(FACTS.format(key="$1"), key))
+    row = dict(await db.fetchrow(FACTS.format(key="$1"), key))
+    row["vectors"] = json.loads(row["vectors"]) if isinstance(row["vectors"], str) else row["vectors"]
+    return row
 
 
 def fr(number: str) -> str:
@@ -40,14 +50,17 @@ async def lapse(db: asyncpg.Pool) -> dict[str, int]:
     was_epss, was_cvss = fr("(d.snapshot->>'epss')::numeric * 100"), fr("(d.snapshot->>'cvss')::numeric")
     lapsed = await db.execute(
         "UPDATE cert_decisions d SET status = 'lapsed', closed_at = now(), closed_reason = w.reason FROM ("
-        "  SELECT d.id, CASE"
+        "  SELECT d.id, coalesce(CASE"
+        # A raise already says the threat is worse, a retained source is about the score: a worse threat lifts neither.
+        "   WHEN d.direction IN ('raise', 'source') THEN NULL"
         "   WHEN n.kev AND NOT coalesce((d.snapshot->>'kev')::boolean, false) THEN 'entrée dans KEV'"
         "   WHEN n.certfr AND NOT coalesce((d.snapshot->>'certfr')::boolean, false) THEN 'alerte CERT-FR'"
         f"  WHEN n.epss >= {threshold} AND coalesce((d.snapshot->>'epss')::double precision, 0) < {threshold}"
         f"    THEN 'EPSS passé de ' || coalesce({was_epss} || ' %', 'inconnu') || ' à ' || {fr('n.epss::numeric * 100')} || ' %'"
         # Double precision on both sides: as real, 6.1 reads 6.0999999 and every such score would « rise » to itself.
         "   WHEN n.cvss > (d.snapshot->>'cvss')::double precision"
-        f"    THEN 'score CVSS revu de ' || {was_cvss} || ' à ' || {fr('n.cvss::numeric')} END AS reason"
+        f"    THEN 'score CVSS revu de ' || {was_cvss} || ' à ' || {fr('n.cvss::numeric')}"
+        "  END, CASE WHEN d.direction = 'source' AND n.vectors <> coalesce(d.snapshot->'vectors', n.vectors) THEN 'une source a revu son score' END) AS reason"
         f"  FROM cert_decisions d, LATERAL ({now}) n WHERE d.status = 'active') w"
         " WHERE d.id = w.id AND w.reason IS NOT NULL")
     expired = await db.execute(

@@ -31,6 +31,13 @@ spec:
             {{- if .Values.dependencyTrack.url }}
             - { name: dtrack, mountPath: /var/run/secrets/periskope/periskope-dtrack, readOnly: true }
             {{- end }}
+            {{- if .Values.argocd.url }}
+            - { name: argocd, mountPath: /var/run/secrets/periskope/periskope-argocd, readOnly: true }
+            - { name: cosign, mountPath: /var/run/secrets/periskope/periskope-cosign, readOnly: true }
+            {{- end }}
+            {{- if or .Values.argocd.url .Values.signing.nexusUrl .Values.signing.harborHosts }}
+            - { name: registries, mountPath: /var/run/secrets/periskope/periskope-registries, readOnly: true }
+            {{- end }}
       volumes:
         {{- include "periskope.volumes" . | nindent 8 }}
         {{- range .Values.instances }}
@@ -43,6 +50,15 @@ spec:
         {{- if .Values.dependencyTrack.url }}
         # Key `apiKey`: a DT API key whose team has VIEW_PORTFOLIO, VIEW_VULNERABILITY and SYSTEM_CONFIGURATION_READ only (Periskope never writes to DT).
         - { name: dtrack, secret: { secretName: {{ .Values.dependencyTrack.apiKeySecret }} } }
+        {{- end }}
+        {{- if .Values.argocd.url }}
+        # Key `token`: a read-only Argo CD account. Periskope never syncs, never writes.
+        - { name: argocd, secret: { secretName: {{ .Values.argocd.tokenSecret }} } }
+        # Public keys only: Periskope verifies, it never signs. Optional, so the journal reads even before keys exist.
+        - { name: cosign, secret: { secretName: {{ .Values.signing.cosignKeysSecret }}, optional: true } }
+        {{- end }}
+        {{- if or .Values.argocd.url .Values.signing.nexusUrl .Values.signing.harborHosts }}
+        - { name: registries, secret: { secretName: {{ .Values.signing.registriesSecret }}, optional: true } }
         {{- end }}
 ---
 apiVersion: v1

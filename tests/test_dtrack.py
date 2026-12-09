@@ -286,6 +286,8 @@ def test_checks_read_the_stored_trees_and_ledger(dt_env, database_url, tmp_path)
     # 1.1, 1.2 and 1.3 are delivered with their SBOM, by digest (DT cannot say whether they went through test); log4j is long past its deadline.
     assert here == {"dt.sca": CheckStatus.PASS, "dt.prod_component": CheckStatus.PASS, "dt.prod_artifact": CheckStatus.PASS,
                     "dt.prod_dependencies": CheckStatus.PASS, "dt.same_artifact": CheckStatus.UNKNOWN,
-                    "ledger.sla": CheckStatus.FAIL, "ledger.fix_rate": CheckStatus.PASS}
+                    "ledger.sla": CheckStatus.FAIL, "ledger.fix_rate": CheckStatus.PASS,
+                    # Nothing critical or high fixed in the last 90 days: no target to hold.
+                    "ledger.kpi_targets": CheckStatus.NOT_APPLICABLE}
     # Dependency-Track follows no project of that instance: not measured, never a failure.
     assert {elsewhere[i] for i in ("dt.prod_component", "dt.prod_artifact", "dt.prod_dependencies", "dt.same_artifact")} == {CheckStatus.UNKNOWN}

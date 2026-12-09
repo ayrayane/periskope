@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.9.0 — 2026-12-09
+
+- Argo CD on one cluster: an application without `periskope.io/environment` takes its environment from its destination namespace, matched against `argocd.environments` (shell patterns, e.g. `prod: ["*-prod"]`).
+- `docs/prerequis.md`: what to create besides the GitLab projects, and what each missing piece leaves unmeasured.
+- `repo.allowed_sources`: the organisation's Harbor and Nexus (`signing.harborHosts`, `signing.nexusUrl`) are allowed sources by themselves; `supply.allowedSources` only adds others.
+- Supply chain, nine checks that read a fact where it happens, never the presence of a job (63 checks, 53 DSOMM activities):
+  - `gitlab.signed_commits`: the branch's last 20 commits carry a signature GitLab verified (`verificationStatus`, one GraphQL query);
+  - `gitlab.ephemeral_build`, `gitlab.ephemeral_test`: one sensor, two steps: the runner executor that took each build or test job (`kubernetes`: a new pod per job); shell and docker fail, docker-autoscaler and instance are to confirm;
+  - `ci.antivirus_dependencies`, `ci.antivirus_deliverables`, `ci.sandbox_detonation`: the reports the new CI components `ci/preuves/antivirus.yml` and `ci/preuves/detonation.yml` leave in the artifacts, read and judged (files scanned, nothing found, signature base of the day, under 30 days, kept a year; for the detonation, each binary run, sandbox runtime and no network measured by the job, no suspect behaviour);
+  - `deploy.gitops_journal`: Argo CD's journal for each application of the project: revision, image pinned by digest, date, actor;
+  - `deploy.signature_verified`: the cosign signature of the digest that runs, verified by Periskope itself with the organisation's public keys (classic layout);
+  - `org.security_attestation` (hint): the dated, approved security organisation published in the group's `securite/organisation.yaml`.
+- Argo CD and registries, read only and optional (chart `argocd`, `signing`): the scheduler reads Argo CD hourly with Dependency-Track, ties each application to its project (annotation `periskope.io/project`, else the image path) and verifies each new digest once (migration 0016).
+- What the audit asks for beyond (74 checks, 59 activities, each mapped after reading the full text of DSOMM 5.0.2; three local practices where DSOMM has none):
+  - `gitlab.role_attribution` (Account inventory): every human Maintainer and Owner holds a role, by GitLab account, in the approved organisation;
+  - `org.incident_register`, `org.incident_analysis`, `org.annual_review` (Security-Lessoned-Learned): GitLab incidents of the group's `securite` project, qualified, fed (a quiet period is declared `incident::neant`), each closed one analysed; the yearly review with its map of risk areas (hint);
+  - `ledger.kpi_targets` (Generation of response statistics): the indicators held to their targets instead of written in prose;
+  - `repo.allowed_sources` (Evaluation of the trust of used components): lock files, package manager settings, `FROM` and CI `image:` only from the allowed hosts (`supply.allowedSources`);
+  - `gitlab.sast_incremental`: static analysis in each merged MR's own pipeline, SonarQube gate on new code;
+  - `gitlab.tests_archived` (local): the tag pipeline's JUnit reports kept a year;
+  - `deploy.immutable_storage` (local): Harbor immutable-tag rule over everything and the push in the project log, Nexus release repositories ALLOW_ONCE (`signing.harborHosts`, `nexusUrl`, `nexusRepositories`);
+  - `ci.reproducible_build` (local): the security project's « reconstruction » job (`ci/preuves/reconstruction.yml`) rebuilt the delivered version to the same digests;
+  - `deploy.same_digest` (Same artifact for environments): the digest in prod first ran in a test application (`periskope.io/environment`);
+  - the GitOps journal also requires Argo CD's installer report: last operation succeeded, synced, healthy (migration 0017).
+- Call budget of an analysis: 17 GitLab calls at most (was 8), 12 when the commit has not changed; CI and rebuild reports are read only when their job exists.
+
+- Naming: the team deciding on CVEs is the « cellule cyber » on every screen and message (the Keycloak role stays `cert`); CERT-FR is only the national feed.
+- « À arbitrer »: a decision or a proposal takes a CVE out of the queue only for the projects it covers; decisions run out come back like lifted ones, until a new decision on the same scope; the menu counts CVEs, not lines; a team's proposal shows the protection it names; refusing asks for a reason the team reads.
+- Decisions: only on a CVE open in at least one project of the scope; « lower » and « raise » must move the response away from the policy's; reasons kept once; a new decision on the same scope replaces the one in force (« remplacée par la décision n° … »); the ledger and the CVE sheet follow a decision at once; lowering or raising starts the deadline on the day of the decision.
+- Contested scores: the cyber cell can retain one source (« Retenir une source », migration 0015): its vector becomes the base in the projects the decision covers, then the profile and the policy apply; lifted when a source changes its vector.
+- Auditor: reads the queue, the profiles with their history and the audit log (menu « Journal »), without any action.
+- Scope: `/cert/summary` and the report count only the decisions that touch the reader's projects; the context of a CVE outside the reader's projects is « introuvable »; a decision on the organisation or an instance warns that every team reads it.
+- CVE sheet: its header shows the response in force in our projects; « Versions touchées » lists a GHSA and its CVE alias once and no longer shows DT's raw response; EPSS falls back to DT's when Periskope has no feed, as in the list; a decision past its end shows « Expirée » at once.
+- Profiles: a name of spaces is refused, names are unique whatever the case, the default profile cannot be deleted (409), the history refreshes after a save, a project can be set back to the default profile, a deletion records the assignments it dropped; the auditor and admins get the Profils menu.
+- Administration: « Analyser tout » counts only what it adds (a second click within the minute adds nothing and writes no audit line) and warns when no collector runs; audit log filters for decisions and profiles.
+- Decisions can last 30 to 365 days in the form, a confirmation too; the EPSS lift line says when the EPSS is already above the threshold.
+
 ## 1.8.0 — 2026-12-08
 
 - Screens use the whole width of the window instead of a 1 480 px centre column; long component names, paths and vectors wrap inside their cell, and a table wider than its card scrolls inside the card, never the page. A delivered version's open CVEs get the larger column, and the full width below 1 600 px; two-column pages stack below 1 200 px.

@@ -20,7 +20,7 @@ from periskope_db import connect, decisions, environment, vulns
 from periskope_db import settings as hot
 from periskope_db.bootstrap import bootstrap
 
-from periskope_scheduler import dtrack, feeds
+from periskope_scheduler import argocd, dtrack, feeds, storage
 
 log = structlog.get_logger()
 TZ = ZoneInfo(env("TIMEZONE", "Europe/Paris"))
@@ -137,6 +137,8 @@ async def cron_loop() -> None:
                 conf = await hot.load(state["db"])
                 if dtrack.configured() and await redis.set(f"scheduler:dt:{int(now.timestamp() // DT_EVERY_S)}", 1, nx=True, ex=2 * DT_EVERY_S):
                     await dt_sync()
+                if argocd.configured() and await redis.set(f"scheduler:argocd:{int(now.timestamp() // DT_EVERY_S)}", 1, nx=True, ex=2 * DT_EVERY_S):
+                    await argocd_sync()
                 if await redis.set(f"scheduler:alerts:{int(now.timestamp() // ALERTS_EVERY_S)}", 1, nx=True, ex=2 * ALERTS_EVERY_S):
                     log.info("decisions", **await decisions.lapse(state["db"]))
                     log.info("ledger", **await vulns.ledger(state["db"]))
@@ -169,6 +171,19 @@ async def dt_sync() -> None:
         return
     # New findings and vectors: scored again in their project's environment.
     log.info("environment", **await environment.refresh(state["db"]))
+
+
+async def argocd_sync() -> None:
+    try:
+        await argocd.sync(state["db"])
+    except Exception:
+        # Argo CD or a registry down: the last journal and verdicts stay until the next hour.
+        log.exception("argocd_sync_failed")
+    if storage.configured():
+        try:
+            await storage.sync(state["db"])
+        except Exception:
+            log.exception("storage_sync_failed")
 
 
 async def sync_projects() -> None:

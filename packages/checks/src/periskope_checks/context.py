@@ -7,7 +7,9 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from functools import wraps
 from typing import Any, NamedTuple, TypeVar
+from urllib.parse import quote
 
+import httpx
 import yaml
 from periskope_clients.gitlab import GitLab, SourceDown
 from periskope_clients.sonar import SonarQube
@@ -25,7 +27,10 @@ FIXED_FILES = (".gitignore", ".pre-commit-config.yaml", ".editorconfig", "leftho
                "CODEOWNERS", ".gitlab/CODEOWNERS", "docs/CODEOWNERS", "SECURITY.md", ".gitlab/SECURITY.md", "docs/SECURITY.md")
 SONAR_METRICS = "ncloc,vulnerabilities,security_hotspots,security_hotspots_reviewed,duplicated_lines_density"
 # The files repository checks read: security docs, Dockerfiles, CODEOWNERS, pre-commit config.
-READ_FILES = r"(^|/)(SECURITY|PATCH[_-]?POLICY|security[_-]policy)(\.md|\.rst|\.txt)?$|(^|/)(Docker|Container)file[^/]*$|^(\.gitlab/|docs/)?CODEOWNERS$|^\.pre-commit-config\.yaml$"
+READ_FILES = (r"(^|/)(SECURITY|PATCH[_-]?POLICY|security[_-]policy)(\.md|\.rst|\.txt)?$|(^|/)(Docker|Container)file[^/]*$|^(\.gitlab/|docs/)?CODEOWNERS$|^\.pre-commit-config\.yaml$"
+              # Where dependencies come from: lock files and the package managers' registry settings.
+              r"|(^|/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|uv\.lock|poetry\.lock|Pipfile\.lock|requirements[^/]*\.txt|\.npmrc|\.yarnrc\.yml"
+              r"|pip\.conf|settings\.xml|pom\.xml|build\.gradle(\.kts)?|settings\.gradle(\.kts)?|go\.mod)$")
 LIVE_DAYS = 90
 # Sample, vendored and generated code is not the product: repository checks never judge the project on it.
 NOT_PRODUCT = re.compile(r"(^|/)(examples?|samples?|demos?|vendor|third[_-]?party|node_modules|testdata|fixtures)/", re.IGNORECASE)
@@ -90,6 +95,32 @@ query($path: ID!, $branch: String!) {
   }
 }
 fragment ran on Pipeline { jobs(statuses: [SUCCESS, FAILED], first: 100) { nodes { name failureMessage } pageInfo { hasNextPage } } }
+"""
+
+
+# The jobs of the branch's and the tags' last pipelines with what the supply-chain checks read: their stage, the runner's executor (one
+# fresh pod per job with Kubernetes) and their artifacts' expiry (archived reports). Apart from the main query, like the others.
+SUPPLY_QUERY = """
+query($path: ID!, $branch: String!) {
+  project(fullPath: $path) {
+    branch: pipelines(ref: $branch, first: 5) { nodes { ...supply } }
+    tags: pipelines(scope: TAGS, first: 3) { nodes { ...supply } }
+  }
+}
+fragment supply on Pipeline { createdAt jobs(statuses: [SUCCESS, FAILED], first: 100) { nodes {
+  id name status finishedAt failureMessage stage { name } runnerManager { executorName } artifacts { nodes { name fileType expireAt } } } } }
+"""
+# The group's security project (the nearest group that has one counts): the organisation's attestation, the annual review, the
+# incident register (GitLab incidents) and the independent rebuild reports.
+ATTESTATION_PROJECT, ATTESTATION_FILE, REVIEW_FILE = "securite", "organisation.yaml", "revue-annuelle.yaml"
+INCIDENT_DAYS = 365
+SIGNED_COMMITS = 20
+# Merged MRs and the jobs of the pipeline that ran on each before its merge: was the new code analysed.
+MR_PIPELINES_QUERY = """
+query($path: ID!, $since: Time!) {
+  project(fullPath: $path) { mergeRequests(state: merged, mergedAfter: $since, first: 20, sort: MERGED_AT_DESC) { nodes {
+    iid author { bot } headPipeline { source jobs(first: 100) { nodes { name status } } } } } }
+}
 """
 
 
@@ -293,6 +324,89 @@ class Context:
 
     async def merged_mrs(self) -> list[dict[str, Any]] | None:
         return nodes(await self.project(), "mergeRequests")
+
+    @once
+    async def supply_jobs(self) -> dict[str, list[dict[str, Any]]] | None:
+        """Jobs of the branch's last 5 pipelines and of the last 3 tag pipelines, newest first, each with its pipeline's date."""
+        try:
+            data = await self.gl.graphql(SUPPLY_QUERY, path=self.path, branch=self.branch)
+        except SourceDown:
+            return None
+        project = (data or {}).get("project")
+        if project is None:
+            return None
+        return {alias: [{**j, "pipeline_at": p.get("createdAt")} for p in nodes(project, alias) or [] for j in (p.get("jobs") or {}).get("nodes") or []]
+                for alias in ("branch", "tags")}
+
+    async def artifact_file(self, job_id: str, path: str) -> Any | None:
+        """A JSON file inside a job's artifacts archive (GitLab serves it alone); None when absent or unreadable."""
+        number = job_id.rsplit("/", 1)[-1]
+        try:
+            return await self.gl.get(f"{self.api}/jobs/{number}/artifacts/{path}")
+        except (ValueError, httpx.HTTPError):
+            return None
+
+    @once
+    async def commit_signatures(self) -> list[dict[str, Any]] | None:
+        """The branch's last commits with GitLab's verification of their signature (None: unsigned)."""
+        commits = await self.gl.get(f"{self.api}/repository/commits", ref_name=self.branch, per_page=SIGNED_COMMITS)
+        if commits is None:
+            return None
+        if not commits:
+            return []
+        fields = " ".join(f'c{i}: commit(ref: "{c["id"]}") {{ sha signature {{ verificationStatus }} }}' for i, c in enumerate(commits) if re.fullmatch(r"[0-9a-f]{40,64}", c["id"]))
+        data = await self.gl.graphql(f"query($path: ID!) {{ project(fullPath: $path) {{ repository {{ {fields} }} }} }}", path=self.path)
+        repo = ((data or {}).get("project") or {}).get("repository")
+        if repo is None:
+            return None
+        by_sha = {v["sha"]: (v.get("signature") or {}).get("verificationStatus") for v in repo.values() if v}
+        return [{"sha": c["id"], "title": c.get("title", ""), "author": c.get("author_name"), "status": by_sha.get(c["id"])} for c in commits]
+
+    @once
+    async def security_project(self) -> dict[str, Any] | None:
+        """The nearest group's security project: {group, files: {name: text}, incidents: [...]}; None when no group above has one."""
+        groups = ["/".join(self.path.split("/")[:n]) for n in range(len(self.path.split("/")) - 1, 0, -1)]
+        groups = [g for g in groups if re.fullmatch(r"[\w.\-/]+", g)]
+        if not groups:
+            return None
+        since = (self.now - timedelta(days=INCIDENT_DAYS)).isoformat()
+        fields = " ".join(
+            f'g{i}: project(fullPath: "{g}/{ATTESTATION_PROJECT}") {{ repository {{ blobs(ref: "HEAD", paths: ["{ATTESTATION_FILE}", "{REVIEW_FILE}"]) {{ nodes {{ path rawTextBlob }} }} }}'
+            f' issues(types: [INCIDENT], createdAfter: "{since}", first: 100, sort: CREATED_DESC) {{ nodes {{ iid title state createdAt closedAt severity description'
+            f' labels {{ nodes {{ title }} }} }} }} }}' for i, g in enumerate(groups))
+        data = await self.gl.graphql(f"query {{ {fields} }}") or {}
+        for i, g in enumerate(groups):
+            found = data.get(f"g{i}")
+            if found is None:
+                continue
+            blobs = ((found.get("repository") or {}).get("blobs") or {}).get("nodes") or []
+            return {"group": g, "files": {b["path"]: b.get("rawTextBlob") or "" for b in blobs},
+                    "incidents": (found.get("issues") or {}).get("nodes") if found.get("issues") is not None else None}
+        return None
+
+    async def attestation(self) -> tuple[str, str] | None:
+        """The security attestation of the nearest group that has a security project (group path, file text)."""
+        sec = await self.security_project()
+        return (sec["group"], sec["files"][ATTESTATION_FILE]) if sec and sec["files"].get(ATTESTATION_FILE) else None
+
+    @once
+    async def mr_pipelines(self) -> list[dict[str, Any]] | None:
+        """The last merged MRs with the jobs of their own pipeline (what ran on their change before the merge)."""
+        since = (self.now - timedelta(days=LIVE_DAYS)).isoformat()
+        data = await self.gl.graphql(MR_PIPELINES_QUERY, path=self.path, since=since)
+        return nodes((data or {}).get("project"), "mergeRequests")
+
+    async def rebuild_report(self) -> Any | None:
+        """The independent rebuild report of this project, left by the security project's « reconstruction » job; None when absent."""
+        sec = await self.security_project()
+        if not sec:
+            return None
+        project = quote(f"{sec['group']}/{ATTESTATION_PROJECT}", safe="")
+        try:
+            return await self.gl.get(f"/projects/{project}/jobs/artifacts/main/raw/periskope/reconstruction/{self.path.replace('/', '__')}.json",
+                                     job="reconstruction")
+        except (ValueError, httpx.HTTPError):
+            return None
 
     @once
     async def artifact_types(self) -> set[str] | None:

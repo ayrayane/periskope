@@ -1,4 +1,4 @@
-// Follow-up sheet of one CVE, from detection to closure: the threat and its score in our environment, the CERT's decisions, every
+// Follow-up sheet of one CVE, from detection to closure: the threat and its score in our environment, the cyber cell's decisions, every
 // version where DT finds it with its analysis, the versions already updated, and when each project opened and closed it.
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
@@ -8,6 +8,7 @@ import { treeKind } from "../components/Dtrack";
 import { Skeleton } from "../components/status";
 import { Response, SevTag } from "../components/Vulns";
 
+const SEVERITIES = ["critical", "high", "medium", "low", "info", "unknown"];
 const day = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString("fr-FR") : "—");
 const STATUS: Record<DtPlace["status"], [string, string]> = {
   open: ["Ouverte", "tone-fail"], exception: ["Exception", "tone-warn"], not_concerned: ["Non concernée", "tone-pass"], resolved: ["Résolue", "tone-pass"],
@@ -22,12 +23,17 @@ export default function CveSheet() {
   const c = ctx.data;
   const first = q.data?.places[0];
   const open = q.data?.places.filter((p) => p.status === "open" && p.active && p.tree_active) ?? [];
+  // The response that holds in our projects (profile and decision applied), the most urgent first; DT's own data alone otherwise.
+  const holds = c?.projects[0]?.response ?? open[0]?.response ?? first?.response;
+  const outside = ctx.error instanceof ApiError && ctx.error.status === 404;
+  // The most severe in our projects, as the response above: the header names the worst case.
+  const worst = c?.projects.map((p) => p.env_severity).sort((a, b) => SEVERITIES.indexOf(a) - SEVERITIES.indexOf(b))[0];
   return (
     <article>
       <p className="crumbs"><Link to={`/vulnerabilites?cve=${encodeURIComponent(key)}`}>Vulnérabilités</Link> › Fiche de suivi</p>
       <header className="page-head">
         <h1 tabIndex={-1}>{key}</h1>
-        {first && <p className="vuln-meta"><SevTag s={first.severity} /> <Response r={open[0]?.response ?? first.response} />
+        {first && <p className="vuln-meta"><SevTag s={worst ?? first.severity} /> <Response r={holds} />
           {first.kev && <span className="badge tone-fail kev" title="Au catalogue KEV de la CISA : exploitée dans la nature">Exploitée (KEV)</span>}{first.title && <span>{first.title}</span>}
           {key.startsWith("CVE-") && <a href={`https://nvd.nist.gov/vuln/detail/${encodeURIComponent(key)}`} target="_blank" rel="noreferrer">Fiche NVD</a>}</p>}
       </header>
@@ -43,16 +49,16 @@ export default function CveSheet() {
       )}
       {ctx.isError && <p className="error" role="alert">{(ctx.error as Error).message}</p>}
       {/* Found by GitLab alone: Dependency-Track has no sheet for it, the context above is the whole story. */}
-      {q.isError && !(q.error instanceof ApiError && q.error.status === 404 && c?.projects.length) && <p className="error" role="alert">{(q.error as Error).message}</p>}
+      {q.isError && !outside && !(q.error instanceof ApiError && q.error.status === 404 && c?.projects.length) && <p className="error" role="alert">{(q.error as Error).message}</p>}
       {q.isLoading && <Skeleton lines={8} label="Chargement de la fiche…" />}
       {q.data && (
         <>
           <section className="card" aria-labelledby="places-title">
             <h2 id="places-title">Versions touchées {open.length > 0 ? <span className="badge tone-fail">{open.length} ouverte{open.length > 1 ? "s" : ""} en service</span> : <span className="badge tone-pass">aucune ouverte en service</span>}</h2>
-            <p className="card-sub">Chaque version de brique où Dependency-Track trouve la CVE, avec sa réponse SSVC et la décision prise dans DT (fichier VEX du dépôt)</p>
+            <p className="card-sub">Chaque version de brique où Dependency-Track trouve la CVE, et la décision prise dans DT (fichier VEX du dépôt). La réponse qui s'applique, avec le profil et les décisions, est dans « Dans nos projets ».</p>
             {q.data.places.length === 0 ? <p className="muted">Dependency-Track ne la trouve dans aucune version visible : elle vient de GitLab (voir l'historique).</p> : (
               <table aria-labelledby="places-title" className="vuln-table">
-                <thead><tr><th scope="col">Version</th><th scope="col">Brique</th><th scope="col">Composant</th><th scope="col">État</th><th scope="col">Réponse</th><th scope="col">Décision dans DT</th></tr></thead>
+                <thead><tr><th scope="col">Version</th><th scope="col">Brique</th><th scope="col">Composant</th><th scope="col">État</th><th scope="col">Décision dans DT</th></tr></thead>
                 <tbody>
                   {q.data.places.map((p, i) => (
                     <tr key={i}>
@@ -61,7 +67,6 @@ export default function CveSheet() {
                       <td className="small">{p.component_name}@{p.component_version}</td>
                       <td><span className={`badge ${STATUS[p.status][1]}`}>{STATUS[p.status][0]}</span>
                         {p.status === "exception" && p.expires_on && <span className="muted small vuln-title">jusqu'au {day(p.expires_on)}</span>}</td>
-                      <td><Response r={p.status === "open" && p.active && p.tree_active ? p.response : null} /></td>
                       <td className="small">{p.analysis_response && ANSWER[p.analysis_response] ? `${ANSWER[p.analysis_response]}. ` : ""}{p.detail ?? (p.state && p.state !== "NOT_SET" ? p.state.toLowerCase() : "—")}
                         {p.analysed_at && <span className="muted small vuln-title">le {day(p.analysed_at)}</span>}</td>
                     </tr>

@@ -200,12 +200,12 @@ export default function Vulnerabilities() {
   );
 }
 
-/** What the CERT adds to a CVE: a CERT-FR alert, sources that disagree on its score, a decision in force. */
+/** What the cyber cell adds to a CVE: a CERT-FR alert, sources that disagree on its score, a decision in force. */
 function CertTags({ v }: { v: VulnItem }) {
   return <>
     {v.certfr && <span className="badge tone-fail" title="Alerte CERT-FR : exploitation active">CERT-FR</span>}
-    {v.contested && <span className="badge tone-warn" title="Les sources s'écartent de 2 points ou plus sur le score CVSS : le CERT tranche">Score contesté</span>}
-    {v.decided && <span className="badge tone-info" title="Une décision du CERT s'applique à au moins un projet">Décision CERT</span>}
+    {v.contested && <span className="badge tone-warn" title="Les sources s'écartent de 2 points ou plus sur le score CVSS : la cellule cyber tranche">Score contesté</span>}
+    {v.decided && <span className="badge tone-info" title="Une décision de la cellule cyber s'applique à au moins un projet">Décision cyber</span>}
   </>;
 }
 

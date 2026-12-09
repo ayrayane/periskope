@@ -1,4 +1,4 @@
-// The CERT in the demo: environment profiles, decisions and the queue, kept in memory for the visit (a reload starts over).
+// The cyber cell in the demo: environment profiles, decisions and the queue, kept in memory for the visit (a reload starts over).
 // Scores follow FIRST's CVSS 3.1 formula, environmental metrics included; the server uses the `cvss` library for the same.
 
 export interface DemoFinding { key: string; severity: string; title: string; detected_at: string }
@@ -61,7 +61,7 @@ function environmental(v: string, p: Profile) {
 }
 const severity = (x: number) => (x >= 9 ? "critical" : x >= 7 ? "high" : x >= 4 ? "medium" : x > 0 ? "low" : "info");
 
-// ---- The demo's CERT
+// ---- The demo's cyber cell
 
 export function certDemo({ projects, kev, epssOf, responseOf, now }: Deps) {
   const iso = (t: number) => new Date(t).toISOString();
@@ -126,9 +126,14 @@ export function certDemo({ projects, kev, epssOf, responseOf, now }: Deps) {
   const applies = (d: Decision, x: DemoProject) => d.scope === "org" || (d.instance === x.instance && (d.scope === "instance"
     || (d.scope === "project" && d.path === x.path) || (d.scope === "group" && (x.namespace_path === d.path || x.namespace_path.startsWith(`${d.path}/`)))));
   const RANK = ["project", "group", "instance", "org"];
-  const decisionFor = (key: string, x: DemoProject) => decisions.filter((d) => d.key === key && active(d) && applies(d, x))
-    .sort((a, b) => RANK.indexOf(a.scope) - RANK.indexOf(b.scope) || (b.path ?? "").length - (a.path ?? "").length)[0];
-  /** The SQL's respond(): the CERT's decision, and the floor for an exploited finding in production. */
+  const precise = (a: Decision, b: Decision) => RANK.indexOf(a.scope) - RANK.indexOf(b.scope) || (b.path ?? "").length - (a.path ?? "").length
+    || String(b.decided_at ?? "").localeCompare(String(a.decided_at ?? ""));
+  // Retaining a source changes the base vector, never the response: it is not the decision on the response.
+  const decisionFor = (key: string, x: DemoProject) => decisions.filter((d) => d.key === key && active(d) && d.direction !== "source" && applies(d, x)).sort(precise)[0];
+  const sourceFor = (key: string, x: DemoProject) => decisions.filter((d) => d.key === key && active(d) && d.direction === "source" && applies(d, x)).sort(precise)[0];
+  /** Covered: a decision in force or a proposal applies to this project. */
+  const covered = (key: string, x: DemoProject) => decisions.some((d) => d.key === key && (active(d) || d.status === "proposed") && applies(d, x));
+  /** The SQL's respond(): the cyber cell's decision, and the floor for an exploited finding in production. */
   const final = (x: DemoProject, f: DemoFinding, base = responseOf(f, x.topics)) => {
     // A CERT-FR alert counts as exploited, like KEV.
     const policy = f.key in CERTFR ? (exposedOf(x) ? "immediate" : "out_of_cycle") : base;
@@ -146,8 +151,8 @@ export function certDemo({ projects, kev, epssOf, responseOf, now }: Deps) {
   const touched = (key: string) => projects.flatMap((x) => (x.findings ?? []).filter((f) => f.key === key).map((f) => ({ x, f })));
 
   const context = (key: string) => {
-    const vector = vectorOf(key);
     const rows = touched(key).map(({ x, f }) => {
+      const kept = sourceFor(key, x), vector = kept ? SOURCES[key]?.[String(kept.source)] ?? vectorOf(key) : vectorOf(key);
       const p = profileOf(x), env = vector ? environmental(vector, p) : null, { response, decision } = final(x, f);
       const policy = f.key in CERTFR ? (exposedOf(x) ? "immediate" : "out_of_cycle") : responseOf(f, x.topics);
       const sla = { immediate: 7, out_of_cycle: 30, scheduled: 90 }[response];
@@ -161,7 +166,7 @@ export function certDemo({ projects, kev, epssOf, responseOf, now }: Deps) {
         certfr_published: CERTFR[key]?.[2] ?? null, epss: e, percentile: null, epss_peak: e, above_since: null, threshold: 0.1 },
       sources: Object.entries(SOURCES[key] ?? {}).map(([source, v]) => ({ source, vector: v, score: base(v) })).sort((a, b) => b.score - a.score),
       contested: contested(key), projects: rows, decisions: decisions.filter((d) => d.key === key).sort((a, b) => b.created_at.localeCompare(a.created_at)),
-      can_decide: true, can_propose: [], sla_hours: { immediate: 168, out_of_cycle: 720, scheduled: 2160 },
+      can_decide: true, can_propose: [], sla_hours: { immediate: 168, out_of_cycle: 720, scheduled: 2160 }, me: "demo",
     };
   };
 
@@ -174,16 +179,18 @@ export function certDemo({ projects, kev, epssOf, responseOf, now }: Deps) {
   };
   const queue = () => {
     const recent = (d: string | undefined) => !!d && Date.parse(d) >= now - 15 * DAY;
-    const open = (key: string) => decisions.some((d) => d.key === key && (active(d) || d.status === "proposed"));
+    // A CVE stays in the queue while one of its projects has no decision.
+    const open = (key: string) => touched(key).every(({ x }) => covered(key, x));
     const out = {
       threats: keys().filter((k) => exploited(k) && (recent(KEV_ADDED[k]) || recent(CERTFR[k]?.[2])) && !open(k)).map(queueKey),
       proposals: decisions.filter((d) => d.status === "proposed"),
-      lapsed: decisions.filter((d) => d.status === "lapsed" && !decisions.some((x) => x.key === d.key && (active(x) || x.status === "proposed") && x.created_at > (d.closed_at ?? ""))),
+      lapsed: decisions.filter((d) => (d.status === "lapsed" || d.status === "expired") && !decisions.some((x) => x.key === d.key && x.scope === d.scope && x.path === d.path
+        && x.instance === d.instance && (active(x) || x.status === "proposed") && x.created_at > (d.closed_at ?? ""))),
       expiring: decisions.filter((d) => active(d) && Date.parse(d.expires_at) < Date.now() + 15 * DAY),
       contested: keys().filter((k) => contested(k) && !open(k)).map(queueKey),
     };
     const counts = Object.fromEntries(Object.entries(out).map(([k, v]) => [k, v.length]));
-    return { ...out, counts, total: Object.values(counts).reduce((a, b) => a + b, 0) };
+    return { ...out, counts, total: new Set(Object.values(out).flatMap((v) => v.map((x) => x.key))).size };
   };
 
   const profilesView = () => {
@@ -236,7 +243,7 @@ export function certDemo({ projects, kev, epssOf, responseOf, now }: Deps) {
       const i = profiles.findIndex((x) => x.id === Number(m![1]));
       if (i < 0) throw Object.assign(new Error("Profil introuvable."), { status: 404 });
       if (method === "DELETE") {
-        if (profiles[i].is_default) throw Object.assign(new Error("Le profil par défaut ne se supprime pas."), { status: 404 });
+        if (profiles[i].is_default) throw Object.assign(new Error("Le profil par défaut ne se supprime pas."), { status: 409 });
         for (const [k, a] of assignments) if (a.profile_id === profiles[i].id) assignments.delete(k);
         profiles.splice(i, 1);
         return undefined;
@@ -261,7 +268,10 @@ export function certDemo({ projects, kev, epssOf, responseOf, now }: Deps) {
     if ((m = /^\/cves\/(.+)\/decisions$/.exec(p))) {
       const d = { id: next++, key: m[1], instance: null, path: null, protection: null, comment: null, ...(body as object), status: "active",
         snapshot: facts(m[1]), expires_at: iso(Date.now() + Number(body.days ?? 90) * DAY), proposed_by: null, decided_by: "demo",
-        created_at: iso(Date.now()), decided_at: iso(Date.now()), closed_at: null, closed_reason: null } as unknown as Decision;
+        created_at: iso(Date.now()), decided_at: iso(Date.now()), closed_at: null, closed_reason: null, source: null } as unknown as Decision;
+      // One decision in force per CVE and scope: the new one replaces the old.
+      for (const x of decisions) if (x.key === d.key && x.scope === d.scope && x.path === d.path && x.instance === d.instance && x.status === "active"
+        && (x.direction === "source") === (d.direction === "source")) Object.assign(x, { status: "revoked", closed_at: d.created_at, closed_reason: `remplacée par la décision n° ${d.id}` });
       decisions.push(d);
       return d;
     }
@@ -269,9 +279,9 @@ export function certDemo({ projects, kev, epssOf, responseOf, now }: Deps) {
       const d = decisions.find((x) => x.id === Number(m![1]));
       if (!d) throw Object.assign(new Error("Décision introuvable."), { status: 404 });
       const t = iso(Date.now());
-      if (method === "DELETE") Object.assign(d, { status: "revoked", closed_at: t, closed_reason: "levée par demo" });
+      if (method === "DELETE") Object.assign(d, { status: "revoked", closed_at: t, closed_reason: "retirée par demo" });
       else if (m[2] === "accept") Object.assign(d, { status: "active", decided_by: "demo", decided_at: t, snapshot: facts(d.key) });
-      else if (m[2] === "refuse") Object.assign(d, { status: "refused", decided_by: "demo", decided_at: t, closed_at: t, closed_reason: "refusée par le CERT" });
+      else if (m[2] === "refuse") Object.assign(d, { status: "refused", decided_by: "demo", decided_at: t, closed_at: t, closed_reason: String(body?.reason ?? "") || "refusée par la cellule cyber" });
       else if (m[2] === "extend") d.expires_at = iso(Math.max(Date.parse(d.expires_at), Date.now()) + 90 * DAY);
       return method === "DELETE" ? undefined : d;
     }

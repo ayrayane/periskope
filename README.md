@@ -35,6 +35,8 @@ Add a check: one decorated function in `packages/checks`, with a pass, fail and 
 
 A `vX.Y.Z` tag builds the image (api, scheduler and collector share it), the frontend image and the chart, all at the same version. Deploying is a merge request on `periskope-deploy`.
 
+What the platform and the teams must create besides the GitLab projects (Argo CD, cosign, Harbor and Nexus, runners, CI components, each group's `securite` project): [docs/prerequis.md](docs/prerequis.md).
+
 ## Keycloak prerequisites
 
 The chart declares its client with the operator's `KeycloakOIDCClient` (Keycloak 26.8+), which needs:

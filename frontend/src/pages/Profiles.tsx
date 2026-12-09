@@ -1,9 +1,9 @@
-// Environment profiles, for the cyber cell: a kind of environment described once (exposure, SSO, data, criticality), assigned to GitLab
+// Environment profiles, kept by the cyber cell (the auditor reads them): a kind of environment described once (exposure, SSO, data, criticality), assigned to GitLab
 // groups or projects; Periskope scores every CVE of those projects in it (CVSS environmental metrics). Changing a profile moves every
 // project that uses it, which is what an infrastructure change needs.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { api, ApiError, Criticality, DataKind, EnvProfile, Exposure, Profiles as Data } from "../api";
+import { api, ApiError, Criticality, DataKind, EnvProfile, Exposure, meQuery, Profiles as Data } from "../api";
 import { CRITICALITY, DATA, day, EXPOSURE, profileSummary } from "../cert";
 import { Skeleton } from "../components/status";
 
@@ -12,7 +12,8 @@ const BLANK: Values = { name: "", exposure: "internet", sso: false, data: "sensi
 interface Impact { lower: number; higher: number; projects: number }
 
 const impactText = (i: Impact) => !i.lower && !i.higher ? "Aucune sévérité ne change."
-  : `${i.projects} projet${i.projects > 1 ? "s" : ""} : ${[i.lower && `${i.lower} CVE baissent`, i.higher && `${i.higher} montent`].filter(Boolean).join(", ")} de sévérité.`;
+  : `${i.projects} projet${i.projects > 1 ? "s" : ""} : ${[i.lower && `${i.lower} CVE ${i.lower > 1 ? "baissent" : "baisse"}`,
+    i.higher && `${i.higher} CVE ${i.higher > 1 ? "montent" : "monte"}`].filter(Boolean).join(", ")} de sévérité.`;
 
 /** The profile of a group or project: its own, else its nearest group's, else the default. */
 function resolve(instance: string, path: string, own: Map<string, number>, fallback: number) {
@@ -27,11 +28,14 @@ function resolve(instance: string, path: string, own: Map<string, number>, fallb
 export default function Profiles() {
   const client = useQueryClient();
   const q = useQuery({ queryKey: ["profiles"], queryFn: () => api<Data>("/profiles") });
+  const me = useQuery(meQuery);
+  // The auditor reads profiles, assignments and history; only the cyber cell and admins change them.
+  const readOnly = !(me.data?.cert || me.data?.admin);
   const [sel, setSel] = useState<number | "new" | null>(null);
   const [filter, setFilter] = useState("");
   const [instance, setInstance] = useState("");
   const [project, setProject] = useState({ path: "", profile: "" });
-  const refresh = () => { client.invalidateQueries({ queryKey: ["profiles"] }); client.invalidateQueries({ queryKey: ["vulns"] }); client.invalidateQueries({ queryKey: ["cve-context"] }); };
+  const refresh = () => { for (const k of ["profiles", "vulns", "cve-context", "cve-sheet", "profile-history"]) client.invalidateQueries({ queryKey: [k] }); };
   const assign = useMutation({
     mutationFn: (body: { instance: string; path: string; kind: "group" | "project"; profile_id: number | null }) =>
       api("/profile-assignments", { method: "PUT", body: JSON.stringify(body) }),
@@ -40,7 +44,7 @@ export default function Profiles() {
   const data = q.data;
   const own = useMemo(() => new Map((data?.assignments ?? []).map((a) => [`${a.instance}:${a.path}`, a.profile_id])), [data]);
   if (q.isError) return <><h1 tabIndex={-1}>Profils d'environnement</h1><p className="error" role="alert">{(q.error as ApiError).status === 404
-    ? "Cet espace est réservé au CERT et aux administrateurs de Periskope." : (q.error as Error).message}</p></>;
+    ? "Cet espace est réservé à la cellule cyber, aux auditeurs et aux administrateurs de Periskope." : (q.error as Error).message}</p></>;
   if (!data) return <Skeleton lines={8} label="Chargement des profils…" />;
   const byId = new Map(data.profiles.map((p) => [p.id, p]));
   const current = sel === "new" ? null : byId.get(sel ?? data.profiles.find((p) => !p.is_default)?.id ?? data.default) ?? null;
@@ -61,7 +65,8 @@ export default function Profiles() {
       <header className="page-head">
         <h1 tabIndex={-1}>Profils d'environnement</h1>
         <p className="muted">Un profil décrit un type d'environnement une fois. On l'affecte à des groupes GitLab ou à des projets, et Periskope recalcule avec lui
-          le score CVSS environnemental de leurs CVE. Modifier un profil met à jour toutes les applications qui l'utilisent.</p>
+          le score CVSS environnemental de leurs CVE. Modifier un profil met à jour toutes les applications qui l'utilisent.
+          {readOnly && me.data && " Lecture seule : seule la cellule cyber les modifie."}</p>
       </header>
 
       <div className="cert-split">
@@ -69,7 +74,7 @@ export default function Profiles() {
           <section aria-labelledby="catalog-title">
             <div className="section-head">
               <h2 id="catalog-title">Catalogue</h2>
-              <button type="button" className="secondary" onClick={() => setSel("new")}>+ Nouveau profil</button>
+              {!readOnly && <button type="button" className="secondary" onClick={() => setSel("new")}>+ Nouveau profil</button>}
             </div>
             <div className="profile-cards">
               {data.profiles.map((p) => (
@@ -102,7 +107,7 @@ export default function Profiles() {
                   return (
                     <tr key={`${g.instance}:${g.path}`}>
                       <td><span className="mono small" style={{ paddingLeft: `${(g.path.split("/").length - 1) * 16}px` }}>{g.path}</span></td>
-                      <td><select aria-label={`Profil de ${g.path}`} value={mine ?? ""} disabled={assign.isPending} onChange={(e) => change(g.instance, g.path, "group", e.target.value)}>
+                      <td><select aria-label={`Profil de ${g.path}`} value={mine ?? ""} disabled={readOnly || assign.isPending} onChange={(e) => change(g.instance, g.path, "group", e.target.value)}>
                         <option value="">{g.path.includes("/") ? "Hériter du groupe parent" : "Aucun : profil par défaut"}</option>
                         {data.profiles.filter((p) => !p.is_default).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                       </select></td>
@@ -117,27 +122,28 @@ export default function Profiles() {
             {projects.length === 0 ? <p className="muted small">Aucun : chaque projet suit son groupe.</p> : (
               <ul className="plain">{projects.map((a) => (
                 <li key={`${a.instance}:${a.path}`} className="row-actions"><span className="mono small">{a.path}</span> <strong className="small">{byId.get(a.profile_id)?.name}</strong>
-                  <button type="button" className="link small" onClick={() => change(a.instance, a.path, "project", "")}>Revenir au profil du groupe</button></li>))}</ul>
+                  {!readOnly && <button type="button" className="link small" onClick={() => change(a.instance, a.path, "project", "")}>Revenir au profil du groupe</button>}</li>))}</ul>
             )}
-            <form className="row-actions" onSubmit={(e) => { e.preventDefault(); if (project.path && project.profile) change(shownInstance, project.path.trim(), "project", project.profile); }}>
+            {!readOnly && <form className="row-actions" onSubmit={(e) => { e.preventDefault(); if (project.path && project.profile) change(shownInstance, project.path.trim(), "project", project.profile); }}>
               <label className="search"><span className="sr-only">Chemin du projet</span>
                 <input placeholder="groupe/projet" value={project.path} onChange={(e) => setProject({ ...project, path: e.target.value })} /></label>
               <select aria-label="Profil du projet" value={project.profile} onChange={(e) => setProject({ ...project, profile: e.target.value })}>
                 <option value="">Profil…</option>
-                {data.profiles.filter((p) => !p.is_default).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                {/* The default too: a project of a group with another profile can come back to the prudent one. */}
+                {data.profiles.map((p) => <option key={p.id} value={p.id}>{p.name}{p.is_default ? " (par défaut)" : ""}</option>)}
               </select>
               <button type="submit" className="secondary" disabled={!project.path || !project.profile}>Donner un profil propre</button>
-            </form>
+            </form>}
             {assign.isError && <p className="error" role="alert">{(assign.error as Error).message}</p>}
           </section>
         </div>
-        <Editor key={sel === "new" ? "new" : current?.id ?? "none"} profile={current} onSaved={(id) => { setSel(id); refresh(); }} />
+        <Editor key={sel === "new" ? "new" : current?.id ?? "none"} profile={current} readOnly={readOnly} onSaved={(id) => { setSel(id); refresh(); }} />
       </div>
     </article>
   );
 }
 
-function Editor({ profile, onSaved }: { profile: EnvProfile | null; onSaved: (id: number | null) => void }) {
+function Editor({ profile, readOnly, onSaved }: { profile: EnvProfile | null; readOnly: boolean; onSaved: (id: number | null) => void }) {
   const [v, setV] = useState<Values>(profile ? { name: profile.name, exposure: profile.exposure, sso: profile.sso, data: profile.data, criticality: profile.criticality } : BLANK);
   const [reason, setReason] = useState("");
   const [impact, setImpact] = useState<Impact | null>(null);
@@ -172,6 +178,7 @@ function Editor({ profile, onSaved }: { profile: EnvProfile | null; onSaved: (id
       <h2 id="editor-title">{profile ? (profile.is_default ? "Profil par défaut" : "Profil") : "Nouveau profil"}</h2>
       {profile?.is_default && <p className="card-sub">S'applique à tout ce qui n'a pas de profil : gardez-le prudent, pour que rien d'oublié ne soit sous-évalué</p>}
       <form onSubmit={submit}>
+        <fieldset className="bare" disabled={readOnly}>
         <label className="cert-field">Nom<input value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} maxLength={80} /></label>
         {choice("exposure", EXPOSURE, "Exposition (MAV)")}
         <fieldset>
@@ -182,15 +189,16 @@ function Editor({ profile, onSaved }: { profile: EnvProfile | null; onSaved: (id
         </fieldset>
         {choice("data", DATA, "Données traitées (CR)")}
         {choice("criticality", CRITICALITY, "Criticité métier (IR, AR)")}
+        </fieldset>
         {profile && <p className="small cert-impact" role="status">{dirty ? (impact ? impactText(impact) : "Calcul de l'effet…") : `Utilisé par ${profile.projects} projet${profile.projects > 1 ? "s" : ""}.`}</p>}
-        <label className="cert-field">Raison du changement
+        {!readOnly && <><label className="cert-field">Raison du changement
           <textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Ex. : passage derrière le VPN de toutes les applications internes" /></label>
         <div className="row-actions">
           <button type="submit" className="primary" disabled={!!missing || save.isPending}>{profile ? "Enregistrer le profil" : "Créer le profil"}</button>
           {profile && !profile.is_default && <button type="button" className="secondary" disabled={remove.isPending}
             onClick={() => confirm(`Supprimer le profil « ${profile.name} » ? Ses groupes et projets reprendront le profil de leur parent.`) && remove.mutate()}>Supprimer</button>}
           {missing && dirty && <span className="muted small">{missing}</span>}
-        </div>
+        </div></>}
         {(save.isError || remove.isError) && <p className="error" role="alert">{((save.error ?? remove.error) as Error).message}</p>}
       </form>
       {profile && (

@@ -71,12 +71,23 @@ def problem(status: int, detail: Any) -> JSONResponse:
 # Starlette's: a route that does not exist answers in the same shape as a refused one.
 @app.exception_handler(StarletteHTTPException)
 async def http_error(_: Request, e: StarletteHTTPException) -> JSONResponse:
+    # A wrong method on a route reads like a missing route: 405 would tell a reserved route exists.
+    if e.status_code == 405:
+        return problem(404, "Not Found")
     return problem(e.status_code, e.detail)
 
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(_: Request, e: RequestValidationError) -> JSONResponse:
-    return problem(422, [{"loc": err["loc"], "msg": err["msg"]} for err in e.errors()])
+    # In French, field by field: the screens show this detail as it is.
+    return problem(422, " ; ".join(f"{'.'.join(str(x) for x in err['loc'] if x != 'body') or 'requête'} : {VALIDATION_FR.get(err['type'], err['msg'])}"
+                                   for err in e.errors()))
+
+
+VALIDATION_FR = {"missing": "obligatoire", "string_too_short": "trop court ou vide", "string_too_long": "trop long", "too_long": "trop d'éléments",
+                 "greater_than_equal": "trop petit", "less_than_equal": "trop grand", "literal_error": "valeur non permise",
+                 "int_parsing": "nombre entier attendu", "bool_parsing": "oui ou non attendu", "json_invalid": "JSON invalide",
+                 "string_type": "texte attendu", "int_type": "nombre entier attendu", "list_type": "liste attendue"}
 
 
 VIEWER_TTL_S = 60

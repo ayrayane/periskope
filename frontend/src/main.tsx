@@ -18,13 +18,15 @@ const Vulnerabilities = lazy(() => import("./pages/Vulnerabilities"));
 const CveSheet = lazy(() => import("./pages/CveSheet"));
 const CertQueue = lazy(() => import("./pages/CertQueue"));
 const Profiles = lazy(() => import("./pages/Profiles"));
+const Journal = lazy(() => import("./pages/Admin").then((m) => ({ default: () => <article><h1 tabIndex={-1}>Journal</h1>
+  <p className="muted">Qui a fait quoi dans Periskope : décisions sur les CVE, profils, cadrage, lancements, réglages. Lecture seule.</p><m.Audit /></article> })));
 import "./styles.css";
 
 const queries = new QueryClient({
   defaultOptions: { queries: { retry: (n, e) => n < 2 && !(e instanceof ApiError && e.status < 500), refetchOnWindowFocus: false } },
 });
 
-/** The CERT's queue in the menu, with how many subjects wait: new exploitations, proposals, lifted or ending decisions, contested scores. */
+/** The cyber cell's queue in the menu, with how many subjects wait: new exploitations, proposals, lifted or ending decisions, contested scores. */
 function CertNav() {
   const summary = useQuery({ queryKey: ["cert-summary"], queryFn: () => api<{ queue?: number }>("/cert/summary"), refetchInterval: 120_000 });
   const n = summary.data?.queue ?? 0;
@@ -61,9 +63,10 @@ function Shell() {
         <nav aria-label="Navigation principale" className="pill-nav">
           <Link to="/" aria-current={pathname === "/" || pathname === "/rapport" || pathname.startsWith("/p/") || pathname.startsWith("/r/") ? "page" : undefined}>Tableau de bord</Link>
           <NavLink to="/vulnerabilites">Vulnérabilités</NavLink>
-          {(me.data?.admin || me.data?.cert) && <CertNav />}
+          {/* The cyber cell acts, the auditor (reads_all) reads; admins do both. */}
+          {(me.data?.admin || me.data?.cert || me.data?.reads_all) && <><CertNav /><NavLink to="/admin/profils">Profils</NavLink></>}
           {me.data?.admin && <><NavLink to="/cadrage">Cadrage</NavLink><NavLink to="/admin" end>Administration</NavLink></>}
-          {me.data?.cert && !me.data.admin && <NavLink to="/admin/profils">Profils</NavLink>}
+          {!me.data?.admin && me.data?.reads_all && <NavLink to="/journal">Journal</NavLink>}
         </nav>
         <div className="user">
           <span className="small">{user?.profile.preferred_username}</span>
@@ -88,6 +91,7 @@ function Shell() {
           <Route path="/vulnerabilites/cve/:key" element={<CveSheet />} />
           <Route path="/arbitrer" element={<CertQueue />} />
           <Route path="/admin/profils" element={<Profiles />} />
+          <Route path="/journal" element={<Journal />} />
           <Route path="*" element={<p className="empty">Page introuvable.</p>} />
         </Routes>
         </Suspense>

@@ -154,8 +154,8 @@ const days = (d: number | null | undefined) => (d == null ? "—" : `${Math.roun
 
 /** The five indicators for management (D11): the commitment kept on critical CVEs, real speed, the debt, SBOM trust, accepted risks. */
 function Kpis({ i }: { i: Indicators }) {
-  // Decisions of the CERT in force: the policy overruled in context, counted so they can be audited.
-  const cert = useQuery({ queryKey: ["cert-summary"], queryFn: () => api<{ active: Partial<Record<"lower" | "raise" | "not_affected" | "confirm", number>> }>("/cert/summary") });
+  // The cyber cell's decisions in force on the reader's projects: the policy overruled in context, counted so they can be audited.
+  const cert = useQuery({ queryKey: ["cert-summary"], queryFn: () => api<{ active: Partial<Record<"lower" | "raise" | "not_affected" | "confirm" | "source", number>> }>("/cert/summary") });
   const decided = cert.data?.active ?? {};
   const last = i.months.at(-1)!;
   const onTime = (m: Indicators["months"][number]) => (m.critical_fixed ? `${Math.round((100 * m.critical_on_time) / m.critical_fixed)} %` : "—");
@@ -173,8 +173,13 @@ function Kpis({ i }: { i: Indicators }) {
         <div><b className={i.sbom && i.sbom.bricks && i.sbom.with_sbom < i.sbom.bricks ? "t-fail" : "t-pass"}>{i.sbom?.bricks ? `${Math.round((100 * i.sbom.with_sbom) / i.sbom.bricks)} %` : "—"}</b>
           <span>briques en prod avec un SBOM{i.sbom ? ` (${i.sbom.with_sbom} sur ${i.sbom.bricks})` : " (Dependency-Track non configuré)"}</span></div>
         <div><b className={i.exceptions?.expired ? "t-fail" : ""}>{i.exceptions ? i.exceptions.expired : "—"}</b><span>exceptions expirées, sur {i.exceptions ? i.exceptions.active + i.exceptions.expired : 0} acceptées</span></div>
-        <div><b>{(decided.lower ?? 0) + (decided.not_affected ?? 0)}</b><span>CVE baissées ou déclarées non concernées par le CERT
-          ({decided.lower ?? 0} baissées, {decided.not_affected ?? 0} non concernées, {decided.raise ?? 0} montées)</span></div>
+        {(() => {
+          const n = (k: keyof typeof decided) => decided[k] ?? 0;
+          const total = n("lower") + n("not_affected") + n("raise") + n("source") + n("confirm");
+          const s = (x: number) => (x > 1 ? "s" : "");
+          return <div><b>{total}</b><span>décision{s(total)} de la cellule cyber en vigueur sur ce périmètre ({n("lower")} baisse{s(n("lower"))}, {n("not_affected")} non
+            concernée{s(n("not_affected"))}, {n("raise")} hausse{s(n("raise"))}, {n("source")} source{s(n("source"))} retenue{s(n("source"))}, {n("confirm")} confirmation{s(n("confirm"))})</span></div>;
+        })()}
       </section>
       <table aria-label="Indicateurs de suivi par mois" className="report-table">
         <thead><tr><th scope="col">Mois</th><th scope="col">Critiques corrigées dans les délais</th><th scope="col">Délai moyen (critique / élevée / moyenne)</th><th scope="col">Stock hors délai en fin de mois</th></tr></thead>

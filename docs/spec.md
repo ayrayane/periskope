@@ -16,7 +16,7 @@ Ce que l'outil ne fait pas : corriger de lui-même (une correction n'a lieu que 
 
 Le mot **preuve** (ou *check*) désigne une vérification élémentaire sur une source : `gitlab.no_force_push` par exemple. Le mot **activité** désigne une activité du référentiel OWASP DSOMM 5.0.2, mesurée par une ou plusieurs preuves. 53 preuves couvrent 41 activités.
 
-## Les 53 preuves retenues
+## Les preuves retenues
 
 La liste transmise comptait 53 identifiants (annoncée à 54) dont deux coquilles corrigées ici : `gitlab.version_ccontrol` → `gitlab.version_control`, `gitlab.test_run` → `gitlab.tests_run`. À confirmer si une 54ᵉ preuve manque.
 
@@ -102,7 +102,47 @@ Les trois inventaires et « même artefact » demandent que Dependency-Track soi
 | `gitlab.dead_code` | Détection de code mort | CI fusionnée | Dead code elimination | 5 | indice |
 | `sonar.duplication` | Duplication mesurée et sous le seuil | SonarQube | Exclusion of source code duplicates | 5 | preuve |
 
-Trois accès suffisent à tout collecter : l'API GitLab (projet, branches, MR, pipelines, artefacts, variables, tokens, membres, rapport de vulnérabilités), les fichiers du dépôt, et l'API du SonarQube de l'instance. Dependency-Track s'y ajoute en lecture seule depuis la 1.4.0 ; il est obligatoire sur chaque instance : sans lui, l'activité de niveau 1 « Inventory of production components » reste indéterminée et aucun projet n'atteint le socle N1 ; Harbor reste hors lot, et pas d'appel vers Internet.
+**63 preuves : la chaîne d'approvisionnement (1.9).** Neuf preuves lisent un fait là où il se produit, jamais la présence d'un job qui le prétend.
+
+| Id | Ce qui est vérifié | Source | Activité DSOMM | Niv. | Nature |
+| --- | --- | --- | --- | --- | --- |
+| `deploy.gitops_journal` | Chaque application Argo CD du projet : révision GitOps, image épinglée par digest, date et acteur au journal | Argo CD | Defined deployment process | 1 | preuve |
+| `gitlab.ephemeral_build` | Chaque job de l'étape de construction a tourné dans un pod Kubernetes neuf (exécuteur du runner lu job par job) | API jobs | Building and testing of artifacts in virtualized environments | 2 | preuve |
+| `gitlab.ephemeral_test` | Même capteur, à l'étape de test | API jobs | Building and testing of artifacts in virtualized environments | 2 | preuve |
+| `org.security_attestation` | Organisation de la sécurité approuvée, datée de moins d'un an : responsable, périmètre, rôles, approbateur, référence du dossier | Dépôt du groupe | Each team has a security champion | 2 | indice |
+| `gitlab.signed_commits` | Les 20 derniers commits de la branche portent une signature vérifiée par GitLab (`verificationStatus`) | API commits | Signing of code | 3 | preuve |
+| `ci.antivirus_dependencies` | Rapport ClamAV lu et jugé sur les binaires des dépendances : fichiers analysés, aucune détection, base du jour, moins de 30 jours, gardé un an | Artefacts | Test for malware | 3 | preuve |
+| `ci.antivirus_deliverables` | Même rapport sur les artefacts livrés, dans le pipeline de tag | Artefacts | Test for malware | 3 | preuve |
+| `ci.sandbox_detonation` | Trace de détonation des binaires des dépendances : chaque binaire exécuté, isolation mesurée (runtime de bac à sable, aucun réseau), aucun comportement suspect, gardée un an | Artefacts | Test for malware | 3 | preuve |
+| `deploy.signature_verified` | Signature cosign du digest qui tourne vérifiée par Periskope avec les clés publiques de l'organisation | Argo CD et registre | Signing of artifacts | 5 | preuve |
+
+**Ce qui fait foi.** La signature d'un commit est celle que GitLab vérifie (VERIFIED, VERIFIED_SYSTEM pour un commit fait dans l'interface, VERIFIED_CA), pas un commit « signé » d'une clé inconnue. L'isolation d'un build est l'exécuteur du runner qui a pris chaque job (`kubernetes` : un pod créé pour le job et détruit après) ; shell et docker réutilisent leur machine et échouent ; docker-autoscaler et instance ne sont éphémères qu'avec `max_use_count = 1`, à confirmer. La signature d'un artefact est vérifiée par Periskope lui-même : l'ordonnanceur lit chaque heure le journal d'Argo CD, résout le digest de chaque image qui tourne, lit dans le registre la signature cosign rangée à côté (format classique, tag `sha256-<digest>.sig`), vérifie que sa charge nomme ce digest et que la signature est valide pour l'une des clés publiques fournies. Une application se rattache au projet par l'annotation `periskope.io/project: groupe/projet`, à défaut par le chemin de son image dans le registre GitLab ; son environnement est l'annotation `periskope.io/environment`, à défaut son namespace de destination selon les motifs `argocd.environments`. Une image déployée par tag est vérifiée au digest que le tag désigne au moment de la lecture, mais le journal, lui, échoue : il ne nomme pas de digest.
+
+**Les rapports de la CI, un contrat.** Les composants `ci/preuves/antivirus.yml` (portée `dependances` ou `livrables`) et `ci/preuves/detonation.yml` produisent les rapports que Periskope lit dans les artefacts du dernier job réussi de ce nom : `periskope/antivirus-dependances.json`, `periskope/antivirus-livrables.json` (pipeline de tag d'abord) et `periskope/detonation.json`. Un autre outil convient s'il écrit le même rapport. Le bac à sable de détonation est un runner dédié (tag `bac-a-sable` : exécuteur Kubernetes, RuntimeClass gVisor, NetworkPolicy sans sortie) ; le job mesure lui-même ce qu'il affirme (gVisor vu par le noyau, une connexion sortante qui échoue) et l'écrit dans le rapport.
+
+**L'organisation, un indice.** La désignation, le périmètre et les rôles sont un dossier approuvé, pas un fait technique. Periskope relève l'attestation datée publiée dans le projet `securite` du groupe le plus proche (`organisation.yaml`) et la traite en indice : l'activité reste « à confirmer » sur le dossier lui-même. Seules les fonctions sont gardées dans la preuve, pas les noms.
+
+**74 preuves, 59 activités : ce que l'audit demande en plus (1.9).** Onze preuves pour les exigences que les preuves existantes ne couvraient qu'en apparence (un CODEOWNERS n'est pas une désignation, un nombre d'admins n'attribue pas de rôle, un numéro de version n'est pas un digest).
+
+| Id | Ce qui est vérifié | Source | Activité DSOMM | Niv. | Nature |
+| --- | --- | --- | --- | --- | --- |
+| `gitlab.role_attribution` | Chaque Maintainer ou Owner humain du projet a un rôle (compte GitLab) dans l'organisation approuvée du groupe | API membres + dépôt du groupe | Account inventory | 2 | preuve |
+| `gitlab.tests_archived` | Le rapport JUnit du pipeline de tag (sinon de la branche) est gardé au moins un an | Artefacts | Archived test campaigns ¹ | 2 | preuve |
+| `repo.allowed_sources` | Lock files, réglages des gestionnaires de paquets, `FROM` et `image:` de la CI ne tirent que des sources autorisées : le Harbor et le Nexus de l'organisation (`signing.harborHosts`, `signing.nexusUrl`), plus `supply.allowedSources` | Dépôt | Evaluation of the trust of used components | 2 | preuve |
+| `org.incident_register` | Registre des incidents (incidents GitLab du projet `securite`) : entrée de moins de 100 jours, une période sans incident déclarée `incident::neant`, chaque incident qualifié (sévérité) | Incidents GitLab | Security-Lessoned-Learned | 3 | preuve |
+| `org.incident_analysis` | Chaque incident clos sur un an porte sa section « ## Analyse » | Incidents GitLab | Security-Lessoned-Learned | 3 | preuve |
+| `org.annual_review` | Revue annuelle approuvée (`securite/revue-annuelle.yaml`) avec la cartographie des zones à risque, de moins d'un an | Dépôt du groupe | Security-Lessoned-Learned | 3 | indice |
+| `ledger.kpi_targets` | Sur 90 jours, au moins 90 % des CVE critiques et élevées corrigées dans les délais, critiques en 7 jours en moyenne | Registre des vuln. | Generation of response statistics | 3 | preuve |
+| `gitlab.sast_incremental` | Chaque MR humaine fusionnée a eu son analyse statique dans son propre pipeline, et la quality gate SonarQube juge le nouveau code | API MR + SonarQube | Static analysis for important server side components | 3 | preuve |
+| `deploy.immutable_storage` | Harbor : règle d'immuabilité `**` sur `**` et push de l'image déployée au journal du projet ; Nexus : dépôts de release en ALLOW_ONCE | Harbor et Nexus | Immutable artifact repository ¹ | 3 | preuve |
+| `ci.reproducible_build` | Le job « reconstruction » du projet `securite` a reconstruit la version livrée aux mêmes digests, il y a moins de 90 jours | Projet sécurité du groupe | Reproducible build of delivered versions ¹ | 4 | preuve |
+| `deploy.same_digest` | Chaque digest qui tourne en prod a d'abord tourné dans une application de test (`periskope.io/environment`) | Argo CD | Same artifact for environments | 4 | preuve |
+
+¹ Activité propre à Periskope (`local`) : le texte complet de DSOMM 5.0.2 (251 activités, description, risque, mesure, évaluation) a été parcouru sans qu'aucune ne couvre l'immuabilité du dépôt de livrables, la reconstruction à l'identique ni l'archivage des campagnes de tests. Les autres suivent le texte de DSOMM : « Account inventory » (« chaque compte correspond à une personne responsable et à un usage »), « Security-Lessoned-Learned » (retour d'expérience après incident), « Evaluation of the trust of used components » (liste blanche des sources), « Building and testing… » (« chaque étape dans un environnement séparé, détruit après »). DSOMM ne distingue pas l'analyse du nouveau code : `gitlab.sast_incremental` renforce l'activité d'analyse statique existante. Le journal GitOps porte aussi le rapport d'installation d'Argo CD (dernière opération réussie, synchronisé, en bonne santé). « Drift detection for deployed configuration » (N3) serait mesurable de la même façon (synchronisation et auto-correction d'Argo CD) : non retenu à ce stade.
+
+**Budget d'appels.** Une analyse fait au plus 17 appels GitLab (8 avant la 1.9) ; une analyse au même commit en refait au plus 12, les signatures des commits étant reprises. Les rapports de la CI et de reconstruction ne sont lus que si le job existe.
+
+Trois accès suffisent aux 54 premières preuves : l'API GitLab (projet, branches, MR, pipelines, artefacts, variables, tokens, membres, rapport de vulnérabilités), les fichiers du dépôt, et l'API du SonarQube de l'instance. Dependency-Track s'y ajoute en lecture seule depuis la 1.4.0 ; il est obligatoire sur chaque instance : sans lui, l'activité de niveau 1 « Inventory of production components » reste indéterminée et aucun projet n'atteint le socle N1 ; Harbor reste hors lot, et pas d'appel vers Internet. La chaîne d'approvisionnement (1.9) ajoute, en lecture seule et facultatifs : l'API d'Argo CD (un compte en lecture) et les registres OCI (un compte de tirage), avec les clés publiques cosign de l'organisation ; sans Argo CD, les deux preuves de déploiement restent « non mesuré ».
 
 ## Architecture
 
@@ -213,6 +253,7 @@ Aucun mot de passe dans l'outil : l'authentification passe entièrement par le K
 | --- | --- | --- | --- | --- |
 | Developer GitLab du groupe ou du projet | son périmètre | non | non | non |
 | Maintainer ou Owner GitLab du groupe ou du projet | son périmètre | sur ces projets | dérogation projet uniquement | non |
+| rôle Keycloak `auditor` | tout, y compris la file « À arbitrer », les profils et le journal d'audit, en lecture seule | non | non | non |
 | rôle Keycloak `cert` (cellule cyber) | tout | non | non | décisions sur les CVE, profils d'environnement |
 | rôle Keycloak `admin` | tout | partout | organisation et projet | réglages, synchronisation, purge, et ce que fait `cert` |
 
@@ -366,21 +407,21 @@ Les 174 preuves non retenues au départ restent dans le catalogue, écartées av
 
 **Et la marche à suivre.** Chaque preuve porte, en plus de son message, une action rédigée une fois pour toutes (« activer la protection de la branche par défaut », « publier un rapport CycloneDX dans les artefacts du pipeline ») et, quand il existe, le lien vers le composant CI ou la documentation maison. La feuille de route d'un projet, c'est la liste des activités retenues non en place, triée par niveau, prérequis satisfaits et utilité DSOMM.
 
-## Vulnérabilités dans notre contexte : la politique et le CERT
+## Vulnérabilités dans notre contexte : la politique et la cellule cyber
 
-La politique automatique traite la masse ; le CERT (rôle `cert`) ajuste ce qu'elle ne peut pas savoir. Tout se calcule à la lecture, dans `periskope_db.vulns` : une seule définition pour l'API, le registre et les alertes.
+La politique automatique traite la masse ; la cellule cyber (rôle Keycloak `cert`) ajuste ce qu'elle ne peut pas savoir. Dans le produit, elle s'appelle « cellule cyber » ; CERT-FR désigne seulement le flux national. Tout se calcule à la lecture, dans `periskope_db.vulns` : une seule définition pour l'API, le registre et les alertes.
 
 **Exploitation.** Une CVE est exploitée si elle est au catalogue KEV de la CISA ou dans une alerte CERT-FR (`vulnFeeds.certfrUrl`, miroir interne au format JSON du CERT-FR). Liée à une campagne de rançongiciel (KEV), elle passe en Immédiat même hors prod. L'EPSS retenu est le plus haut des 30 derniers jours : la priorité ne change pas tous les jours.
 
-**Délai.** Il part de la date la plus récente entre la première détection, l'entrée dans KEV ou CERT-FR et le passage du seuil EPSS. Une CVE déjà au-dessus du seuil au premier relevé garde sa date de détection.
+**Délai.** Il part de la date la plus récente entre la première détection, l'entrée dans KEV ou CERT-FR, le passage du seuil EPSS et la décision de la cellule qui baisse ou monte la réponse (l'équipe travaille au nouveau délai à partir du jour où il est décidé). Une CVE déjà au-dessus du seuil au premier relevé garde sa date de détection.
 
-**Le score reçu.** Periskope garde le vecteur CVSS de chaque source que Dependency-Track rapproche (NVD, GitHub, OSV) et retient le plus haut. Deux sources à 2 points ou plus l'une de l'autre : la CVE est « score contestée », dans la file du CERT. Une CVE rejetée par son CNA est ignorée. Une dépendance de build ou de test (portée CycloneDX `optional` ou `excluded`) descend d'un cran.
+**Le score reçu.** Periskope garde le vecteur CVSS de chaque source que Dependency-Track rapproche (NVD, GitHub, OSV) et retient le plus haut. Deux sources à 2 points ou plus l'une de l'autre : la CVE est « score contestée », dans la file de la cellule cyber, qui peut **retenir une source** : son vecteur devient la base dans les projets que couvre la décision, puis le profil et la politique s'appliquent ; la décision se lève si une source revoit son vecteur. Une CVE rejetée par son CNA est ignorée. Une dépendance de build ou de test (portée CycloneDX `optional` ou `excluded`) descend d'un cran.
 
 **Profils d'environnement.** Un profil décrit un type d'environnement une fois : exposition (Internet, réseau interne, poste isolé), accès derrière le SSO, données traitées, criticité métier. Il s'affecte à un groupe GitLab (valable pour ses sous-groupes et ses projets) ou à un projet (qui l'emporte). Ce qui n'en a pas prend le profil par défaut, prudent (Internet, sans SSO, données sensibles, criticité haute) : rien d'oublié n'est sous-évalué. Periskope recalcule le score CVSS environnemental de chaque CVE (formule FIRST, bibliothèque `cvss`, CVSS 3.x et 4.0) : réseau interne → `MAV:A`, poste isolé → `MAV:L`, SSO → `MPR:L`, données → `CR`, criticité → `IR` et `AR`. La sévérité recalculée fixe la priorité, et le vecteur modifié alimente SSVC : une faille sur un service interne n'est plus « attaquable par le réseau sans privilège ». Modifier un profil recalcule toutes les applications qui l'utilisent ; l'écran montre avant l'enregistrement combien de CVE baissent ou montent. Chaque changement porte une raison et part au journal d'audit ; un profil non revu depuis un an est signalé.
 
-**Décisions du CERT.** Sur une CVE, pour toute l'organisation, une instance, un groupe ou un projet (la plus précise l'emporte) : baisser ou monter la réponse, déclarer non concerné, ou confirmer la politique. Une raison au moins, tirée des justifications VEX pour baisser (absent à l'exécution, code jamais appelé, fonction désactivée, entrée inatteignable, protection en place à nommer) ou du contexte pour monter. Durée de 1 à 365 jours. Une CVE exploitée qui tourne en prod ne descend jamais sous Hors cycle, sauf « non concerné ». Chaque décision garde ce qui était connu ce jour-là (KEV, CERT-FR, EPSS, CVSS) : une entrée dans KEV ou CERT-FR, un EPSS qui passe le seuil ou un CVSS revu à la hausse la lève d'elle-même. Un Maintainer GitLab propose pour son groupe ou son projet ; le CERT valide ou refuse (quatre yeux).
+**Décisions de la cellule cyber.** Sur une CVE ouverte dans au moins un projet de la portée, pour toute l'organisation, une instance, un groupe ou un projet (la plus précise l'emporte, puis la plus récente ; une nouvelle décision remplace celle de la même portée) : baisser ou monter la réponse (par rapport à la politique), déclarer non concerné, confirmer la politique, ou retenir une source. Une raison au moins, tirée des justifications VEX pour baisser (absent à l'exécution, code jamais appelé, fonction désactivée, entrée inatteignable, protection en place à nommer) ou du contexte pour monter. Durée de 1 à 365 jours. Une CVE exploitée qui tourne en prod ne descend jamais sous Hors cycle, sauf « non concerné ». Chaque décision garde ce qui était connu ce jour-là (KEV, CERT-FR, EPSS, CVSS) : une entrée dans KEV ou CERT-FR, un EPSS qui passe le seuil ou un CVSS revu à la hausse la lève d'elle-même. Un Maintainer GitLab propose pour son groupe ou son projet ; la cellule valide ou refuse avec un motif, que l'équipe lit (quatre yeux). Une décision pour l'organisation ou une instance, commentaire compris, est lue par toutes les équipes.
 
-**File « À arbitrer ».** Nouvelles exploitations touchant le parc (15 jours), propositions des équipes, décisions levées (30 jours), décisions qui expirent sous 15 jours, scores contestés. Le reste suit la politique sans intervention.
+**File « À arbitrer ».** Nouvelles exploitations touchant le parc (15 jours) et scores contestés, tant qu'un projet touché n'est couvert par aucune décision ni proposition ; propositions des équipes ; décisions levées ou expirées (30 jours), jusqu'à une nouvelle décision sur la même portée ; décisions qui expirent sous 15 jours. Le compteur du menu compte les CVE, pas les lignes. Le reste suit la politique sans intervention.
 
 ## API REST
 
@@ -409,10 +450,11 @@ FastAPI, préfixe `/api/v1`, JSON uniquement, authentification Bearer Keycloak s
 | `POST /admin/instances/{instance}/analyse` | admin | Met en file une analyse de chaque projet suivi de l'instance (branche par défaut) |
 | `GET` / `PUT /admin/settings` | admin | Réglages à chaud (heures, seuils) |
 | `GET /cves/{key}/context` | tous | Une CVE dans le périmètre : menace (KEV, CERT-FR, EPSS), score de chaque source, score environnemental et réponse de chaque projet, décisions |
-| `POST /cves/{key}/decisions` | cert, admin ; maintainer propose | Décision du CERT, ou proposition d'un Maintainer pour son groupe ou son projet |
-| `POST /decisions/{id}/accept`, `/refuse`, `/extend` ; `DELETE /decisions/{id}` | cert, admin | Valide ou refuse une proposition, prolonge, lève (une équipe retire sa propre proposition) |
-| `GET /cert/queue` ; `GET /cert/summary` | cert, admin ; tous | La file « À arbitrer » ; les décisions en vigueur par sens |
-| `GET` / `POST /profiles` ; `PUT` / `DELETE /profiles/{id}` ; `GET /profiles/{id}/history` | cert, admin | Profils d'environnement |
+| `POST /cves/{key}/decisions` | cert, admin ; maintainer propose | Décision de la cellule cyber, ou proposition d'un Maintainer pour son groupe ou son projet |
+| `POST /decisions/{id}/accept`, `/refuse`, `/extend` ; `DELETE /decisions/{id}` | cert, admin | Valide ou refuse une proposition (avec motif), prolonge, retire (une équipe retire sa propre proposition) |
+| `GET /cert/queue` ; `GET /cert/summary` | cert, admin, auditor ; tous | La file « À arbitrer » ; les décisions en vigueur qui touchent le périmètre du lecteur, par sens |
+| `GET /profiles`, `GET /profiles/{id}/history` ; `POST /profiles`, `PUT` / `DELETE /profiles/{id}` | cert, admin, auditor ; cert, admin | Profils d'environnement |
+| `GET /admin/audit` | admin, auditor, cert | Journal d'audit |
 | `PUT /profile-assignments` ; `POST /profiles/preview` | cert, admin | Affecte un profil à un groupe ou un projet ; effet d'un changement avant de l'enregistrer |
 | `POST /hooks/gitlab/{instance}` | GitLab (secret) | Reçoit push, merge, pipeline et hooks système ; répond 202 et met en file, sur le service `scheduler` |
 | `GET /health` | public | État de l'API, de PostgreSQL, de Valkey et des collecteurs, instance par instance |

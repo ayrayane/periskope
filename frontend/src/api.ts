@@ -255,7 +255,7 @@ export interface Me {
   username: string;
   admin: boolean;
   reads_all: boolean;
-  // The cyber cell (CERT): decides on CVEs in context and keeps the environment profiles.
+  // The cyber cell (Keycloak role `cert`): decides on CVEs in context and keeps the environment profiles.
   cert?: boolean;
   // Instances whose GitLab rights are still being read. An API older than this page does not send it.
   pending?: string[];
@@ -263,11 +263,13 @@ export interface Me {
 /** Who is signed in, asked the same way everywhere so that the pages share one answer. */
 export const meQuery = { queryKey: ["me"], queryFn: () => api<Me>("/me"), staleTime: 60_000 };
 
-// The CERT: a CVE in our context, its decisions, the environment profiles and the queue of what the policy cannot settle alone.
-export type Direction = "lower" | "raise" | "not_affected" | "confirm";
+// The cyber cell: a CVE in our context, its decisions, the environment profiles and the queue of what the policy cannot settle alone.
+export type Direction = "lower" | "raise" | "not_affected" | "confirm" | "source";
 export type DecisionScope = "org" | "instance" | "group" | "project";
 export interface Decision {
   id: number; key: string; scope: DecisionScope; instance: string | null; path: string | null; direction: Direction; response: Response | null;
+  // With « source »: the database whose CVSS vector the cyber cell retained.
+  source: string | null;
   justifications: string[]; protection: string | null; comment: string | null;
   status: "proposed" | "active" | "refused" | "lapsed" | "expired" | "revoked";
   snapshot: { kev: boolean; certfr: boolean; epss: number | null; cvss: number | null }; expires_at: string;
@@ -283,6 +285,8 @@ export interface CveContext {
     epss: number | null; percentile: number | null; epss_peak: number | null; above_since: string | null; threshold: number };
   sources: { source: string; vector: string; score: number }[];
   contested: boolean; projects: CveProject[]; decisions: Decision[]; can_decide: boolean; can_propose: string[]; sla_hours: Sla;
+  // The viewer's login: their own proposals are the ones they may withdraw.
+  me: string;
 }
 export type Exposure = "internet" | "internal" | "isolated";
 export type DataKind = "sensitive" | "internal" | "public";

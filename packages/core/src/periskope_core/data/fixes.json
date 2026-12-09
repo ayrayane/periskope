@@ -840,5 +840,263 @@
     "url": "https://docs.gitlab.com/user/application_security/dependency_scanning/"
    }
   ]
+ },
+ "deploy.gitops_journal": {
+  "steps": [
+   "Déclarer l'application dans Argo CD depuis le dépôt GitOps, et lui donner l'annotation periskope.io/project: groupe/projet.",
+   "Épingler chaque image par digest dans le dépôt GitOps (registre/projet/image@sha256:…), jamais par tag seul.",
+   "Synchroniser par Argo CD (auto-sync ou un compte nominatif) : la révision, la date et l'acteur restent dans son historique."
+  ],
+  "docs": [
+   {
+    "title": "Argo CD : historique et retour arrière",
+    "url": "https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_history/"
+   }
+  ]
+ },
+ "gitlab.ephemeral_build": {
+  "steps": [
+   "Faire porter aux jobs de construction le tag d'un runner à exécuteur Kubernetes (un pod créé pour le job, détruit après).",
+   "Retirer les runners shell ou docker persistants partagés des projets livrés."
+  ],
+  "docs": [
+   {
+    "title": "GitLab Runner : exécuteur Kubernetes",
+    "url": "https://docs.gitlab.com/runner/executors/kubernetes/"
+   }
+  ]
+ },
+ "gitlab.ephemeral_test": {
+  "steps": [
+   "Faire porter aux jobs de test le tag d'un runner à exécuteur Kubernetes (un pod neuf par job).",
+   "Garder les tests hors des runners shell ou docker persistants partagés."
+  ],
+  "docs": [
+   {
+    "title": "GitLab Runner : exécuteur Kubernetes",
+    "url": "https://docs.gitlab.com/runner/executors/kubernetes/"
+   }
+  ]
+ },
+ "org.security_attestation": {
+  "steps": [
+   "Créer dans le groupe GitLab un projet « securite » (droits restreints, branche protégée).",
+   "Y publier organisation.yaml : responsable (nom, fonction), perimetre, roles (fonction, nom, périmètre), approuve_par (nom, fonction), date d'approbation, reference du dossier approuvé.",
+   "Le renouveler à chaque changement et au moins une fois par an : Periskope le relève comme indice, le dossier approuvé fait foi."
+  ],
+  "snippet": "responsable: { nom: \"…\", fonction: \"RSSI délégué\" }\nperimetre: \"groupe plateforme et ses projets\"\nroles:\n  - { fonction: \"correspondant sécurité\", nom: \"…\", perimetre: \"plateforme/ci\" }\napprouve_par: { nom: \"…\", fonction: \"directeur technique\" }\ndate: 2026-12-01\nreference: \"PSSI-ORG-2026-04\"\n",
+  "docs": [
+   {
+    "title": "OWASP DSOMM : Each team has a security champion",
+    "url": "https://dsomm.owasp.org/"
+   }
+  ]
+ },
+ "gitlab.signed_commits": {
+  "steps": [
+   "Chaque développeur enregistre une clé GPG, SSH ou X.509 dans GitLab et signe ses commits (git config commit.gpgsign true).",
+   "Activer la règle de push « Reject unsigned commits » sur le projet ou le groupe.",
+   "Les commits faits dans l'interface web sont signés par GitLab (statut verified_system)."
+  ],
+  "docs": [
+   {
+    "title": "Signer les commits",
+    "url": "https://docs.gitlab.com/user/project/repository/signed_commits/"
+   },
+   {
+    "title": "Règles de push",
+    "url": "https://docs.gitlab.com/user/project/repository/push_rules/"
+   }
+  ]
+ },
+ "ci.antivirus_dependencies": {
+  "steps": [
+   "Inclure le composant ci/preuves/antivirus.yml avec portee: dependances, après l'installation des dépendances.",
+   "Il lance ClamAV (base du jour) sur les binaires des dépendances et laisse periskope/antivirus-dependances.json dans ses artefacts, gardés un an."
+  ],
+  "docs": [
+   {
+    "title": "ClamAV : clamscan",
+    "url": "https://docs.clamav.net/manual/Usage/Scanning.html"
+   }
+  ]
+ },
+ "ci.antivirus_deliverables": {
+  "steps": [
+   "Inclure le composant ci/preuves/antivirus.yml avec portee: livrables, dans le pipeline de tag, sur les artefacts finaux (images exportées, paquets).",
+   "Il laisse periskope/antivirus-livrables.json dans ses artefacts, gardés un an."
+  ],
+  "docs": [
+   {
+    "title": "ClamAV : clamscan",
+    "url": "https://docs.clamav.net/manual/Usage/Scanning.html"
+   }
+  ]
+ },
+ "ci.sandbox_detonation": {
+  "steps": [
+   "Inclure le composant ci/preuves/detonation.yml, qui tourne sur un runner de bac à sable (runtimeClass gVisor, NetworkPolicy sans aucune sortie).",
+   "Il exécute chaque binaire des dépendances sous surveillance des appels système et laisse periskope/detonation.json dans ses artefacts, gardés un an."
+  ],
+  "docs": [
+   {
+    "title": "gVisor",
+    "url": "https://gvisor.dev/docs/"
+   }
+  ]
+ },
+ "deploy.signature_verified": {
+  "steps": [
+   "Signer chaque image construite avec la clé cosign de l'organisation : cosign sign --key … registre/projet/image@sha256:….",
+   "Déployer l'image par digest dans le dépôt GitOps.",
+   "Fournir à Periskope la clé publique (signing.cosignKeysSecret) et un accès en lecture au registre (signing.registriesSecret)."
+  ],
+  "docs": [
+   {
+    "title": "cosign : signer des conteneurs",
+    "url": "https://docs.sigstore.dev/cosign/signing/signing_with_containers/"
+   }
+  ]
+ },
+ "gitlab.role_attribution": {
+  "steps": [
+   "Lister les Maintainer et Owner du projet (Gestion › Membres).",
+   "Donner à chacun un rôle dans securite/organisation.yaml du groupe (fonction, nom, compte GitLab, périmètre), ou le descendre en Developer.",
+   "Faire approuver la mise à jour de l'organisation : la date d'approbation change."
+  ],
+  "snippet": "roles:\n  - { fonction: \"mainteneur applicatif\", nom: \"…\", compte: \"m.durand\", perimetre: \"portail\" }\n",
+  "docs": [
+   {
+    "title": "Rôles et permissions GitLab",
+    "url": "https://docs.gitlab.com/user/permissions/"
+   }
+  ]
+ },
+ "gitlab.tests_archived": {
+  "steps": [
+   "Dans le job de tests du pipeline de tag, garder les rapports : artifacts: { reports: { junit: … }, expire_in: 1 year } (ou never).",
+   "Garder aussi « Keep artifacts from most recent successful jobs » activé."
+  ],
+  "docs": [
+   {
+    "title": "Durée de conservation des artefacts",
+    "url": "https://docs.gitlab.com/ci/yaml/#artifactsexpire_in"
+   }
+  ]
+ },
+ "org.incident_register": {
+  "steps": [
+   "Dans le projet securite du groupe, déclarer chaque incident signalé (hameçonnage, fuite, perte de matériel…) comme incident GitLab.",
+   "Lui donner sa sévérité dès la qualification.",
+   "Une période sans incident se déclare aussi : un incident « Néant <période> » étiqueté incident::neant, au moins tous les trois mois."
+  ],
+  "docs": [
+   {
+    "title": "Incidents GitLab",
+    "url": "https://docs.gitlab.com/operations/incident_management/incidents/"
+   }
+  ]
+ },
+ "org.incident_analysis": {
+  "steps": [
+   "Avant de clore un incident, ajouter à sa description une section « ## Analyse » : cause, impact, actions, zones à risque touchées."
+  ],
+  "docs": [
+   {
+    "title": "Incidents GitLab",
+    "url": "https://docs.gitlab.com/operations/incident_management/incidents/"
+   }
+  ]
+ },
+ "org.annual_review": {
+  "steps": [
+   "Publier chaque année dans le projet securite du groupe revue-annuelle.yaml : annee, date d'approbation, approuve_par, zones_a_risque, reference du rapport.",
+   "La cartographie des zones à risque se nourrit des analyses d'incidents et des indicateurs de Periskope."
+  ],
+  "snippet": "annee: 2026\ndate: 2026-12-15\napprouve_par: { nom: \"…\", fonction: \"RSSI\" }\nzones_a_risque:\n  - { zone: \"portail public\", motif: \"3 incidents d'hameçonnage\" }\nreference: \"REV-SECU-2026\"\n",
+  "docs": [
+   {
+    "title": "OWASP DSOMM",
+    "url": "https://dsomm.owasp.org/"
+   }
+  ]
+ },
+ "ledger.kpi_targets": {
+  "steps": [
+   "Corriger les CVE critiques et élevées dans leur délai (fiche CVE, file À arbitrer pour les décisions de la cellule cyber).",
+   "Suivre le rapport du périmètre : la cible est 90 % dans les délais et 7 jours en moyenne pour une critique."
+  ],
+  "docs": [
+   {
+    "title": "OWASP DSOMM : Generation of response statistics",
+    "url": "https://dsomm.owasp.org/"
+   }
+  ]
+ },
+ "repo.allowed_sources": {
+  "steps": [
+   "Faire pointer npm, pip, Maven et Gradle vers le miroir Nexus interne (.npmrc, pip.conf, settings.xml, repositories {}), puis régénérer les lock files.",
+   "Prendre les images de base et les images de CI dans Harbor (FROM harbor.interne/…, image: harbor.interne/…).",
+   "La liste des sources autorisées se règle dans le chart : supply.allowedSources."
+  ],
+  "docs": [
+   {
+    "title": "Nexus : proxy de dépôts",
+    "url": "https://help.sonatype.com/en/proxy-repository-concepts.html"
+   }
+  ]
+ },
+ "gitlab.sast_incremental": {
+  "steps": [
+   "Faire tourner le job SAST (ou SonarQube) dans les pipelines de merge request : rules: - if: $CI_PIPELINE_SOURCE == \"merge_request_event\".",
+   "Dans SonarQube, définir le nouveau code et mettre dans la quality gate des conditions sur le nouveau code (new_security_rating, new_vulnerabilities…)."
+  ],
+  "docs": [
+   {
+    "title": "Pipelines de merge request",
+    "url": "https://docs.gitlab.com/ci/pipelines/merge_request_pipelines/"
+   },
+   {
+    "title": "SonarQube : nouveau code",
+    "url": "https://docs.sonarsource.com/sonarqube-server/latest/project-administration/clean-as-you-code-settings/defining-new-code/"
+   }
+  ]
+ },
+ "deploy.immutable_storage": {
+  "steps": [
+   "Harbor : dans le projet, ajouter une règle d'immuabilité des tags sur ** pour tous les dépôts.",
+   "Nexus : mettre les dépôts Maven de release en « Disable redeploy » (writePolicy ALLOW_ONCE).",
+   "Fournir à Periskope un compte de lecture (signing.registriesSecret), les hôtes Harbor et les dépôts Nexus (signing.harborHosts, nexusUrl, nexusRepositories)."
+  ],
+  "docs": [
+   {
+    "title": "Harbor : tags immuables",
+    "url": "https://goharbor.io/docs/main/working-with-projects/working-with-images/create-tag-immutability-rules/"
+   }
+  ]
+ },
+ "ci.reproducible_build": {
+  "steps": [
+   "Dans le projet securite du groupe, ajouter le job « reconstruction » (ci/preuves/reconstruction.yml) qui reconstruit la version livrée depuis son tag sur un autre runner.",
+   "Rendre le build reproductible (SOURCE_DATE_EPOCH, dépendances épinglées, build sans horodatage) jusqu'à obtenir les mêmes digests."
+  ],
+  "docs": [
+   {
+    "title": "Reproducible builds",
+    "url": "https://reproducible-builds.org/docs/"
+   }
+  ]
+ },
+ "deploy.same_digest": {
+  "steps": [
+   "Annoter chaque application Argo CD periskope.io/environment: test ou prod.",
+   "Promouvoir en prod, par digest, l'image validée en test : le dépôt GitOps recopie le digest, il ne reconstruit pas."
+  ],
+  "docs": [
+   {
+    "title": "Argo CD : annotations d'application",
+    "url": "https://argo-cd.readthedocs.io/en/stable/user-guide/annotations-and-labels/"
+   }
+  ]
  }
 }

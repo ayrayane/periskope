@@ -117,6 +117,29 @@ def brick(i, **changes):
 no_bricks = track(bricks=[])
 
 
+def supply_job(name, **changes):
+    def apply(d):
+        for j in d["supply"]["branch"] + d["supply"]["tags"]:
+            if j["name"] == name:
+                j.update(changes)
+    return apply
+
+
+def report(key, **changes):
+    def apply(d):
+        d["artifact_files"][key].update(changes)
+    return apply
+
+
+def deployed(**changes):
+    def apply(d):
+        d["tracking"]["deployments"][0].update(changes)
+    return apply
+
+
+no_supply = set_(("supply",), None)
+
+
 # check id → (how to make it fail, how to make it unknown)
 CASES = {
     "gitlab.version_control": (set_(("project", "repository", "empty"), True), no_project),
@@ -175,6 +198,30 @@ CASES = {
     "ledger.sla": (set_(("tracking", "ledger", 1, "deadline_at"), datetime(2026, 10, 27, tzinfo=UTC)), track(followed=False)),
     # A measurement: nothing makes it fail.
     "ledger.fix_rate": (None, track(followed=False)),
+    "gitlab.signed_commits": (set_(("signatures", "2" * 40), None), set_(("commits",), None)),
+    "gitlab.ephemeral_build": (supply_job("build-image", runnerManager={"executorName": "shell"}), supply_job("build-image", runnerManager=None)),
+    "gitlab.ephemeral_test": (supply_job("test", runnerManager={"executorName": "docker"}), supply_job("test", runnerManager={"executorName": "docker-autoscaler"})),
+    "ci.antivirus_dependencies": (report("3/periskope/antivirus-dependances.json", infectes=1), no_supply),
+    "ci.antivirus_deliverables": (supply_job("antivirus-livrables", artifacts={"nodes": [{"name": "artifacts.zip", "fileType": "ARCHIVE",
+                                                                                          "expireAt": "2026-11-27T01:08:00Z"}]}), no_supply),
+    "ci.sandbox_detonation": (report("4/periskope/detonation.json", isolation={"runtime": "gvisor", "reseau": "sortie autorisée"}), no_supply),
+    "deploy.signature_verified": (deployed(signatures=[{"image": "registry.test/team/app", "digest": "sha256:" + "c" * 64, "verified": False, "key_id": None,
+                                                        "detail": "aucune signature cosign à côté de l'image"}]), track(argocd=False)),
+    "deploy.gitops_journal": (deployed(images=[{"ref": "registry.test/team/app:1.2", "image": "registry.test/team/app", "digest": "sha256:" + "c" * 64, "pinned": False}]),
+                              track(argocd=False)),
+    "org.security_attestation": (set_(("security",), None), None),
+    "gitlab.role_attribution": (set_(("security", "files", "organisation.yaml"), "responsable: { nom: X, fonction: RSSI }\nperimetre: p\nroles: []\n"
+                                     "approuve_par: { nom: Y, fonction: DT }\ndate: 2026-09-01\nreference: R\n"), set_(("project", "projectMembers"), None)),
+    "gitlab.tests_archived": (supply_job("test", artifacts={"nodes": [{"name": "junit.xml.gz", "fileType": "JUNIT", "expireAt": "2026-11-27T01:08:00Z"}]}), no_supply),
+    "org.incident_register": (set_(("security", "incidents"), []), set_(("security", "incidents"), None)),
+    "org.incident_analysis": (set_(("security", "incidents", 0, "description"), "Signalé par l'accueil."), set_(("security", "incidents"), None)),
+    "org.annual_review": (set_(("security", "files", "revue-annuelle.yaml"), "date: 2024-01-01\nzones_a_risque: [a]\napprouve_par: x\nreference: r\n"), None),
+    "ledger.kpi_targets": (set_(("tracking", "ledger", 0, "closed_at"), datetime(2026, 11, 2, tzinfo=UTC)), track(followed=False)),
+    "repo.allowed_sources": (blob("Dockerfile", "FROM evil.example/python:3.12\n"), no_blobs),
+    "gitlab.sast_incremental": (set_(("mr_pipelines", 0, "headPipeline", "jobs", "nodes"), [{"name": "test", "status": "SUCCESS"}]), set_(("mr_pipelines",), None)),
+    "deploy.immutable_storage": (set_(("tracking", "storage", 0, "immutable"), False), track(storage=[], deployments=[])),
+    "ci.reproducible_build": (set_(("rebuild", "artefacts", 0, "reconstruit"), "sha256:" + "e" * 64), None),
+    "deploy.same_digest": (deployed(tested=[]), deployed(env=None)),
 }
 
 
@@ -192,8 +239,9 @@ async def test_all_pass_on_good_project(tmp_path):
 async def test_good_project_stays_under_call_budget(tmp_path):
     ctx = context(good(), tmp_path)
     await run_all(ctx)
-    # GraphQL project + report types + blobs + executed jobs, approvals, tokens, CI lint, tree: the spec's target is 5 on average, 15 at worst.
-    assert ctx.gl.calls <= 8
+    # GraphQL project + report types + blobs + executed jobs, approvals, tokens, CI lint, tree, then the supply chain: jobs, three reports,
+    # commits and their signatures, the group's attestation. The spec's ceiling is 15; commit signatures are reused while the commit stays.
+    assert ctx.gl.calls <= 17
 
 
 async def test_unreadable_reports_only_touch_the_checks_that_need_them(tmp_path):
@@ -419,3 +467,24 @@ async def test_ledger_measures(tmp_path):
     track(ledger=[])(data)
     outcomes = await run_all(context(data, tmp_path), ["ledger.sla", "ledger.fix_rate"])
     assert (outcomes["ledger.sla"].status, outcomes["ledger.fix_rate"].status) == (CheckStatus.PASS, CheckStatus.NOT_APPLICABLE)
+
+
+async def test_a_project_in_prod_without_its_argo_application_fails(tmp_path):
+    """Leaving the annotation out is no way out: a project that runs in prod must have its Argo CD application."""
+    data = good()
+    data["tracking"]["deployments"] = []
+    ids = ["deploy.gitops_journal", "deploy.signature_verified", "deploy.same_digest"]
+    assert {o.status for o in (await run_all(context(data, tmp_path), ids)).values()} == {CheckStatus.FAIL}
+    data["tracking"]["bricks"] = []
+    data["project"]["topics"] = ["dev"]
+    assert {o.status for o in (await run_all(context(data, tmp_path), ids)).values()} == {CheckStatus.NOT_APPLICABLE}
+
+
+async def test_harbor_and_nexus_are_allowed_sources_without_a_list(tmp_path, monkeypatch):
+    """The organisation's own Harbor and Nexus need no listing: supply.allowedSources only adds hosts."""
+    monkeypatch.setenv("PERISKOPE_ALLOWED_SOURCES", "docker.io")
+    monkeypatch.setenv("PERISKOPE_HARBOR_HOSTS", "registry.test")
+    assert (await run_all(context(good(), tmp_path), ["repo.allowed_sources"]))["repo.allowed_sources"].status == CheckStatus.PASS
+    monkeypatch.setenv("PERISKOPE_ALLOWED_SOURCES", "")
+    monkeypatch.setenv("PERISKOPE_HARBOR_HOSTS", "")
+    assert (await run_all(context(good(), tmp_path), ["repo.allowed_sources"]))["repo.allowed_sources"].status == CheckStatus.UNKNOWN

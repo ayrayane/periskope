@@ -136,13 +136,16 @@ def router(state: dict[str, Any], current, scoped) -> APIRouter:
         params = [*params, key]
         n = f"${len(params)}"
         response = await response_sql()
+        # One line per version, brick and component: a GHSA and its CVE alias are the same finding (the NVD's reading first).
         places = await db.fetch(
-            f"SELECT t.uuid AS tree_uuid, coalesce(t.name, '{OUTSIDE}') AS tree, CASE WHEN t.uuid IS NULL THEN 'none' END AS env, coalesce(t.active, true) AS tree_active, b.name AS brick, b.version, b.active, p.instance, p.path,"
+            f"SELECT * FROM (SELECT DISTINCT ON (t.uuid, b.uuid, f.component) t.env AS tree_env,"
+            f" t.uuid AS tree_uuid, coalesce(t.name, '{OUTSIDE}') AS tree, CASE WHEN t.uuid IS NULL THEN 'none' END AS env, coalesce(t.active, true) AS tree_active, b.name AS brick, b.version, b.active, p.instance, p.path,"
             f" f.component_name, f.component_version, f.title, f.severity, f.vector, f.source, f.scope, f.kev OR k.cve IS NOT NULL AS kev, coalesce(ep.score, e.score, f.epss) AS epss,"
             f" f.state, f.response AS analysis_response, f.justification, f.detail, f.analysed_at, f.expires_on, f.attributed_at,"
             f" {STATUS} AS status, {response} AS response"
             f" FROM dt_findings f JOIN dt_projects b ON b.uuid = f.project LEFT JOIN dt_bricks m ON m.uuid = b.uuid LEFT JOIN dt_trees t ON t.uuid = m.root"
-            f" LEFT JOIN projects p ON p.id = b.project_id {JOIN_FEEDS} WHERE f.key = {n} AND {cond} ORDER BY t.env IS NULL, t.env, t.name DESC, b.name", *params)
+            f" LEFT JOIN projects p ON p.id = b.project_id {JOIN_FEEDS} WHERE f.key = {n} AND {cond}"
+            f" ORDER BY t.uuid, b.uuid, f.component, f.source = 'NVD' DESC, f.vuln) x ORDER BY tree_env IS NULL, tree_env, tree DESC, brick", *params)
         # Same bricks, in a delivered version where the CVE is absent: the versions already updated.
         fixed = await db.fetch(
             f"SELECT DISTINCT t.name AS tree, t.env, t.active AS tree_active, b.name AS brick, b.version, b.active FROM dt_bricks b JOIN dt_trees t ON t.uuid = b.root"
@@ -155,7 +158,7 @@ def router(state: dict[str, Any], current, scoped) -> APIRouter:
             f" WHERE l.key = ${len(lparams)} AND {where} ORDER BY l.opened_at", *lparams)
         if not places and not ledger:
             raise HTTPException(404, "CVE introuvable")
-        return {"key": key, "places": [dict(x) for x in places], "fixed_in": [dict(x) for x in fixed], "ledger": [dict(x) for x in ledger]}
+        return {"key": key, "places": [{k: v for k, v in dict(x).items() if k != "tree_env"} for x in places], "fixed_in": [dict(x) for x in fixed], "ledger": [dict(x) for x in ledger]}
 
     @r.get("/dt/exceptions")
     async def exceptions(me: Me, instance: str | None = None, namespace: str | None = None, environment: Env = None) -> dict:

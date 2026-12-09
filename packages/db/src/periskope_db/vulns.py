@@ -18,6 +18,8 @@ def applies(d: str) -> str:
 # then the latest taken.
 DECISION = (
     "SELECT d.id, d.direction, d.response, d.decided_at FROM cert_decisions d WHERE d.key = f->>'key' AND d.status = 'active' AND d.expires_at > now()"
+    # Retaining a source changes the base vector (environment.refresh), not the response: it never hides a decision on the response.
+    " AND d.direction <> 'source'"
     f" AND {applies('d')} ORDER BY array_position(ARRAY['project', 'group', 'instance', 'org'], d.scope), length(coalesce(d.path, '')) DESC,"
     " d.decided_at DESC LIMIT 1")
 # A finding f of project p (project_status s) with what is known of its CVE: k (KEV), e (EPSS today), ep (EPSS at its 30-day peak),
@@ -37,11 +39,10 @@ EPSS = "coalesce(ep.score, e.score, (f->>'epss')::real)"
 SEVERITY = "coalesce(ve.env_severity, f->>'severity')"
 VECTOR = "coalesce(ve.effective, f->>'vector')"
 EXPOSED = "exposed(f, p.topics)"
-# The deadline runs from the latest of: the first detection, the exploitation becoming known, the EPSS crossing the threshold, and
-# a decision raising it (the team learns of the urgency that day).
+# The deadline runs from the latest of: the first detection, the exploitation becoming known, the EPSS crossing the threshold.
+# A decision moves it too (rules().start).
 START = (f"CASE WHEN f->>'detected_at' IS NOT NULL THEN greatest((f->>'detected_at')::timestamptz,"
-         f" CASE WHEN {EXPLOITED} THEN least(k.date_added, cf.published)::timestamptz END, ep.above_since::timestamptz,"
-         " CASE WHEN cd.direction = 'raise' THEN cd.decided_at END) END")
+         f" CASE WHEN {EXPLOITED} THEN least(k.date_added, cf.published)::timestamptz END, ep.above_since::timestamptz) END")
 RESPONSES = ("immediate", "out_of_cycle", "scheduled", "deferred")
 
 
@@ -71,8 +72,14 @@ async def rules(db: asyncpg.Pool | asyncpg.Connection) -> Rules:
     dev_only = "coalesce((f->>'dev_only')::boolean, false)"
     response = f"respond({policy}, {dev_only}, cd.direction, cd.response, {EXPLOITED}, {EXPOSED})"
     hours = {"immediate": conf.sla_immediate_days * 24, "out_of_cycle": conf.sla_out_of_cycle_days * 24, "scheduled": conf.sla_scheduled_days * 24}
-    return Rules(priority, response, f"CASE {response} " + " ".join(f"WHEN '{k}' THEN {v}" for k, v in hours.items()) + " END", hours,
-                 f"respond({policy}, {dev_only}, NULL, NULL, {EXPLOITED}, {EXPOSED})")
+    of = lambda r: f"CASE {r} " + " ".join(f"WHEN '{k}' THEN {v}" for k, v in hours.items()) + " END"
+    alone = f"respond({policy}, {dev_only}, NULL, NULL, {EXPLOITED}, {EXPOSED})"
+    # A decision that lowers runs from the day it is taken. One that raises too, but never past the deadline the policy already gave:
+    # start = latest of the policy's start and the decision, at most where the new, shorter delay ends on the old deadline.
+    start = (f"CASE WHEN cd.direction = 'lower' THEN greatest({START}, cd.decided_at)"
+             f" WHEN cd.direction = 'raise' THEN greatest({START}, least(cd.decided_at, {START} + make_interval(hours => {of(alone)} - {of(response)})))"
+             f" ELSE {START} END")
+    return Rules(priority, response, of(response), hours, alone, start)
 
 
 def overdue(r: Rules) -> str:

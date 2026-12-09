@@ -21,7 +21,14 @@ def router(state: dict[str, Any], current, audit) -> APIRouter:
             raise HTTPException(404)
         return me
 
+    async def auditor(me: Annotated[Viewer, Depends(current)]) -> Viewer:
+        # The audit log is also the auditor's (and the cyber cell's) to read.
+        if not (me.admin or me.reads_all):
+            raise HTTPException(404)
+        return me
+
     Admin = Annotated[Viewer, Depends(admin)]
+    Auditor = Annotated[Viewer, Depends(auditor)]
     r = APIRouter(prefix="/api/v1/admin")
 
     @r.get("/overview")
@@ -64,11 +71,15 @@ def router(state: dict[str, Any], current, audit) -> APIRouter:
         ids = [x["id"] for x in await state["db"].fetch("SELECT id FROM projects WHERE instance = $1 AND enabled ORDER BY id", instance)]
         # A double click within the minute queues nothing more; a project already being analysed is skipped by the collector.
         minute = int(time.time() // 60)
+        queued = 0
         for project_id in ids:
-            await state["arq"].enqueue_job("analyse_project", project_id, "user", me.username, _queue_name=queue(instance),
-                                           _job_id=f"all:{project_id}:{minute}")
-        await audit(me, "instance.analyse", instance, after={"projects": len(ids)})
-        return {"queued": len(ids)}
+            # None: the same job is already queued (a second click within the minute).
+            if await state["arq"].enqueue_job("analyse_project", project_id, "user", me.username, _queue_name=queue(instance),
+                                              _job_id=f"all:{project_id}:{minute}"):
+                queued += 1
+        if queued:
+            await audit(me, "instance.analyse", instance, after={"projects": queued})
+        return {"queued": queued, "projects": len(ids)}
 
     @r.get("/settings")
     async def get_settings(me: Admin) -> dict:
@@ -111,7 +122,7 @@ def router(state: dict[str, Any], current, audit) -> APIRouter:
         return {"items": items, "next_cursor": items[-1]["id"] if len(rows) > limit else None}
 
     @r.get("/audit")
-    async def audit_log(me: Admin, actor: str | None = None, action: str | None = None, before: datetime | None = None,
+    async def audit_log(me: Auditor, actor: str | None = None, action: str | None = None, before: datetime | None = None,
                         before_target: str | None = Query(None, max_length=2000), limit: int = Query(50, ge=1, le=200)) -> dict:
         # Keyset on (at, target): one bulk scope decision writes hundreds of rows at the same instant, none may fall between two pages.
         rows = await state["db"].fetch(

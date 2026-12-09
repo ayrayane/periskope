@@ -73,6 +73,31 @@ dependencyTrack:
   instance: ""                     # GitLab instance slug the brick names refer to; default the first instance
   sources: nvd,github,osv          # DT mirrors whose freshness is watched (older than 2 days: alert)
 
+# Argo CD, read only (hourly): each application's deployment journal (GitOps revision, image digests, date, actor), tied to the GitLab
+# project it deploys by the annotation periskope.io/project: group/project (else by its image path in GitLab's registry).
+argocd:
+  url: ""                          # e.g. https://argocd.internal
+  tokenSecret: periskope-argocd    # Secret with key token: a read-only Argo CD account (applications, get)
+  instance: ""                     # GitLab instance slug the projects refer to; default the first instance
+  # An application's environment when it has no periskope.io/environment annotation: its destination namespace matched
+  # against these patterns (shell-style), first match wins. e.g. { test: ["*-test", "recette-*"], prod: ["*-prod"] }
+  environments: {}
+
+# The signature of what runs, verified by Periskope itself: each image digest Argo CD deploys must carry a cosign signature
+# (classic layout, tag sha256-<digest>.sig) valid under one of these public keys.
+signing:
+  cosignKeysSecret: periskope-cosign         # Secret: one PEM public key per key (cosign.pub…); the key name shows in the evidence
+  registriesSecret: periskope-registries     # Secret of type kubernetes.io/dockerconfigjson: read-only logins of the registries
+  # Where the deliverables are kept: Harbor (images) and Nexus (jars). Read only: immutable versions, push in the registry's log.
+  harborHosts: []                            # e.g. [harbor.internal]
+  nexusUrl: ""                               # e.g. https://nexus.internal
+  nexusRepositories: []                      # Maven hosted repositories of releases, e.g. [maven-releases]
+
+# Supply sources: the hosts dependencies, base images and CI images may come from. signing.harborHosts and the host of
+# signing.nexusUrl are always allowed; list here only the others (e.g. the GitLab registry for CI images).
+supply:
+  allowedSources: []                         # e.g. [registry.gitlab.internal]
+
 # Periskope admins by Keycloak login, whatever their Keycloak roles; usually kept in the deployment repository (admins.yaml).
 # Logins must be unique and fixed (directory accounts, no self-registration): a login listed here is trusted as is.
 admins: []

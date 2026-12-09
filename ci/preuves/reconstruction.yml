@@ -1,0 +1,57 @@
+# Independent rebuild of a delivered version, with the report Periskope reads (ci.reproducible_build). It runs in the group's security
+# project, not in the project itself: another pipeline, other runners, another team's hands. That is the contradictory demonstration.
+#   # securite/.gitlab-ci.yml, one include per delivered project (or a scheduled pipeline with PROJET and TAG as variables):
+#   include:
+#     - component: $CI_SERVER_FQDN/plateforme/preuves/reconstruction@1
+#       inputs: { projet: cms/portail, tag: v2.0.0, officiel: harbor.interne/cms/portail@sha256:…, construction: "docker buildx build …" }
+# The job clones the project at the tag with its own read token, runs the build command, and compares the digest it obtains with the
+# official one (the image deployed, or the jar published in Nexus). The report lands at
+# periskope/reconstruction/<projet with / as __>.json in the security project's artifacts, kept a year.
+spec:
+  inputs:
+    projet:
+      description: "GitLab path of the project to rebuild"
+    tag:
+      description: "Delivered tag"
+    officiel:
+      description: "Official artifact: an image reference with its digest, or the sha256 of the published jar (sha256:…)"
+    construction:
+      description: "Build command run at the root of the tag, writing the artifact to ./reconstruit (an OCI layout or a file)"
+    image:
+      default: "gcr.io/kaniko-project/executor:debug"
+    runner:
+      default: bac-a-sable
+    conservation:
+      default: 1 year
+---
+reconstruction:
+  stage: test
+  image: $[[ inputs.image ]]
+  tags:
+    - $[[ inputs.runner ]]
+  variables:
+    # Reproducible builds pin the time they write into the artifact.
+    SOURCE_DATE_EPOCH: "0"
+  script:
+    - |
+      set -eu
+      dest="periskope/reconstruction/$(echo '$[[ inputs.projet ]]' | sed 's#/#__#g').json"
+      mkdir -p "$(dirname "$dest")"
+      git clone --depth 1 --branch '$[[ inputs.tag ]]' "https://gitlab-ci-token:${RECONSTRUCTION_TOKEN}@${CI_SERVER_HOST}/$[[ inputs.projet ]].git" source
+      (cd source && sh -c '$[[ inputs.construction ]]')
+      if [ -f source/reconstruit/index.json ]; then
+        rebuilt="$(sed -n 's/.*"digest" *: *"\(sha256:[0-9a-f]*\)".*/\1/p' source/reconstruit/index.json | head -1)"
+      else
+        rebuilt="sha256:$(sha256sum source/reconstruit | cut -c1-64)"
+      fi
+      official="$(echo '$[[ inputs.officiel ]]' | grep -o 'sha256:[0-9a-f]\{64\}')"
+      same=false; [ "$rebuilt" = "$official" ] && same=true
+      printf '{"date": "%s", "tag": "%s", "projet": "%s", "projet_reconstructeur": "%s", "runner": "%s", "artefacts": [{"nom": "%s", "officiel": "%s", "reconstruit": "%s", "identique": %s}]}\n' \
+        "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" '$[[ inputs.tag ]]' '$[[ inputs.projet ]]' "$CI_PROJECT_PATH" "${CI_RUNNER_DESCRIPTION:-?}" \
+        "$(basename '$[[ inputs.projet ]]')" "$official" "$rebuilt" "$same" > "$dest"
+      cat "$dest"
+      [ "$same" = true ]
+  artifacts:
+    when: always
+    expire_in: $[[ inputs.conservation ]]
+    paths: [periskope/]

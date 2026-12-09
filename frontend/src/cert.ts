@@ -1,4 +1,4 @@
-// The CERT's words: decision directions and reasons (VEX justifications to lower, threat or context to raise), statuses, scopes,
+// The cyber cell's words: decision directions and reasons (VEX justifications to lower, threat or context to raise), statuses, scopes,
 // and the environment profiles' choices. One table for every screen.
 import type { Criticality, DataKind, Decision, DecisionScope, Direction, EnvProfile, Exposure } from "./api";
 
@@ -7,6 +7,7 @@ export const DIRECTIONS: [Direction, string, string][] = [
   ["raise", "Monter", "Menace ciblée, contexte aggravant"],
   ["not_affected", "Non concerné", "La faille ne s'applique pas chez nous"],
   ["confirm", "Confirmer", "La politique automatique est juste"],
+  ["source", "Retenir une source", "Les sources s'écartent : l'une note mieux la faille"],
 ];
 export const DIRECTION: Record<Direction, string> = Object.fromEntries(DIRECTIONS.map(([k, l]) => [k, l])) as Record<Direction, string>;
 
@@ -26,12 +27,22 @@ export const REASONS: Record<Direction, string[]> = {
   not_affected: ["runtime", "path", "config", "input"],
   raise: ["threat", "exploit", "internet", "critical"],
   confirm: [],
+  source: [],
 };
 
 export const STATUS: Record<Decision["status"], [string, string]> = {
   proposed: ["Proposée", "tone-info"], active: ["En vigueur", "tone-pass"], refused: ["Refusée", "tone-muted"],
   lapsed: ["Levée", "tone-warn"], expired: ["Expirée", "tone-muted"], revoked: ["Retirée", "tone-muted"],
 };
+
+/** A decision as one line: « Baisser à Planifié », « Retenir la source GITHUB ». */
+export function decisionLabel(d: Pick<Decision, "direction" | "response" | "source">, labels: Record<string, string>) {
+  return d.direction === "source" ? `Retenir la source ${d.source}` : `${DIRECTION[d.direction]}${d.response ? ` à ${labels[d.response]}` : ""}`;
+}
+
+/** The status shown: a decision past its end no longer holds, even before the scheduler's next pass records it. */
+export const statusOf = (d: Pick<Decision, "status" | "expires_at">): Decision["status"] =>
+  d.status === "active" && new Date(d.expires_at) <= new Date() ? "expired" : d.status;
 
 export function scopeLabel(d: { scope: DecisionScope; instance: string | null; path: string | null }) {
   return d.scope === "org" ? "toute l'organisation" : d.scope === "instance" ? `l'instance ${d.instance}`

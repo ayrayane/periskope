@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,23 @@ from periskope_clients.gitlab import GitLab
 from periskope_clients.sonar import SonarQube
 
 NOW = datetime(2026, 10, 28, 12, tzinfo=UTC)
+
+
+def job(n: int, name: str, stage: str, executor: str = "kubernetes") -> dict[str, Any]:
+    """A job of the last pipelines as GitLab's GraphQL gives it, its artifacts kept two years."""
+    return {"id": f"gid://gitlab/Ci::Build/{n}", "name": name, "status": "SUCCESS", "finishedAt": "2026-10-27T01:08:00Z", "failureMessage": None,
+            "stage": {"name": stage}, "runnerManager": {"executorName": executor}, "pipeline_at": "2026-10-27T01:00:00Z",
+            "artifacts": {"nodes": [{"name": "artifacts.zip", "fileType": "ARCHIVE", "expireAt": "2028-10-27T01:08:00Z"}]}}
+
+
+def junit(j: dict[str, Any]) -> dict[str, Any]:
+    j["artifacts"]["nodes"].append({"name": "junit.xml.gz", "fileType": "JUNIT", "expireAt": "2028-10-27T01:08:00Z"})
+    return j
+
+
+def antivirus(scope: str) -> dict[str, Any]:
+    return {"outil": "clamav", "version": "1.4.1", "base": "daily 27450", "base_date": "2026-10-26T22:00:00+00:00", "date": "2026-10-27T01:05:00+00:00",
+            "portee": scope, "fichiers": 812, "infectes": 0, "detections": []}
 
 
 def good() -> dict[str, Any]:
@@ -60,6 +78,14 @@ def good() -> dict[str, Any]:
         "tracking": {"dt": True, "followed": True, "bricks": [
             {"tree": "CMS · prod", "env": "prod", "version": "1.2", "running": True, "by_tag": False, "sbom": True},
             {"tree": "CMS · test", "env": "test", "version": "1.2", "running": False, "by_tag": False, "sbom": True}],
+            "argocd": True,
+            "deployments": [{"app": "team-app-prod", "revision": "9f2c" * 10, "deployed_at": datetime(2026, 10, 27, 8, tzinfo=UTC), "actor": "auto-sync",
+                             "automated": True, "entries": 12, "env": "prod", "sync_status": "Synced", "health": "Healthy", "phase": "Succeeded",
+                             "tested": ["sha256:" + "c" * 64],
+                             "images": [{"ref": "registry.test/team/app@sha256:" + "c" * 64, "image": "registry.test/team/app", "digest": "sha256:" + "c" * 64, "pinned": True}],
+                             "signatures": [{"image": "registry.test/team/app", "digest": "sha256:" + "c" * 64, "verified": True, "key_id": "cosign.pub",
+                                             "detail": "signature cosign valide (clé cosign.pub)"}]}],
+            "storage": [{"kind": "harbor", "host": "registry.test", "name": "team", "immutable": True, "audit": True, "detail": "toutes les versions immuables"}],
             "ledger": [{"priority": "high", "opened_at": datetime(2026, 10, 1, tzinfo=UTC), "closed_at": datetime(2026, 10, 20, tzinfo=UTC), "deadline_at": datetime(2026, 10, 31, tzinfo=UTC)},
                        {"priority": "low", "opened_at": datetime(2026, 10, 1, tzinfo=UTC), "closed_at": None, "deadline_at": datetime(2026, 12, 30, tzinfo=UTC)}]},
         "tree": [{"path": p, "type": "blob"} for p in (
@@ -74,6 +100,35 @@ def good() -> dict[str, Any]:
             "gate_detail": {"conditions": [{"metric": "new_security_rating", "op": "GT", "error": "1"}]},
             "treated": {"total": 3},
         },
+        # Supply chain: jobs of the last pipelines (stage, executor, artifacts), the reports in their artifacts, commit signatures,
+        # the group's security attestation.
+        "supply": {"branch": [
+            job(1, "build-image", "build"), junit(job(2, "test", "test")), job(3, "antivirus-dependances", "test"), job(4, "detonation", "test")],
+            "tags": [job(5, "build-image", "build"), job(6, "antivirus-livrables", "deliver")]},
+        "artifact_files": {
+            "3/periskope/antivirus-dependances.json": antivirus("dependances"), "6/periskope/antivirus-livrables.json": antivirus("livrables"),
+            "4/periskope/detonation.json": {"outil": "detonation 1.0", "date": "2026-10-27T01:06:00+00:00", "isolation": {"runtime": "gvisor", "reseau": "aucun"},
+                                            "binaires": [{"fichier": "lib/native.so", "sha256": "ab" * 32, "execute": True, "verdict": "sain"}], "verdict": "sain"}},
+        "commits": [{"id": f"{i:x}" * 40, "title": f"commit {i}", "author_name": "carol"} for i in (1, 2, 3)],
+        "signatures": {f"{i:x}" * 40: "VERIFIED" for i in (1, 2, 3)},
+        # The group's security project, for any group the project is under (the integration tests' projects live in other groups): the approved
+        # organisation (alice, the Owner, holds a role), the annual review, the incident register. None: no such project.
+        "security": {
+            "files": {"organisation.yaml": "responsable: { nom: Alice, fonction: RSSI délégué, compte: alice }\nperimetre: groupe team\n"
+                                           "roles:\n  - { fonction: correspondant sécurité, nom: Bob, compte: bob }\n"
+                                           "approuve_par: { nom: Dana, fonction: directrice technique }\ndate: 2026-09-01\nreference: PSSI-ORG-2026-04\n",
+                      "revue-annuelle.yaml": "annee: 2026\ndate: 2026-06-15\napprouve_par: { fonction: RSSI }\nzones_a_risque:\n  - { zone: portail public }\nreference: REV-2026\n"},
+            "incidents": [
+                {"iid": 4, "title": "Hameçonnage ciblé", "state": "closed", "createdAt": "2026-10-02T09:00:00Z", "closedAt": "2026-10-04T09:00:00Z",
+                 "severity": "HIGH", "description": "Signalé par l'accueil.\n\n## Analyse\nCause : lien dans un faux courriel RH.", "labels": {"nodes": []}},
+                {"iid": 3, "title": "Néant T3", "state": "closed", "createdAt": "2026-09-30T09:00:00Z", "closedAt": "2026-09-30T09:00:00Z",
+                 "severity": "UNKNOWN", "description": "", "labels": {"nodes": [{"title": "incident::neant"}]}}]},
+        # Merged MRs and the jobs of their own pipeline.
+        "mr_pipelines": [{"iid": 12, "author": {"bot": False}, "headPipeline": {"source": "merge_request_event", "jobs": {"nodes": [{"name": "semgrep-sast", "status": "SUCCESS"}]}}},
+                         {"iid": 11, "author": {"bot": True}, "headPipeline": None}],
+        # The independent rebuild report the security project's « reconstruction » job left for this project.
+        "rebuild": {"date": "2026-10-20T10:00:00+00:00", "tag": "v1.2", "projet_reconstructeur": "team/securite", "runner": "bac-a-sable",
+                    "artefacts": [{"nom": "app", "officiel": "sha256:" + "c" * 64, "reconstruit": "sha256:" + "c" * 64, "identique": True}]},
         "blobs": {
             "SECURITY.md": "Security fixes are released within 30 days.",
             "CODEOWNERS": "[Security]\n/auth/ @appsec-team",
@@ -88,6 +143,26 @@ def transport(data: dict[str, Any]) -> httpx.MockTransport:
         path = request.url.path
         if path == "/api/graphql":
             body = json.loads(request.content)
+            query = body["query"]
+            if '/securite"' in query:
+                sec = data.get("security")
+                found = {alias: {"repository": {"blobs": {"nodes": [{"path": k, "rawTextBlob": v} for k, v in sec["files"].items()]}},
+                                 "issues": None if sec["incidents"] is None else {"nodes": sec["incidents"]}}
+                         for alias in re.findall(r'(g\d+): project\(fullPath: "[^"]+/securite"\)', query)} if sec else {}
+                return httpx.Response(200, json={"data": found})
+            if "headPipeline" in query:
+                mrs = data.get("mr_pipelines")
+                return httpx.Response(200, json={"data": {"project": None if mrs is None else {"mergeRequests": {"nodes": mrs}}}})
+            if "...supply" in query:
+                s = data.get("supply")
+                pipe = lambda jobs: {"nodes": [{"createdAt": "2026-10-27T01:00:00Z", "jobs": {"nodes": jobs}}]}
+                return httpx.Response(200, json={"data": {"project": {"branch": pipe(s["branch"]), "tags": pipe(s["tags"])} if s else None}})
+            if re.search(r'c\d+: commit\(ref: "', query):
+                if data.get("signatures") is None:
+                    return httpx.Response(200, json={"data": {"project": None}})
+                repo = {alias: {"sha": sha, "signature": {"verificationStatus": data["signatures"][sha]} if data["signatures"].get(sha) else None}
+                        for alias, sha in re.findall(r'(c\d+): commit\(ref: "([0-9a-f]+)"\)', query)}
+                return httpx.Response(200, json={"data": {"project": {"repository": repo}}})
             if "blobs(" in body["query"]:
                 if data["blobs"] is None:  # files unreadable: GitLab returns no project
                     return httpx.Response(200, json={"data": {"project": None}})
@@ -108,7 +183,12 @@ def transport(data: dict[str, Any]) -> httpx.MockTransport:
             more = start + size < len(data["tree"])
             link = {"link": f'<{request.url.copy_merge_params({"page_token": start + size})}>; rel="next"'} if more else {}
             return httpx.Response(200, json=data["tree"][start:start + size], headers=link)
-        routes = {"/approvals": "approvals", "/access_tokens": "access_tokens", "/ci/lint": "lint", "/repository/tree": "tree"}
+        if path.endswith("/jobs/artifacts/main/raw/periskope/reconstruction/team__app.json"):
+            return httpx.Response(200, json=data["rebuild"]) if data.get("rebuild") else httpx.Response(404, json={"message": "404 Not Found"})
+        if (m := re.search(r"/jobs/(\d+)/artifacts/(.+)$", path)):
+            f = (data.get("artifact_files") or {}).get(f"{m[1]}/{m[2]}")
+            return httpx.Response(200, json=f) if f is not None else httpx.Response(404, json={"message": "404 Not Found"})
+        routes = {"/repository/commits": "commits", "/approvals": "approvals", "/access_tokens": "access_tokens", "/ci/lint": "lint", "/repository/tree": "tree"}
         key = next((v for k, v in routes.items() if path.endswith(k)), None)
         if key is None or data.get(key) is None:
             return httpx.Response(403, json={"message": "403 Forbidden"})

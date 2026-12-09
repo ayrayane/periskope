@@ -21,8 +21,8 @@ export default function Admin() {
   const overview = useQuery({ queryKey: ["admin-overview"], queryFn: () => api<Overview>("/admin/overview"), refetchInterval: 10_000 });
   const sync = useMutation({ mutationFn: (slug: string) => api(`/admin/instances/${slug}/sync`, { method: "POST" }) });
   const analyseAll = useMutation({
-    mutationFn: (slug: string) => api<{ queued: number }>(`/admin/instances/${slug}/analyse`, { method: "POST" }),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["admin-overview"] }),
+    mutationFn: (slug: string) => api<{ queued: number; projects: number }>(`/admin/instances/${slug}/analyse`, { method: "POST" }),
+    onSuccess: () => { client.invalidateQueries({ queryKey: ["admin-overview"] }); client.invalidateQueries({ queryKey: ["admin-audit"] }); },
   });
   const cancel = useMutation({
     mutationFn: (id: number) => api(`/runs/${id}`, { method: "DELETE" }),
@@ -55,7 +55,8 @@ export default function Admin() {
                 <td><div className="row-actions">
                   <button type="button" className="secondary" disabled={sync.isPending} aria-label={`Synchroniser ${i.name}`} onClick={() => sync.mutate(i.slug)}>Synchroniser</button>
                   <button type="button" className="secondary" disabled={analyseAll.isPending} aria-label={`Analyser tous les projets de ${i.name}`}
-                    onClick={() => confirm(`Analyser maintenant les ${i.tracked} projets suivis de ${i.name} ? Les analyses passent en file, au rythme du collecteur.`) && analyseAll.mutate(i.slug)}>Analyser tout</button>
+                    onClick={() => confirm(`Analyser maintenant les ${i.tracked} projets suivis de ${i.name} ? Les analyses passent en file, au rythme du collecteur.${i.collector ? ""
+                      : "\n\nAucun collecteur ne tourne pour cette instance : rien ne sera analysé avant qu'il redémarre."}`) && analyseAll.mutate(i.slug)}>Analyser tout</button>
                 </div></td>
               </tr>
             ))}
@@ -64,7 +65,13 @@ export default function Admin() {
         <p className="small" role="status">
           {sync.isSuccess && <span className="muted">Synchronisation de {o.instances.find((i) => i.slug === sync.variables)?.name} demandée.</span>}
           {sync.isError && <span className="error">{(sync.error as Error).message}</span>}
-          {analyseAll.isSuccess && <span className="muted"> {analyseAll.data.queued} analyses de {o.instances.find((i) => i.slug === analyseAll.variables)?.name} mises en file.</span>}
+          {analyseAll.isSuccess && (() => {
+            const i = o.instances.find((x) => x.slug === analyseAll.variables);
+            return <span className={i?.collector ? "muted" : "error"}> {analyseAll.data.queued
+              ? `${analyseAll.data.queued} analyses de ${i?.name} mises en file.`
+              : `Les analyses de ${i?.name} sont déjà en file : rien d'ajouté.`}
+              {!i?.collector && " Aucun collecteur ne tourne pour cette instance : rien ne sera analysé avant qu'il redémarre."}</span>;
+          })()}
           {analyseAll.isError && <span className="error">{(analyseAll.error as Error).message}</span>}
         </p>
       </section>
@@ -205,7 +212,7 @@ function Excluded() {
   );
 }
 
-function Audit() {
+export function Audit() {
   const [action, setAction] = useState("");
   const log = useInfiniteQuery({
     queryKey: ["admin-audit", action],
@@ -219,7 +226,8 @@ function Audit() {
     <section className="group" aria-labelledby="a-audit">
       <h2 id="a-audit">Journal d'audit</h2>
       <Select label="Action" value={action} onChange={setAction} options={[["", "toutes"], ["run", "lancements"], ["scope", "cadrage"],
-        ["project", "projets"], ["fix", "corrections dans GitLab"], ["settings", "réglages"], ["instance", "instances"]]} />
+        ["project", "projets"], ["fix", "corrections dans GitLab"], ["settings", "réglages"], ["instance", "instances"],
+        ["decision", "décisions sur les CVE"], ["profile", "profils d'environnement"]]} />
       {log.data && !rows.length ? <p className="muted">Aucune entrée.</p> : (
         <div className="table-scroll"><table aria-labelledby="a-audit">
           <thead><tr><th scope="col">Date</th><th scope="col">Auteur</th><th scope="col">Action</th><th scope="col">Cible</th><th scope="col">Détail</th></tr></thead>

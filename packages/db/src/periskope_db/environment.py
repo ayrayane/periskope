@@ -9,6 +9,8 @@ import asyncpg
 from cvss import CVSS3, CVSS4
 from cvss.exceptions import CVSSError
 
+from periskope_db.vulns import applies
+
 REQUIREMENT = {"sensitive": "H", "internal": "M", "public": "L", "high": "H", "medium": "M", "low": "L"}
 SEVERITY = {"critical": "critical", "high": "high", "medium": "medium", "low": "low", "none": "info"}
 
@@ -107,8 +109,12 @@ async def load(db: asyncpg.Pool | asyncpg.Connection) -> tuple[dict[int, Profile
     return profiles, assignments, next(p.id for p in profiles.values() if p.is_default)
 
 
+# The finding's vector: the one of the source the cyber cell retained for this project (most precise scope, then latest), else the highest.
+RETAINED = ("(SELECT f->'scores'->d.source->>'vector' FROM cert_decisions d WHERE d.key = f->>'key' AND d.status = 'active'"
+            f" AND d.direction = 'source' AND d.expires_at > now() AND {applies('d')}"
+            " ORDER BY array_position(ARRAY['project', 'group', 'instance', 'org'], d.scope), length(coalesce(d.path, '')) DESC, d.decided_at DESC LIMIT 1)")
 FINDINGS_WITH_VECTOR = (
-    "SELECT p.id, p.instance, p.path, p.namespace_path, f->>'key' AS key, f->>'vector' AS vector, f->>'severity' AS severity"
+    f"SELECT p.id, p.instance, p.path, p.namespace_path, f->>'key' AS key, coalesce({RETAINED}, f->>'vector') AS vector, f->>'severity' AS severity"
     " FROM projects p JOIN project_status s ON s.project_id = p.id, jsonb_array_elements(s.vuln_findings) f"
     " WHERE p.enabled AND f->>'vector' IS NOT NULL")
 
@@ -124,6 +130,8 @@ async def refresh(db: asyncpg.Pool) -> dict[str, int]:
     # One row per (project, key): a key found twice in a project (GitLab and DT) keeps its first vector.
     rows = list({(r[0], r[1]): r for r in reversed(rows)}.values())
     async with db.acquire() as conn, conn.transaction():
+        # Two refreshes at once (two profile changes) would both insert after both deleted: one at a time.
+        await conn.execute("SELECT pg_advisory_xact_lock(4712)")
         await conn.execute("DELETE FROM vuln_env")
         await conn.copy_records_to_table("vuln_env", records=rows,
                                          columns=["project_id", "key", "profile_id", "vector", "effective", "base_score", "env_score", "env_severity"])

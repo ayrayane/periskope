@@ -1,0 +1,64 @@
+# Antivirus ClamAV on a pipeline's binaries, with the report Periskope reads (ci.antivirus_dependencies, ci.antivirus_deliverables).
+#   include:
+#     - component: $CI_SERVER_FQDN/plateforme/preuves/antivirus@1      # where the platform publishes it
+#       inputs: { portee: dependances }                                  # after the dependencies are installed
+#     - component: $CI_SERVER_FQDN/plateforme/preuves/antivirus@1
+#       inputs: { portee: livrables, cibles: "dist image.tar", stage: deliver }   # in the tag pipeline, on the final artifacts
+# The report stays in the job's artifacts for `conservation` (one year by default): Periskope checks it is there, recent, made with a
+# signature base of the day, that it scanned files and found nothing, and that it is kept at least a year.
+spec:
+  inputs:
+    portee:
+      options: [dependances, livrables]
+    cibles:
+      default: ".m2/repository node_modules .venv vendor .gradle/caches"
+      description: "Folders or files to scan (dependencies: their caches; deliverables: the built artifacts, images exported as .tar)"
+    stage:
+      default: test
+    image:
+      default: clamav/clamav:1.4
+      description: "Pull it from the internal mirror"
+    miroir:
+      default: ""
+      description: "Internal ClamAV signature mirror (freshclam DatabaseMirror); empty: the image's own base, refreshed if the Internet is reachable"
+    conservation:
+      default: 1 year
+---
+antivirus-$[[ inputs.portee ]]:
+  stage: $[[ inputs.stage ]]
+  image: $[[ inputs.image ]]
+  variables:
+    GIT_STRATEGY: fetch
+  script:
+    - mkdir -p periskope
+    - |
+      set -eu
+      [ -n "$[[ inputs.miroir ]]" ] && printf 'DatabaseMirror %s\n' "$[[ inputs.miroir ]]" >> /etc/clamav/freshclam.conf
+      freshclam --stdout --quiet || echo "base de signatures non mise à jour : la date de la base dira son âge"
+      # Dependencies: executable binaries only (native libraries, executables, archives of code); deliverables: everything given.
+      : > periskope/fichiers.txt
+      for c in $[[ inputs.cibles ]]; do
+        [ -e "$c" ] || continue
+        if [ "$[[ inputs.portee ]]" = dependances ]; then
+          find "$c" -type f \( -perm -u+x -o -name '*.so' -o -name '*.so.*' -o -name '*.dll' -o -name '*.exe' -o -name '*.node' -o -name '*.jar' -o -name '*.whl' -o -name '*.dylib' \) >> periskope/fichiers.txt
+        else
+          find "$c" -type f >> periskope/fichiers.txt
+        fi
+      done
+      clamscan --file-list=periskope/fichiers.txt --infected --stdout > periskope/antivirus-$[[ inputs.portee ]].log || code=$?
+      [ "${code:-0}" -le 1 ] || { cat periskope/antivirus-$[[ inputs.portee ]].log; exit 2; }
+      scanned=$(awk -F': ' '/^Scanned files/ {print $2}' periskope/antivirus-$[[ inputs.portee ]].log)
+      infected=$(awk -F': ' '/^Infected files/ {print $2}' periskope/antivirus-$[[ inputs.portee ]].log)
+      base=$(ls /var/lib/clamav/daily.c?d | head -1)
+      detections=$(grep ' FOUND$' periskope/antivirus-$[[ inputs.portee ]].log | head -50 | sed 's/\\/\\\\/g; s/"/\\"/g; s/^\(.*\): \(.*\) FOUND$/{"fichier": "\1", "signature": "\2"}/' | paste -sd, -)
+      printf '{"outil": "clamav", "version": "%s", "base": "%s", "base_date": "%s", "date": "%s", "portee": "%s", "fichiers": %s, "infectes": %s, "detections": [%s]}\n' \
+        "$(clamscan --version | cut -d/ -f1 | awk '{print $2}')" "$(basename "$base") $(clamscan --version | cut -d/ -f2)" \
+        "$(date -u -r "$base" +%Y-%m-%dT%H:%M:%S+00:00)" "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" "$[[ inputs.portee ]]" \
+        "${scanned:-0}" "${infected:-0}" "$detections" > periskope/antivirus-$[[ inputs.portee ]].json
+      cat periskope/antivirus-$[[ inputs.portee ]].json
+      # A detection fails the pipeline; the report is kept all the same.
+      [ "${infected:-0}" = 0 ]
+  artifacts:
+    when: always
+    expire_in: $[[ inputs.conservation ]]
+    paths: [periskope/]

@@ -1,0 +1,57 @@
+# Detonation of the dependencies' executable binaries in a sandbox, with the trace Periskope reads (ci.sandbox_detonation).
+#   include:
+#     - component: $CI_SERVER_FQDN/plateforme/preuves/detonation@1
+#       inputs: { cibles: "node_modules .venv" }
+# It runs on the platform's sandbox runner (tag `bac-a-sable`): Kubernetes executor, pods under the gVisor RuntimeClass and a
+# NetworkPolicy with no egress at all. The job does not take that on trust: it measures it (gVisor seen by the kernel log, a connection
+# attempt that must fail) and writes what it measured in the report. Each binary is run briefly under strace; a network call, a shell
+# or downloader started, or a write outside the work folders makes it suspect.
+# shortcut: strace heuristics, a first sandbox; a CAPE (or equivalent) sandbox can replace the script as long as it writes the same report.
+spec:
+  inputs:
+    cibles:
+      default: ".m2/repository node_modules .venv vendor"
+    stage:
+      default: test
+    image:
+      default: debian:bookworm-slim
+      description: "An image with strace and timeout, from the internal mirror"
+    runner:
+      default: bac-a-sable
+    conservation:
+      default: 1 year
+---
+detonation:
+  stage: $[[ inputs.stage ]]
+  image: $[[ inputs.image ]]
+  tags:
+    - $[[ inputs.runner ]]
+  script:
+    - mkdir -p periskope/traces
+    - |
+      set -u
+      command -v strace >/dev/null || { echo "strace absent de l'image"; exit 2; }
+      runtime=$(dmesg 2>/dev/null | grep -qi gvisor && echo gvisor || echo inconnu)
+      network=$( (timeout 5 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443' 2>/dev/null && echo ouvert) || echo aucun)
+      entries=""; global=sain
+      for c in $[[ inputs.cibles ]]; do [ -e "$c" ] && find "$c" -type f -perm -u+x; done | head -200 > periskope/binaires.txt
+      while read -r bin; do
+        head -c 4 "$bin" | grep -q 'ELF' || continue
+        trace="periskope/traces/$(echo "$bin" | sha256sum | cut -c1-16).txt"
+        timeout 20 strace -f -qq -e trace=network,process,openat -o "$trace" "$bin" --help </dev/null >/dev/null 2>&1
+        verdict=sain
+        grep -Eq 'connect\(.*(AF_INET|AF_INET6)' "$trace" && verdict=suspect
+        grep -Eq 'execve\("[^"]*/(sh|bash|curl|wget|nc|python[0-9.]*)"' "$trace" && verdict=suspect
+        grep -E 'openat\(.*O_(WRONLY|RDWR|CREAT)' "$trace" | grep -Evq "\"($CI_PROJECT_DIR|/tmp|/dev|/proc)" && verdict=suspect
+        [ "$verdict" = sain ] || global=suspect
+        entries="$entries{\"fichier\": \"$bin\", \"sha256\": \"$(sha256sum "$bin" | cut -c1-64)\", \"execute\": true, \"verdict\": \"$verdict\", \"trace\": \"$trace\"},"
+      done < periskope/binaires.txt
+      [ "$network" = aucun ] || global=suspect
+      printf '{"outil": "detonation-strace 1", "date": "%s", "isolation": {"runtime": "%s", "reseau": "%s"}, "binaires": [%s], "verdict": "%s"}\n' \
+        "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" "$runtime" "$network" "${entries%,}" "$global" > periskope/detonation.json
+      cat periskope/detonation.json
+      [ "$global" = sain ]
+  artifacts:
+    when: always
+    expire_in: $[[ inputs.conservation ]]
+    paths: [periskope/]

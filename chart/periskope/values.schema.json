@@ -9,6 +9,30 @@
   ],
   "properties": {
     "admins": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+    "argocd": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "url": { "type": "string", "pattern": "^(https?://.*)?$" },
+        "tokenSecret": { "type": "string", "minLength": 1 },
+        "instance": { "type": "string" },
+        "environments": { "type": "object", "propertyNames": { "enum": ["test", "prod"] },
+                          "additionalProperties": { "type": "array", "items": { "type": "string", "minLength": 1 } } }
+      }
+    },
+    "signing": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "cosignKeysSecret": { "type": "string", "minLength": 1 },
+        "registriesSecret": { "type": "string", "minLength": 1 },
+        "harborHosts": { "type": "array", "items": { "type": "string", "pattern": "^[a-z0-9.-]+(:[0-9]+)?$" } },
+        "nexusUrl": { "type": "string", "pattern": "^(https?://.*)?$" },
+        "nexusRepositories": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "supply": {
+      "type": "object", "additionalProperties": false,
+      "properties": { "allowedSources": { "type": "array", "items": { "type": "string", "pattern": "^[a-z0-9.-]+(:[0-9]+)?$" } } }
+    },
     "vulnFeeds": {
       "type": "object",
       "additionalProperties": false,

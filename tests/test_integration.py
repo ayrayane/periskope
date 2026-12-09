@@ -72,7 +72,9 @@ async def test_run_lifecycle_and_reuse(db, tmp_path):
     assert row["status"] == "succeeded" and row["reused_from"] == first
     assert await db.fetchval("SELECT count(*) FROM run_evidence WHERE run_id = $1", second) == 0
     # Project, report types, approvals, tokens: what the live checks read again.
-    assert row["gitlab_calls"] == ctx.gl.calls - calls <= 4
+    # Plus what the supply-chain and organisation checks read again: the last pipelines' jobs, their three reports, the group's security
+    # project, the merged MRs' pipelines, the rebuild report.
+    assert row["gitlab_calls"] == ctx.gl.calls - calls <= 12
 
     # Seen on the lab: a fixed check must not keep its stale result because the commit did not move.
     from periskope_collector import analysis
@@ -464,7 +466,7 @@ def test_admin_routes(client):
 
     valkey = redis.Redis.from_url(os.environ["PERISKOPE_VALKEY_URL"])
     assert client.post("/api/v1/admin/instances/nowhere/analyse").status_code == 404
-    assert client.post("/api/v1/admin/instances/gl/analyse").json() == {"queued": 4}
+    assert client.post("/api/v1/admin/instances/gl/analyse").json() == {"queued": 4, "projects": 4}
     jobs = [j for j in valkey.zrange("collect:gl", 0, -1) if j.startswith(b"all:")]
     try:
         assert len(jobs) == 4
@@ -610,6 +612,11 @@ def test_other_team_reaches_nothing(client, db, tmp_path):
         await pool.execute("INSERT INTO dt_projects (uuid, name, version, bom_at, project_id) VALUES ($1, 'app', '1.2', now(), $2)",
                            f"dt-{gitlab_id}", project_id)
         await pool.execute("INSERT INTO dt_members (tree, project) VALUES ($1, $2)", link, f"dt-{gitlab_id}")
+        # And its Argo CD application, deployed by digest: the deployment journal of level 1 is measured too.
+        await pool.execute(
+            "INSERT INTO deployments (app, history_id, project_id, revision, images, deployed_at, actor, current, env, sync_status, health, phase)"
+            " VALUES ($1, 1, $2, $3, $4, now(), 'auto-sync', true, 'prod', 'Synced', 'Healthy', 'Succeeded')",
+            f"app-{gitlab_id}", project_id, "9" * 40, [{"ref": "registry.test/x@sha256:" + "d" * 64, "image": "registry.test/x", "digest": "sha256:" + "d" * 64, "pinned": True}])
         run = await runs.create(pool, project_id, "main", "user", "x")
         ctx = context(good(), tmp_path)
         await analyse(pool, ctx.gl, run, enterprise=True, sonar=ctx.sonar)

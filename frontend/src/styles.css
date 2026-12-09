@@ -751,6 +751,8 @@ button.sort { text-transform: inherit; letter-spacing: inherit; font-size: inher
 .cert-decision-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .cert-form form { display: flex; flex-direction: column; gap: 16px; }
 .cert-form fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+/* Only groups the fields to disable them together (read-only), without a box of its own */
+.cert-form fieldset.bare { display: contents; }
 .cert-form legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 .cert-form .status-filter { align-self: flex-start; }
 .cert-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
@@ -765,6 +767,8 @@ button.sort { text-transform: inherit; letter-spacing: inherit; font-size: inher
 .cert-target select { max-width: 100%; }
 .cert-lapse { padding: 12px 14px; border-radius: var(--radius); background: var(--na-bg); }
 .cert-lapse ul { margin: 6px 0 0; }
+.cert-refuse { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.cert-refuse input { flex: 1 1 220px; min-width: 0; padding: 6px 10px; border: 1px solid var(--field-line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; }
 .cert-impact { padding: 10px 12px; border-radius: var(--radius); background: var(--accent-soft); margin: 0; }
 .cert-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0; padding: 10px 14px; border-radius: var(--radius); background: var(--card); box-shadow: 0 2px 12px rgb(20 20 40 / 0.06); }
 .cert-bulk strong { margin-right: auto; }

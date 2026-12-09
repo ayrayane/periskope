@@ -18,7 +18,7 @@ from periskope_clients.sonar import SonarDown, SonarQube
 from periskope_core.models import CheckStatus
 from periskope_core.scope import excluded
 from periskope_core.scoring import score
-from periskope_db import dt, runs, scope
+from periskope_db import deployments, dt, runs, scope
 
 log = structlog.get_logger()
 RUN_TIMEOUT_S = 300
@@ -88,6 +88,11 @@ async def tracking(db: asyncpg.Pool, instance: str, project_id: int) -> dict[str
         "bricks": [dt.brick(b) for b in await dt.running(db, project_id)],
         "followed": bool(await db.fetchval("SELECT vuln_findings IS NOT NULL FROM project_status WHERE project_id = $1", project_id)),
         "ledger": [dict(r) for r in await db.fetch("SELECT priority, opened_at, closed_at, deadline_at FROM vuln_ledger WHERE project_id = $1", project_id)],
+        # Argo CD follows the instance once one of its applications deploys a project of it; then what this project runs, signatures included.
+        "argocd": await db.fetchval("SELECT EXISTS (SELECT 1 FROM deployments d JOIN projects p ON p.id = d.project_id WHERE p.instance = $1)", instance),
+        "deployments": await deployments.deployed(db, project_id),
+        # Harbor and Nexus: are the stored versions immutable, is each push in the registry's log.
+        "storage": await deployments.storage(db, project_id),
     }
 
 

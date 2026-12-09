@@ -29,6 +29,9 @@ FINDINGS = {**{k: [] for k in DT_FINDINGS}, "b-app-12": [
     finding("lib", "GHSA-1001-1001-1001", "LOW", vector=WEAK, alias="CVE-2099-1001"),
     # A test dependency (CycloneDX scope « optional »): it does not run.
     scoped(finding("junit-helper", "CVE-2099-1002", "HIGH", vector=AVAILABILITY), "OPTIONAL"),
+], "b-other": [
+    # The same CVE in another team's project (team-ab/other), as NVD alone scores it there.
+    finding("lib", "CVE-2099-1001", "CRITICAL", vector=CRITICAL),
 ]}
 CERT = Viewer("s-cert", "cyber", reads_all=True, cert=True)
 
@@ -98,7 +101,7 @@ def test_profiles_rescore_in_our_environment(ctx, database_url):
     # Internal network and SSO: 9.8 becomes 8.0, no longer « attackable from the network without privilege ».
     assert (app["base_score"], app["env_score"], app["env_severity"]) == (9.8, 8.0, "high")
     assert app["env_vector"].endswith("/CR:H/IR:H/AR:H/MAV:A/MPR:L")
-    assert api.get("/api/v1/cves/CVE-2099-1001/context").json()["projects"][0]["profile"] == "Interne critique"
+    assert {x["path"]: x["profile"] for x in api.get("/api/v1/cves/CVE-2099-1001/context").json()["projects"]}["team-a/app"] == "Interne critique"
     assert listed["default"] == api.get("/api/v1/profiles").json()["default"]
     assert next(p for p in api.get("/api/v1/profiles").json()["profiles"] if p["id"] == pid)["groups"] == 1
     # A changed profile moves every project that uses it; the change is kept with its reason.
@@ -108,7 +111,7 @@ def test_profiles_rescore_in_our_environment(ctx, database_url):
     assert history[0]["action"] == "profile.update" and history[0]["after"]["reason"] == "republié"
     # Deleted: its groups fall back to the prudent default. The default itself cannot go.
     assert api.delete(f"/api/v1/profiles/{pid}").status_code == 204
-    assert api.delete(f"/api/v1/profiles/{listed['default']}").status_code == 404
+    assert api.delete(f"/api/v1/profiles/{listed['default']}").status_code == 409
     assert asyncio.run(sql(database_url, "SELECT count(*) FROM env_assignments")) == 0
 
 
@@ -139,9 +142,10 @@ def test_cert_decisions(ctx, database_url):
     asyncio.run(sql(database_url, "INSERT INTO vuln_kev (cve, date_added, ransomware) VALUES ('CVE-2099-1002', current_date, false)"))
     queue = api.get("/api/v1/cert/queue").json()
     assert [x["key"] for x in queue["threats"]] == ["CVE-2099-1002"]
-    floor = decide(api, "CVE-2099-1002").json()
+    assert decide(api, "CVE-2099-1002").status_code == 422          # « lower » to deferred under the floor
+    # The policy already says « out of cycle » there (exploited, a test dependency one step down): nothing left to lower.
+    assert decide(api, "CVE-2099-1002", response="out_of_cycle").status_code == 422
     assert where(api, "CVE-2099-1002")["team-a/app"]["response"] == "out_of_cycle"
-    api.delete(f"/api/v1/decisions/{floor['id']}")
     decide(api, "CVE-2099-1002", direction="not_affected", response=None, justifications=["runtime"])
     assert where(api, "CVE-2099-1002")["team-a/app"]["response"] == "deferred"
     assert api.get("/api/v1/cert/queue").json()["threats"] == []
@@ -156,7 +160,7 @@ def test_cert_decisions(ctx, database_url):
     assert [x["key"] for x in api.get("/api/v1/cert/queue").json()["lapsed"]] == ["CVE-2099-1001"]
 
     # Ending soon, extended; a refused proposal; a team withdraws its own proposal only.
-    short = decide(api, "CVE-2099-1001", direction="raise", response="immediate", justifications=["threat"], days=5).json()
+    short = decide(api, "CVE-2099-1001", direction="confirm", response=None, justifications=[], days=5).json()
     assert [x["id"] for x in api.get("/api/v1/cert/queue").json()["expiring"]] == [short["id"]]
     api.post(f"/api/v1/decisions/{short['id']}/extend", json={"days": 90})
     assert api.get("/api/v1/cert/queue").json()["expiring"] == []
@@ -167,7 +171,7 @@ def test_cert_decisions(ctx, database_url):
     api.who["v"] = CERT
     other = decide(api, "CVE-2099-1001", scope="project", instance="gl", path="team-a/app", direction="confirm", response=None, justifications=[])
     assert other.json()["status"] == "active"
-    assert api.get("/api/v1/cert/summary").json()["active"] == {"raise": 1, "not_affected": 1, "confirm": 1}
+    assert api.get("/api/v1/cert/summary").json()["active"] == {"not_affected": 1, "confirm": 2}
     # Read by the team on its project's CVE: organisation-wide decisions and those on its groups and projects.
     api.who["v"] = alice
     assert {d["scope"] for d in api.get("/api/v1/cves/CVE-2099-1001/context").json()["decisions"]} == {"org", "project", "group"}
@@ -241,3 +245,106 @@ def test_environmental_score():
     assert environment.resolve(("gl", "a/b/c", "a/b"), {("gl", "a"): 5}, 1) == 5
     assert environment.resolve(("gl", "a/b/c", "a/b"), {("gl", "a"): 5, ("gl", "a/b/c"): 7}, 1) == 7
     assert environment.resolve(("gl", "ab/c", "ab"), {("gl", "a"): 5}, 1) == 1
+
+
+def test_queue_per_project_and_decision_rules(ctx, database_url):
+    api = ctx
+    api.who["v"] = CERT
+    asyncio.run(sql(database_url, "INSERT INTO vuln_kev (cve, date_added, ransomware) VALUES ('CVE-2099-1001', current_date, false)"))
+    threats = lambda: {x["key"]: x["projects"] for x in api.get("/api/v1/cert/queue").json()["threats"]}
+    assert threats() == {"CVE-2099-1001": 2}
+    # A decision on one project leaves the CVE in the queue for the other one, until a decision covers it too.
+    one = decide(api, "CVE-2099-1001", scope="project", instance="gl", path="team-a/app", direction="not_affected", response=None, justifications=["path"]).json()
+    assert threats() == {"CVE-2099-1001": 1}
+    # Only a CVE open in the scope, moved the way the decision says, with each reason once.
+    assert decide(api, "CVE-1999-0000").status_code == 404
+    assert decide(api, "CVE-2099-1002", scope="group", instance="gl", path="team-ab").status_code == 404
+    assert decide(api, "CVE-2099-1001", response="immediate").status_code == 422          # « lower » to the most urgent
+    assert decide(api, "CVE-2099-1001", direction="raise", response="deferred", justifications=["threat"]).status_code == 422
+    org = decide(api, "CVE-2099-1001", direction="confirm", response=None, justifications=[]).json()
+    assert threats() == {}
+    # A new decision on the same scope replaces the one in force; refusing or accepting twice is refused.
+    again = decide(api, "CVE-2099-1001", direction="confirm", response=None, justifications=[]).json()
+    replaced = {d["id"]: d for d in api.get("/api/v1/cves/CVE-2099-1001/context").json()["decisions"]}[org["id"]]
+    assert (replaced["status"], replaced["closed_reason"]) == ("revoked", f"remplacée par la décision n° {again['id']}")
+    assert api.post(f"/api/v1/decisions/{one['id']}/accept").status_code == 409
+    # Run out: back in the queue, and the policy applies again.
+    asyncio.run(sql(database_url, "UPDATE cert_decisions SET expires_at = now() - interval '1 minute' WHERE id = $1", one["id"]))
+    asyncio.run(lapse(database_url))
+    lapsed = {d["id"]: d["status"] for d in api.get("/api/v1/cert/queue").json()["lapsed"]}
+    assert lapsed == {one["id"]: "expired"}
+    # The menu counts CVEs, not lines.
+    assert api.get("/api/v1/cert/queue").json()["total"] == 1
+
+
+def test_retain_a_source(ctx, database_url):
+    api = ctx
+    api.who["v"] = CERT
+    body = {"scope": "project", "instance": "gl", "path": "team-a/app", "direction": "source", "source": "GITHUB", "justifications": [], "days": 90}
+    post = lambda **b: api.post("/api/v1/cves/CVE-2099-1001/decisions", json={**body, **b})
+    assert post(comment=None).status_code == 422 and post(source="OSV", comment="x").status_code == 422
+    kept = post(comment="GitHub lit le bon chemin de code").json()
+    # GitHub's 3.7 is now the base in that project, the other team's project keeps NVD's 9.8; the queue no longer lists it as contested.
+    assert where(api, "CVE-2099-1001")["team-a/app"]["base_score"] == 3.7 and where(api, "CVE-2099-1001")["team-ab/other"]["base_score"] == 9.8
+    assert api.get("/api/v1/cert/queue").json()["contested"] == []
+    # A response decision on the same project still holds: retaining a source never hides it.
+    decide(api, "CVE-2099-1001", scope="project", instance="gl", path="team-a/app", direction="not_affected", response=None, justifications=["path"])
+    assert where(api, "CVE-2099-1001")["team-a/app"]["response"] == "deferred"
+    # A source changes its vector: the retained source is lifted.
+    asyncio.run(sql(database_url, "UPDATE dt_findings SET vector = $1 WHERE key = 'CVE-2099-1001' AND source = 'GITHUB'", CRITICAL))
+    asyncio.run(lapse(database_url))
+    status = {d["id"]: (d["status"], d["closed_reason"]) for d in api.get("/api/v1/cves/CVE-2099-1001/context").json()["decisions"]}
+    assert status[kept["id"]] == ("lapsed", "une source a revu son score")
+
+
+def test_auditor_reads_and_scope_of_counts(ctx):
+    api = ctx
+    api.who["v"] = CERT
+    decide(api, "CVE-2099-1001", scope="project", instance="gl", path="team-a/app", direction="not_affected", response=None, justifications=["path"])
+    api.who["v"] = Viewer("s-aud", "aud", reads_all=True)
+    for path in ("/api/v1/cert/queue", "/api/v1/profiles", "/api/v1/admin/audit"):
+        assert api.get(path).status_code == 200, path
+    assert decide(api, "CVE-2099-1001").status_code == 403
+    assert api.post("/api/v1/profiles", json={"name": "x", "exposure": "internet", "sso": False, "data": "public", "criticality": "low", "reason": "r"}).status_code == 404
+    # Counted where it applies: the other team does not count a decision on team-a's project; a CVE it does not have is not even shown.
+    bob = Viewer("s-bob", "bob", namespaces=frozenset({("gl", "team-ab")}))
+    api.who["v"] = bob
+    assert api.get("/api/v1/cert/summary").json()["active"] == {}
+    assert api.get("/api/v1/cves/CVE-2099-1002/context").status_code == 404
+
+
+def test_refusal_needs_a_reason_and_ids_are_bounded(ctx):
+    api = ctx
+    api.who["v"] = Viewer("s-alice", "alice", namespaces=frozenset({("gl", "team-a")}), maintains=frozenset({("gl", "team-a")}))
+    proposed = decide(api, "CVE-2099-1001", scope="project", instance="gl", path="team-a/app", justifications=["path"]).json()
+    api.who["v"] = CERT
+    assert api.post(f"/api/v1/decisions/{proposed['id']}/refuse", json={}).status_code == 422
+    assert api.post(f"/api/v1/decisions/{proposed['id']}/refuse", json={"reason": "   "}).status_code == 422
+    assert api.post(f"/api/v1/decisions/{proposed['id']}/refuse", json={"reason": "pas de preuve"}).json()["closed_reason"] == "pas de preuve"
+    # Past bigint: refused as invalid, not a database error.
+    assert api.delete("/api/v1/decisions/99999999999999999999").status_code == 422
+    # A wrong method on a reserved route reads like a missing route.
+    assert api.patch("/api/v1/admin/audit").status_code == api.get("/api/v1/nothing-here").status_code == 404
+
+
+def test_decisions_judged_again_and_refreshed_one_at_a_time(ctx, database_url):
+    api = ctx
+    alice = Viewer("s-alice", "alice", namespaces=frozenset({("gl", "team-a")}), maintains=frozenset({("gl", "team-a")}))
+    api.who["v"] = alice
+    proposed = decide(api, "CVE-2099-1002", scope="project", instance="gl", path="team-a/app", response="deferred", justifications=["runtime"]).json()
+    # Exploited since the proposal: accepting it now would go under the floor.
+    asyncio.run(sql(database_url, "INSERT INTO vuln_kev (cve, date_added, ransomware) VALUES ('CVE-2099-1002', current_date, false)"))
+    api.who["v"] = CERT
+    refused = api.post(f"/api/v1/decisions/{proposed['id']}/accept")
+    assert refused.status_code == 409 and "plancher" in refused.json()["detail"]
+    # Nothing to arbitrate between sources on a CVE only one source scores; a decision past its end is not revived.
+    assert decide(api, "CVE-2099-1002", direction="source", source="NVD", response=None, justifications=[], comment="x").status_code == 422
+    short = decide(api, "CVE-2099-1001", direction="confirm", response=None, justifications=[], days=1).json()
+    asyncio.run(sql(database_url, "UPDATE cert_decisions SET expires_at = now() - interval '1 minute' WHERE id = $1", short["id"]))
+    assert api.post(f"/api/v1/decisions/{short['id']}/extend", json={"days": 30}).status_code == 409
+
+    async def twice():
+        pool = await connect(database_url)
+        await asyncio.gather(environment.refresh(pool), environment.refresh(pool))
+        await pool.close()
+    asyncio.run(twice())
