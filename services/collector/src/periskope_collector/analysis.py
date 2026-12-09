@@ -86,6 +86,7 @@ async def tracking(db: asyncpg.Pool, instance: str, project_id: int) -> dict[str
         # Dependency-Track follows the instance once DT holds a project of it.
         "dt": await db.fetchval("SELECT EXISTS (SELECT 1 FROM dt_projects d JOIN projects p ON p.id = d.project_id WHERE p.instance = $1)", instance),
         "bricks": [dt.brick(b) for b in await dt.running(db, project_id)],
+        # Measured, findings or not: vuln_findings is NULL when nothing was read, [] for a clean project (Context.tracking).
         "followed": bool(await db.fetchval("SELECT vuln_findings IS NOT NULL FROM project_status WHERE project_id = $1", project_id)),
         "ledger": [dict(r) for r in await db.fetch("SELECT priority, opened_at, closed_at, deadline_at FROM vuln_ledger WHERE project_id = $1", project_id)],
         # Argo CD follows the instance once one of its applications deploys a project of it; then what this project runs, signatures included.

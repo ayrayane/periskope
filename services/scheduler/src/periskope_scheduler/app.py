@@ -16,11 +16,11 @@ from arq.connections import ArqRedis, RedisSettings
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 from periskope_core.settings import env, instances, queue, secret
-from periskope_db import connect, decisions, environment, vulns
+from periskope_db import connect, decisions, environment, runs, vulns
 from periskope_db import settings as hot
 from periskope_db.bootstrap import bootstrap
 
-from periskope_scheduler import argocd, dtrack, feeds, storage
+from periskope_scheduler import argocd, dtrack, feeds, lookup, storage
 
 log = structlog.get_logger()
 TZ = ZoneInfo(env("TIMEZONE", "Europe/Paris"))
@@ -34,6 +34,7 @@ SYSTEM_EVENTS = {"project_create", "project_rename", "project_transfer", "projec
 MEMBER_EVENTS = {"user_add_to_group", "user_remove_from_group", "user_update_for_group",
                  "user_add_to_team", "user_remove_from_team", "user_update_for_team"}
 ALERTS_EVERY_S = 300
+NIGHTLY_RETRY_AFTER = timedelta(hours=1)
 DT_EVERY_S = 3600
 # A vulnerability source older than this no longer reports new CVEs (P6).
 STALE = timedelta(days=2)
@@ -140,6 +141,7 @@ async def cron_loop() -> None:
                 if argocd.configured() and await redis.set(f"scheduler:argocd:{int(now.timestamp() // DT_EVERY_S)}", 1, nx=True, ex=2 * DT_EVERY_S):
                     await argocd_sync()
                 if await redis.set(f"scheduler:alerts:{int(now.timestamp() // ALERTS_EVERY_S)}", 1, nx=True, ex=2 * ALERTS_EVERY_S):
+                    await retry_nightly()
                     log.info("decisions", **await decisions.lapse(state["db"]))
                     log.info("ledger", **await vulns.ledger(state["db"]))
                     await alerts()
@@ -171,6 +173,11 @@ async def dt_sync() -> None:
         return
     # New findings and vectors: scored again in their project's environment.
     log.info("environment", **await environment.refresh(state["db"]))
+    if lookup.configured():
+        try:
+            await lookup.refresh(state["db"])
+        except Exception:
+            log.exception("lookup_failed")
 
 
 async def argocd_sync() -> None:
@@ -193,12 +200,7 @@ async def sync_projects() -> None:
 
 async def catch_up() -> None:
     """Every active project not already checked today, instance by instance on its own queue."""
-    # A collector killed mid-run leaves its run active, and the one-active-run index then blocks the project for good.
-    # Running: well past the 10 min job timeout. Queued: a day, so a long nightly backlog is never cut.
-    stuck = await state["db"].execute(
-        "UPDATE runs SET status = 'failed', finished_at = now(), error = 'analyse interrompue (collecteur arrêté)'"
-        " WHERE (status = 'running' AND started_at < now() - interval '2 hours') OR (status = 'queued' AND created_at < now() - interval '1 day')")
-    log.info("stuck_runs_failed", runs=int(stuck.split()[-1]))
+    log.info("stuck_runs_failed", runs=await runs.fail_stuck(state["db"]))
     rows = await state["db"].fetch(
         "SELECT p.id, p.instance FROM projects p JOIN project_state s ON s.project_id = p.id"
         " WHERE p.enabled AND s.next_due_at <= now() ORDER BY s.next_due_at")
@@ -206,6 +208,22 @@ async def catch_up() -> None:
     for r in rows:
         await state["arq"].enqueue_job("analyse_project", r["id"], "nightly", _queue_name=queue(r["instance"]), _job_id=f"night:{r['id']}:{today}")
     log.info("catch_up_queued", projects=len(rows))
+
+
+async def retry_nightly() -> None:
+    """Tonight's failed analyses (a collector restarted, the database switched over) queued again an hour after they failed,
+    up to PERISKOPE_NIGHTLY_TRIES attempts in all; past that the project stays failed and alerts() names it once."""
+    db, tries, today = state["db"], int(env("NIGHTLY_TRIES", "3")), datetime.now(TZ).date()
+    stuck = await runs.fail_stuck(db)
+    queued = 0
+    for r in await runs.nightly_failures(db, TZ):
+        if r["failed"] < tries and r["last_failed"] < datetime.now(TZ) - NIGHTLY_RETRY_AFTER:
+            # One job id per attempt: the collector skips a project already being analysed, never twice the same attempt.
+            await state["arq"].enqueue_job("analyse_project", r["id"], "nightly", _queue_name=queue(r["instance"]),
+                                           _job_id=f"night:{r['id']}:{today}:{r['failed']}")
+            queued += 1
+    if stuck or queued:
+        log.info("nightly_retry", stuck_failed=stuck, queued=queued)
 
 
 async def rollup_history() -> None:
@@ -268,7 +286,9 @@ REFERENTS = ("(SELECT r.results->'repo.security_champion'->>'message' FROM runs 
 
 async def alerts() -> None:
     """Posted once each to the alert webhook (Mattermost reads `text`, other tools `props`): a score drop on a default branch,
-    a new vulnerability of critical priority (once per CVE and project, naming its referent), a CVE source older than 2 days."""
+    a new vulnerability of critical priority (once per CVE and project, naming its referent), a CVE source older than 2 days, and
+    tonight's analyses still failed after every retry (once per instance and night, not once per run), and an instance token the
+    source refuses (once, said again only after the token was accepted in between)."""
     url_file = secret("periskope-alerts") / "url"
     if not url_file.exists():
         return
@@ -288,7 +308,28 @@ async def alerts() -> None:
         " WHERE l.closed_at IS NULL AND l.priority = 'critical' AND l.opened_at > now() - interval '7 days' ORDER BY l.opened_at")
     stale = [r for r in await db.fetch("SELECT name, completed_at FROM vuln_sources") if r["completed_at"] is None or r["completed_at"] < datetime.now(TZ) - STALE] \
         if dtrack.configured() or env("KEV_URL", "") or env("EPSS_URL", "") or env("CERTFR_URL", "") else []
+    tries = int(env("NIGHTLY_TRIES", "3"))
+    given_up: dict[str, list[str]] = {}
+    for r in await runs.nightly_failures(db, TZ):
+        if r["failed"] >= tries:
+            given_up.setdefault(r["instance"], []).append(r["path"])
+    tokens = await db.fetch("SELECT slug, token_state, sonar_token_state FROM gitlab_instances WHERE enabled ORDER BY slug")
     async with httpx.AsyncClient(timeout=10) as client:
+        for r in tokens:
+            for source, name, token_state in (("gitlab", "GitLab", r["token_state"]), ("sonar", "SonarQube", r["sonar_token_state"])):
+                key = f"{r['slug']}:{source}"
+                if token_state == "refused":
+                    await post(client, url, "token_refused", key,
+                               f"Periskope : le jeton {name} de l'instance {r['slug']} est refusé ; ses synchronisations et analyses échouent.",
+                               {"instance": r["slug"], "source": source})
+                elif token_state == "ok":
+                    # Accepted again: the next refusal is a new incident, alerted again.
+                    await db.execute("DELETE FROM alerts_sent WHERE kind = 'token_refused' AND key = $1", key)
+        for slug, paths in given_up.items():
+            shown = ", ".join(paths[:10]) + (f" et {len(paths) - 10} autres" if len(paths) > 10 else "")
+            await post(client, url, "nightly_failed", f"{slug}:{datetime.now(TZ).date()}",
+                       f"Periskope : {len(paths)} analyse(s) de la nuit sur {slug} restent en échec après {tries} tentatives : {shown}.",
+                       {"instance": slug, "projects": paths, "tries": tries})
         for r in drops:
             link = f" {base}/p/{r['instance']}/{r['path']}" if base else ""
             await post(client, url, "score_drop", str(r["id"]),
@@ -343,5 +384,13 @@ async def metrics() -> str:
         " FROM projects p JOIN project_state s ON s.project_id = p.id WHERE p.enabled AND s.next_due_at <= now() GROUP BY 1")
     gauge("periskope_overdue_projects", "Projects due before today began and still not analysed (the nightly catch-up is late)",
           [({"instance": r["instance"]}, r["late"]) for r in overdue])
+    tokens = await db.fetch("SELECT slug, token_state, sonar_token_state FROM gitlab_instances WHERE enabled")
+    gauge("periskope_token_refused", "1 while the source refuses the instance's token (checked at the collector's start and each sync)",
+          [({"instance": r["slug"], "source": source}, int(r[col] == "refused")) for r in tokens
+           for source, col in (("gitlab", "token_state"), ("sonar", "sonar_token_state")) if r[col]])
+    tries = int(env("NIGHTLY_TRIES", "3"))
+    night = await runs.nightly_failures(db, TZ)
+    gauge("periskope_nightly_failed_projects", "Projects whose analysis failed tonight: retrying (under the tries) or given up",
+          [({"state": s}, sum((r["failed"] >= tries) == (s == "given_up") for r in night)) for s in ("retrying", "given_up")])
     gauge("periskope_overdue_oldest_seconds", "Age of the oldest passed next_due_at", [({"instance": r["instance"]}, float(r["oldest"] or 0)) for r in overdue])
     return "\n".join(out) + "\n"

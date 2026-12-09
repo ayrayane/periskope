@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { lazy, StrictMode, Suspense, useEffect, useRef } from "react";
+import { lazy, StrictMode, Suspense, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "@fontsource-variable/plus-jakarta-sans";
 import { BrowserRouter, Link, MemoryRouter, NavLink, Route, Routes, useLocation } from "react-router-dom";
@@ -26,11 +26,28 @@ const queries = new QueryClient({
   defaultOptions: { queries: { retry: (n, e) => n < 2 && !(e instanceof ApiError && e.status < 500), refetchOnWindowFocus: false } },
 });
 
+/** Light or dark, kept in this browser; public/theme.js applies it before the first paint and follows the system until a pick. */
+function ThemeToggle() {
+  const [dark, setDark] = useState(() => document.documentElement.dataset.theme === "dark");
+  // theme.js follows the system until a pick: the label follows the page.
+  useEffect(() => {
+    const seen = new MutationObserver(() => setDark(document.documentElement.dataset.theme === "dark"));
+    seen.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => seen.disconnect();
+  }, []);
+  const flip = () => {
+    const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = t;
+    try { localStorage.setItem("periskope-theme", t); } catch { /* storage blocked: this page only */ }
+  };
+  return <button type="button" className="link" onClick={flip}>{dark ? "Mode clair" : "Mode sombre"}</button>;
+}
+
 /** The cyber cell's queue in the menu, with how many subjects wait: new exploitations, proposals, lifted or ending decisions, contested scores. */
 function CertNav() {
   const summary = useQuery({ queryKey: ["cert-summary"], queryFn: () => api<{ queue?: number }>("/cert/summary"), refetchInterval: 120_000 });
   const n = summary.data?.queue ?? 0;
-  return <NavLink to="/arbitrer">À arbitrer{n > 0 && <span className="nav-count" aria-label={`${n} sujets`}>{n}</span>}</NavLink>;
+  return <NavLink to="/arbitrer">À arbitrer{n > 0 && <span className="menu-count" aria-label={`${n} sujets`}>{n}</span>}</NavLink>;
 }
 
 function Shell() {
@@ -70,6 +87,7 @@ function Shell() {
         </nav>
         <div className="user">
           <span className="small">{user?.profile.preferred_username}</span>
+          <ThemeToggle />
           {import.meta.env.VITE_DEMO === "1" ? <span className="small muted">données fictives</span>
             : <button type="button" className="link" onClick={() => userManager().then((m) => m.signoutRedirect())}>Se déconnecter</button>}
         </div>

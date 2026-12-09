@@ -35,6 +35,9 @@ class Viewer:
     maintains: frozenset[tuple[str, str]] = field(default_factory=frozenset)
     # Instances whose GitLab memberships are not read yet: until they are, the scope above is incomplete.
     pending: frozenset[str] = field(default_factory=frozenset)
+    # Instances whose workspace this viewer manages (Keycloak group <slug>.manager): every project there is visible, and nothing
+    # more. Unlike reads_all it stays inside the workspace, and it administers, launches and decides nothing.
+    read_instances: frozenset[str] = field(default_factory=frozenset)
 
     def where(self, alias: str = "p", start: int = 1) -> tuple[str, list]:
         """SQL condition on a projects row restricting it to this viewer, and its parameters ($start…)."""
@@ -43,11 +46,12 @@ class Viewer:
         ns = sorted(self.namespaces)
         pr = sorted(self.projects)
         sql = (
-            f"(EXISTS (SELECT 1 FROM unnest(${start}::text[], ${start + 1}::text[]) AS v(i, n)"
+            f"({alias}.instance = ANY(${start + 4}::text[])"
+            f" OR EXISTS (SELECT 1 FROM unnest(${start}::text[], ${start + 1}::text[]) AS v(i, n)"
             f" WHERE {alias}.instance = v.i AND ({alias}.namespace_path = v.n OR left({alias}.namespace_path, length(v.n) + 1) = v.n || '/'))"
             f" OR ({alias}.instance, {alias}.gitlab_id) IN (SELECT * FROM unnest(${start + 2}::text[], ${start + 3}::bigint[])))"
         )
-        return sql, [[i for i, _ in ns], [n for _, n in ns], [i for i, _ in pr], [g for _, g in pr]]
+        return sql, [[i for i, _ in ns], [n for _, n in ns], [i for i, _ in pr], [g for _, g in pr], sorted(self.read_instances)]
 
     @property
     def cyber(self) -> bool:

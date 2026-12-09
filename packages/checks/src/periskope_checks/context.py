@@ -175,6 +175,9 @@ class Context:
         self.gl, self.path, self.project_id, self.branch, self.sha, self.enterprise = gl, path, project_id, branch, sha, enterprise
         self.sonar, self.sonar_key = sonar, sonar_key
         # What Periskope already keeps on the project, read by the collector: {dt, bricks, followed, ledger}; None when not read.
+        # followed: the project's vulnerabilities are measured, i.e. a GitLab security report or Dependency-Track was read for it,
+        # with or without findings. A clean project is followed (its ledger is empty and nothing in it is late); a project never
+        # read is not, and its ledger.* checks say unknown rather than pass on an empty ledger.
         self.tracking = tracking
         self.now = now or datetime.now(UTC)
         self._cache: dict[str, asyncio.Future[Any]] = {}

@@ -2,8 +2,8 @@
 // on the pill, arrows move, Enter or Space picks, Escape closes, a letter jumps to the next option starting with it).
 import { KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 
-export default function Select<T extends string>({ label, hideLabel, value, options, onChange }: {
-  label: string; hideLabel?: boolean; value: T; options: readonly (readonly [T, string])[]; onChange: (value: T) => void;
+export default function Select<T extends string>({ label, hideLabel, value, options, onChange, disabled }: {
+  label: string; hideLabel?: boolean; value: T; options: readonly (readonly [T, string])[]; onChange: (value: T) => void; disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -53,7 +53,7 @@ export default function Select<T extends string>({ label, hideLabel, value, opti
 
   return (
     <div className="select" ref={root}>
-      <button ref={pill} type="button" className="chip" role="combobox" aria-haspopup="listbox" aria-expanded={open}
+      <button ref={pill} type="button" className="chip" role="combobox" aria-haspopup="listbox" aria-expanded={open} disabled={disabled}
         aria-controls={`${id}-list`} aria-labelledby={`${id}-label ${id}-value`} aria-activedescendant={open ? `${id}-${active}` : undefined}
         onClick={() => (open ? setOpen(false) : show())} onKeyDown={keys}>
         <span id={`${id}-label`} className={hideLabel ? "sr-only" : "select-label"}>{label}</span>

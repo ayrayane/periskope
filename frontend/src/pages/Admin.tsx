@@ -8,10 +8,20 @@ import Select from "../components/Select";
 
 interface Overview {
   instances: { slug: string; name: string; url: string; enterprise: boolean; space_dormant: boolean; last_sync_at: string | null; tracked: number;
-    excluded: number; oldest_overdue: string | null; queued: number; collector: { j_complete?: number; j_failed?: number; j_ongoing?: number } | null }[];
+    excluded: number; oldest_overdue: string | null; queued: number; collector: { j_complete?: number; j_failed?: number; j_ongoing?: number } | null;
+    token: Token; sonar_token: Token | null }[];
   runs_24h: { status: string; trigger: string; n: number; reused: number; calls: number }[];
   active: { id: number; branch: string; trigger: string; requested_by: string | null; status: string; created_at: string; instance: string; path: string }[];
   failures_24h: { error: string; n: number }[];
+  // Tonight's failed analyses (instance:path): queued again an hour after they failed, given up after `tries` attempts.
+  nightly?: { tries: number; retrying: string[]; given_up: string[] };
+}
+interface Token { state: "ok" | "refused" | "unknown"; checked_at: string | null }
+const TOKEN: Record<Token["state"], [string, string]> = { ok: ["accepté", "tone-pass"], refused: ["refusé", "tone-fail"], unknown: ["non vérifié", "tone-muted"] };
+
+/** A token's state as its source answered the collector: accepted, refused, or not checked (source down, collector not started). */
+function TokenState({ source, t }: { source: string; t: Token }) {
+  return <span className={`badge ${TOKEN[t.state][1]}`} title={t.checked_at ? `vérifié ${when(t.checked_at)}` : "jamais vérifié"}>{source} : {TOKEN[t.state][0]}</span>;
 }
 interface SettingsBody { values: Record<string, string | number>; changed: Record<string, { updated_by: string; updated_at: string }> }
 const STATUS: Record<string, string> = { queued: "en file", running: "en cours", succeeded: "réussies", failed: "en échec", cancelled: "annulées" };
@@ -43,7 +53,7 @@ export default function Admin() {
       <section className="group" aria-labelledby="a-instances">
         <h2 id="a-instances">Instances GitLab</h2>
         <table aria-labelledby="a-instances">
-          <thead><tr><th scope="col">Instance</th><th scope="col">Projets</th><th scope="col">Synchronisation</th><th scope="col">File</th><th scope="col">Collecteur</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
+          <thead><tr><th scope="col">Instance</th><th scope="col">Projets</th><th scope="col">Synchronisation</th><th scope="col">File</th><th scope="col">Collecteur</th><th scope="col">Jetons</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
           <tbody>
             {o.instances.map((i) => (
               <tr key={i.slug}>
@@ -52,6 +62,7 @@ export default function Admin() {
                 <td>{when(i.last_sync_at)}{i.oldest_overdue && <><br /><span className="error small">en retard depuis {when(i.oldest_overdue)}</span></>}</td>
                 <td>{i.queued}</td>
                 <td>{i.collector ? <span className="badge tone-pass">actif · {i.collector.j_ongoing ?? 0} en cours</span> : <span className="badge tone-fail">aucun collecteur</span>}</td>
+                <td><TokenState source="GitLab" t={i.token} />{i.sonar_token && <><br /><TokenState source="SonarQube" t={i.sonar_token} /></>}</td>
                 <td><div className="row-actions">
                   <button type="button" className="secondary" disabled={sync.isPending} aria-label={`Synchroniser ${i.name}`} onClick={() => sync.mutate(i.slug)}>Synchroniser</button>
                   <button type="button" className="secondary" disabled={analyseAll.isPending} aria-label={`Analyser tous les projets de ${i.name}`}
@@ -84,6 +95,10 @@ export default function Admin() {
               <thead><tr><th scope="col">Statut</th><th scope="col">Déclencheur</th><th scope="col">Nombre</th><th scope="col">Réutilisées</th><th scope="col">Appels GitLab</th></tr></thead>
               <tbody>{o.runs_24h.map((r) => <tr key={r.status + r.trigger}><td>{STATUS[r.status] ?? r.status}</td><td>{TRIGGER[r.trigger] ?? r.trigger}</td><td>{r.n}</td><td>{r.reused}</td><td>{r.calls}</td></tr>)}</tbody>
             </table>
+          )}
+          {!!(o.nightly?.retrying.length || o.nightly?.given_up.length) && (
+            <p>Tournée de la nuit : {o.nightly.retrying.length} analyse(s) en échec seront relancées (une heure après l'échec, {o.nightly.tries} tentatives au plus)
+              {!!o.nightly.given_up.length && <>, <span className="error">{o.nightly.given_up.length} restent en échec après {o.nightly.tries} tentatives : {o.nightly.given_up.join(", ")}</span></>}.</p>
           )}
           {!!o.failures_24h.length && (
             <>
@@ -153,6 +168,7 @@ function SettingsForm() {
   return (
     <section className="group" aria-labelledby="a-settings">
       <h2 id="a-settings">Réglages</h2>
+      {settings.isError && <p className="error" role="alert">{(settings.error as Error).message}</p>}
       <form className="settings" onSubmit={submit}>
         {FIELDS.map((f) => (
           <label key={f.key}>
@@ -192,6 +208,7 @@ function Excluded() {
     <section className="group" aria-labelledby="a-excluded">
       <h2 id="a-excluded">Projets exclus</h2>
       <p className="muted small">Exclus à la synchronisation (projets personnels, archivés, vides, namespaces exclus). Réintégrer un projet l'emporte sur la règle automatique.</p>
+      {list.isError && <p className="error" role="alert">{(list.error as Error).message}</p>}
       {list.data && !items.length ? <p className="muted">Aucun projet exclu.</p> : (
         <table aria-labelledby="a-excluded">
           <thead><tr><th scope="col">Projet</th><th scope="col">Motif</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
@@ -200,7 +217,7 @@ function Excluded() {
               <tr key={p.id}>
                 <td>{p.path}<br /><span className="muted small">{p.instance}</span></td>
                 <td>{p.excluded_reason ?? "—"}</td>
-                <td><button type="button" className="secondary" aria-label={`Réintégrer ${p.path}`} onClick={() => reinstate.mutate(p)}>Réintégrer</button></td>
+                <td><button type="button" className="secondary" aria-label={`Réintégrer ${p.path}`} disabled={reinstate.isPending} onClick={() => reinstate.mutate(p)}>Réintégrer</button></td>
               </tr>
             ))}
           </tbody>
@@ -228,6 +245,7 @@ export function Audit() {
       <Select label="Action" value={action} onChange={setAction} options={[["", "toutes"], ["run", "lancements"], ["scope", "cadrage"],
         ["project", "projets"], ["fix", "corrections dans GitLab"], ["settings", "réglages"], ["instance", "instances"],
         ["decision", "décisions sur les CVE"], ["profile", "profils d'environnement"]]} />
+      {log.isError && <p className="error" role="alert">{(log.error as Error).message}</p>}
       {log.data && !rows.length ? <p className="muted">Aucune entrée.</p> : (
         <div className="table-scroll"><table aria-labelledby="a-audit">
           <thead><tr><th scope="col">Date</th><th scope="col">Auteur</th><th scope="col">Action</th><th scope="col">Cible</th><th scope="col">Détail</th></tr></thead>

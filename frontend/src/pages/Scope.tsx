@@ -64,6 +64,7 @@ export function ScopeEditor({ where, canEdit }: { where: Where; canEdit: boolean
           <label>Motif <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Pourquoi écarter (obligatoire)" /></label>
           <button type="button" className="primary" disabled={reason.trim().length < 3 || save.isPending || !acting.length} onClick={() => save.mutate({ decision: "excluded", ids: acting })}>Écarter</button>
           <button type="button" className="secondary" disabled={save.isPending || !acting.length} onClick={() => save.mutate({ decision: "retained", ids: acting })}>Retenir</button>
+          {reason.trim().length < 3 && <span className="muted small">Écarter demande un motif (3 caractères au moins), lu par les équipes.</span>}
           {save.error && <span className="error" role="alert">{(save.error as Error).message}</span>}
         </div>
       )}
@@ -95,7 +96,7 @@ export function ScopeEditor({ where, canEdit }: { where: Where; canEdit: boolean
                 {r.level === "défaut" ? <span className="muted">par défaut</span> : <>
                   {r.inherited ? `héritée (${r.level})` : r.level}{r.author && <span className="muted"> · {r.author}{r.updated_at && `, ${when(r.updated_at)}`}</span>}
                 </>}
-                {canEdit && !r.inherited && r.level === here && <> <button type="button" className="link" aria-label={`Retirer la décision sur ${r.target_id}`} onClick={() => withdraw.mutate(r)}>retirer</button></>}
+                {canEdit && !r.inherited && r.level === here && <> <button type="button" className="link" aria-label={`Retirer la décision sur ${r.target_id}`} disabled={withdraw.isPending} onClick={() => withdraw.mutate(r)}>retirer</button></>}
               </td>
             </tr>
           ))}

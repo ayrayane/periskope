@@ -1,6 +1,7 @@
 {{- if .Values.keycloakClient.enabled }}
-# Browser client (authorization code + PKCE). Its roles are viewer, maintainer and admin; the API accepts the tokens
-# issued to this client (azp), whatever their aud.
+# Browser client (authorization code + PKCE). Its roles are viewer, maintainer, auditor, cert and admin: declared, not granted
+# (giving one to a person or a group stays a Keycloak gesture). The API accepts the tokens issued to this client (azp), whatever
+# their aud. Keycloak puts groups in the token only through a group mapper, which this CRD cannot declare: see docs/prerequis.md.
 apiVersion: k8s.keycloak.org/v2alpha1
 kind: KeycloakOIDCClient
 metadata: { name: {{ .Values.oidc.clientId }}, namespace: {{ .Values.keycloakClient.namespace }} }
@@ -14,5 +15,5 @@ spec:
     loginFlows: [STANDARD]
     redirectUris: ["https://{{ .Values.host }}/*"]
     webOrigins: ["https://{{ .Values.host }}"]
-    roles: [viewer, maintainer, admin]
+    roles: [viewer, maintainer, auditor, cert, admin]
 {{- end }}

@@ -25,11 +25,12 @@ def brick(u, name, version, bom=True, tags=()):
             "tags": [{"name": t} for t in tags]}
 
 
-def finding(comp, vuln_id, severity, *, vector=None, kev=False, alias=None, state=None, suppressed=False, days=30):
-    return {"component": {"uuid": f"c-{comp}", "name": comp, "group": "org.example", "version": "1.0", "purl": f"pkg:maven/org.example/{comp}@1.0"},
+def finding(comp, vuln_id, severity, *, vector=None, kev=False, alias=None, ghsa=None, state=None, suppressed=False, days=30):
+    return {"component": {"uuid": f"c-{comp}", "name": comp, "group": "org.example", "version": "1.0", "purl": f"pkg:maven/org.example/{comp}@1.0",
+                          "latestVersion": "2.0"},
             "vulnerability": {"uuid": f"v-{vuln_id}", "vulnId": vuln_id, "source": "NVD" if vuln_id.startswith("CVE") else "GITHUB",
                               "title": f"faille {vuln_id}", "severity": severity, "cvssV3Vector": vector, "isKev": kev, "epssScore": 0.01,
-                              "aliases": [{"cveId": alias}] if alias else []},
+                              "aliases": [{"cveId": alias}] if alias else [{"cveId": vuln_id, "ghsaId": ghsa}] if ghsa else []},
             "analysis": {"state": state, "isSuppressed": suppressed}, "attribution": {"attributedOn": ms(NOW - timedelta(days=days))}}
 
 
@@ -47,12 +48,12 @@ PROJECTS = [brick(PROD, "CMS", "5.2.0", tags=DELIVERED), brick(TEST, "CMS", "5.3
             brick("g-team-a", "team-a", None, bom=False), brick("b-app-10", "team-a/app", "1.0"), brick("b-other", "team-ab/other", "2.0"), *BRICKS]
 
 FINDINGS = {
-    "b-app-12": [finding("log4j-core", "CVE-2021-44228", "CRITICAL", vector=RCE, kev=True, days=400),
+    "b-app-12": [finding("log4j-core", "CVE-2021-44228", "CRITICAL", vector=RCE, kev=True, ghsa="GHSA-jfh8-c2jp-5v3q", days=400),
                  finding("jackson", "GHSA-aaaa-bbbb-cccc", "MEDIUM", alias="CVE-2099-0001"),
                  finding("netty", "CVE-2099-0002", "HIGH", state="NOT_AFFECTED", suppressed=True),
                  finding("snappy", "CVE-2099-0003", "HIGH", state="EXPLOITABLE", suppressed=True)],
     "b-app-13": [finding("commons-text", "CVE-2099-0004", "LOW")],
-    "b-app-11": [finding("log4j-core", "CVE-2021-44228", "CRITICAL", vector=RCE, kev=True, days=400), finding("xstream", "CVE-2099-0005", "MEDIUM")],
+    "b-app-11": [finding("log4j-core", "CVE-2021-44228", "CRITICAL", vector=RCE, kev=True, ghsa="GHSA-jfh8-c2jp-5v3q", days=400), finding("xstream", "CVE-2099-0005", "MEDIUM")],
     "b-x": [finding("secret-lib", "CVE-2099-0009", "CRITICAL")],
     "b-other": [finding("guava", "CVE-2099-0008", "MEDIUM")],
 }
@@ -109,8 +110,11 @@ async def setup(database_url, findings=FINDINGS):
 
 
 @pytest.fixture
-def dt_env(client, database_url, monkeypatch):  # noqa: F811
+def dt_env(client, database_url, monkeypatch, tmp_path):  # noqa: F811
     monkeypatch.setenv("PERISKOPE_DT_URL", "https://dt.test")
+    # The instance registry, as the chart mounts it: no « Corriger dans GitLab » here.
+    (tmp_path / "instances.json").write_text('[{"slug": "gl", "name": "GitLab", "url": "https://gitlab.test", "tracked_namespaces": ["team-a"]}]')
+    monkeypatch.setenv("PERISKOPE_INSTANCES_FILE", str(tmp_path / "instances.json"))
     monkeypatch.setenv("PERISKOPE_DT_INSTANCE", "gl")
 
     async def states():
@@ -167,12 +171,37 @@ def test_trees_merge_and_access(dt_env, database_url):
     exc = api.get("/api/v1/dt/exceptions").json()
     assert [(e["key"], e["expired"], e["expires_on"]) for e in exc["exceptions"]] == [("CVE-2099-0003", True, "2026-01-01")]
     assert [(e["key"], e["justification"]) for e in exc["not_concerned"]] == [("CVE-2099-0002", "CODE_NOT_REACHABLE")]
+    # Quick wins: one update per component version, the exploited CVE first; exceptions, VEX and mystery's brick left out. The GitHub
+    # advisory DT names, read from Vulnerability-Lookup, gives the version that fixes it; without one, the latest release is the target.
+    from periskope_scheduler import lookup
+    osv = {"id": "GHSA-jfh8-c2jp-5v3q", "aliases": ["CVE-2021-44228"], "affected": [{"package": {"ecosystem": "Maven", "name": "org.example:log4j-core"},
+           "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0.9"}, {"fixed": "1.5"}]}], "ecosystem_specific": {"x": 1}}]}
+    asked = []
+    vl = httpx.AsyncClient(base_url="https://vl.test", transport=httpx.MockTransport(
+        lambda r: asked.append(r.url.path) or (httpx.Response(200, json=osv) if r.url.path.endswith("GHSA-jfh8-c2jp-5v3q") else httpx.Response(404))))
+
+    async def read_lookup():
+        pool = await connect(database_url)
+        await pool.execute("DELETE FROM vuln_osv")
+        out = await lookup.refresh(pool, vl), await lookup.refresh(pool, vl)
+        await pool.close()
+        return out
+    # jackson's advisory is unknown there: an answer as well, not asked again within the week.
+    assert asyncio.run(read_lookup()) == ({"read": 2, "failed": 0}, {"read": 0, "failed": 0})
+    assert asked == ["/api/vulnerability/GHSA-aaaa-bbbb-cccc", "/api/vulnerability/GHSA-jfh8-c2jp-5v3q"]
+    wins = api.get("/api/v1/dt/quickwins").json()
+    assert [(w["component"], w["version"], w["latest"], w["target"], w["cves"], w["fixed"], w["exploited"]) for w in wins] == [
+        ("org.example:log4j-core", "1.0", "2.0", "1.5", 1, 1, 1), ("org.example:jackson", "1.0", "2.0", None, 1, 0, 0),
+        ("org.example:xstream", "1.0", "2.0", None, 1, 0, 0), ("org.example:commons-text", "1.0", "2.0", None, 1, 0, 0)]
+    assert wins[0]["keys"] == [{"key": "CVE-2021-44228", "severity": "critical", "exploited": True, "fix": "fixed", "fixed_in": "1.5"}]
+    assert wins[0]["projects"] == [{"instance": "gl", "path": "team-a/app", "brick": "team-a/app"}]
 
     # Another team: nothing of team-a, not even that a version holds a CVE; its own project, in no aggregate, counts its latest SBOM.
     api.who["v"] = Viewer(f"s-{uuid.uuid4().hex}", "bob", namespaces=frozenset({("gl", "team-ab")}))
     assert api.get("/api/v1/dt/versions").json() == [] and api.get("/api/v1/dt/cve/CVE-2021-44228").status_code == 404
     assert api.get(f"/api/v1/dt/versions/{PROD}").status_code == 404 and api.get("/api/v1/dt/exceptions").json()["exceptions"] == []
     assert api.get("/api/v1/dt/work").json()["no_sbom"] == []
+    assert [w["component"] for w in api.get("/api/v1/dt/quickwins").json()] == ["org.example:guava"]
     other = api.get("/api/v1/vulnerabilities/projects?key=CVE-2099-0008").json()
     assert [(w["path"], w["trees"], w["envs"]) for w in other] == [("team-ab/other", ["Dependency-Track (hors version livrée)"], [])]
     assert [p["tree"] for p in api.get("/api/v1/dt/cve/CVE-2099-0008").json()["places"]] == ["Dependency-Track (hors version livrée)"]

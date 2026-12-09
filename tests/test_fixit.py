@@ -125,3 +125,43 @@ def test_disabled_instance_offers_nothing(client, db, tmp_path, monkeypatch):  #
     client.who["v"] = maintainer()
     assert client.get("/api/v1/projects/gl/team-a/app/fixes").json() == {"enabled": False, "can_fix": False, "connected": False, "items": []}
     assert client.post("/api/v1/fixit/gl/login", json={}).status_code == 404
+
+
+def test_cve_issue(client, db, fixit):  # noqa: F811
+    """A confidential issue to fix one CVE, opened with the person's own account, due at the deadline, naming the version that fixes it
+    (the OSV record Vulnerability-Lookup gave); one per project and CVE."""
+    async def seed():
+        pool = await connect(os.environ["PERISKOPE_DATABASE_URL"])
+        pid = await pool.fetchval("SELECT id FROM projects WHERE gitlab_id = 7")
+        await pool.execute("DELETE FROM cve_issues; DELETE FROM vuln_ledger WHERE key = 'CVE-2021-44228'")
+        await pool.execute("INSERT INTO dt_projects (uuid, name, version, project_id) VALUES ('i-app', 'team-a/app', '1.2', $1)"
+                           " ON CONFLICT (uuid) DO UPDATE SET project_id = $1", pid)
+        await pool.execute(
+            "INSERT INTO dt_findings (project, component, vuln, key, cve, severity, title, component_name, component_version, purl, ghsa)"
+            " VALUES ('i-app', 'c1', 'v1', 'CVE-2021-44228', true, 'critical', 'Log4Shell', 'org.apache.logging.log4j:log4j-core', '2.14.1',"
+            " 'pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1', ARRAY['GHSA-jfh8-c2jp-5v3q']) ON CONFLICT DO NOTHING")
+        await pool.execute("INSERT INTO vuln_osv (id, affected) VALUES ('GHSA-jfh8-c2jp-5v3q', $1) ON CONFLICT (id) DO UPDATE SET affected = $1",
+                           [{"package": {"ecosystem": "Maven", "name": "org.apache.logging.log4j:log4j-core"},
+                             "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "2.13.0"}, {"fixed": "2.15.0"}]}]}])
+        await pool.execute("INSERT INTO vuln_ledger (project_id, key, opened_at, priority, response, deadline_at)"
+                           " VALUES ($1, 'CVE-2021-44228', now() - interval '2 days', 'critical', 'immediate', '2027-01-15T12:00:00Z')", pid)
+        await pool.close()
+    asyncio.run(seed())
+    url = "/api/v1/projects/gl/team-a/app/cve/CVE-2021-44228/issue"
+    # Another team sees nothing, not even that the project exists.
+    client.who["v"] = Viewer(f"s-{uuid.uuid4().hex}", "eve", namespaces=frozenset({("gl", "team-ab")}))
+    assert client.post(url).status_code == 404
+    client.who["v"] = Viewer(f"s-{uuid.uuid4().hex}", "bob", namespaces=frozenset({("gl", "team-a")}))   # a Developer may open one
+    assert client.post(url).status_code == 428
+    connect_gitlab(client)
+    with respx.mock(assert_all_called=False) as gl:
+        made = gl.post(f"{GITLAB}/api/v4/projects/7/issues").mock(return_value=httpx.Response(201, json={"iid": 12, "web_url": f"{GITLAB}/team-a/app/-/issues/12"}))
+        first = client.post(url).json()
+        again = client.post(url).json()
+    sent = json.loads(made.calls[0].request.content)
+    assert made.call_count == 1 and made.calls[0].request.headers["authorization"] == "Bearer user-token"
+    assert sent["confidential"] and sent["due_date"] == "2027-01-15" and sent["title"] == "CVE-2021-44228 : mettre à jour log4j-core 2.14.1 → 2.15.0"
+    assert "**2.15.0**" in sent["description"] and "https://periskope.test/vulnerabilites/cve/CVE-2021-44228" in sent["description"]
+    assert first == {"iid": 12, "url": f"{GITLAB}/team-a/app/-/issues/12", "existing": False} and again["existing"]
+    sheet = client.get("/api/v1/dt/cve/CVE-2021-44228").json()
+    assert sheet["issues"] == [{"instance": "gl", "path": "team-a/app", "iid": 12, "url": f"{GITLAB}/team-a/app/-/issues/12"}] and sheet["issue_instances"] == ["gl"]

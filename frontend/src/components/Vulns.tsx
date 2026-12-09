@@ -1,5 +1,6 @@
 // Open vulnerabilities as GitLab counts them (CVE and other findings of its scanners), by severity: one bar, every count written.
-import type { Vulns } from "../api";
+import { useQuery } from "@tanstack/react-query";
+import { meQuery, type Vulns } from "../api";
 
 // GitLab's severities follow the CVSS qualitative scale (FIRST); their colours are GitLab's own.
 const SEVERITIES = [
@@ -47,13 +48,16 @@ export function SevTag({ s }: { s: Severity }) {
 }
 
 const PRIORITY: Record<string, string> = { critical: "Critique", high: "Élevée", medium: "Moyenne", low: "Faible" };
+/** Priority ranks: a label of its own, never a severity's colour, so the two scales are not read as one. */
+export const PRIORITY_RANK: Record<string, string> = { critical: "P1", high: "P2", medium: "P3", low: "P4" };
 
 /** The priority that sets the deadline: severity corrected by exploitation (KEV, EPSS). Colour of the matching CVSS level. */
 export function Priority({ p, kev, epss }: { p: Severity; kev?: boolean; epss?: number | null }) {
   const label = PRIORITY[p];
   return (
     <span className="priority">
-      {label ? <span className="sev-tag"><span className={`swatch sev-${p}`} aria-hidden="true" />{label}</span> : <span className="muted small">—</span>}
+      {label ? <span className={`prio-chip prio-${p}`} title={`Priorité ${label.toLowerCase()} : la sévérité corrigée par KEV et EPSS`}>{PRIORITY_RANK[p]} · {label}</span>
+        : <span className="muted small">—</span>}
       {kev && <span className="badge tone-fail kev" title="Au catalogue KEV de la CISA : exploitée dans la nature">Exploitée (KEV)</span>}
       {epss != null && <span className="muted small epss" title="Probabilité d'exploitation dans les 30 jours (EPSS)">EPSS {epss < 0.001 ? "< 0,1" : (epss * 100).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} %</span>}
     </span>
@@ -87,4 +91,12 @@ const RESPONSE = Object.fromEntries(RESPONSES.map(([k, label, why, tone]) => [k,
 export function Response({ r }: { r?: string | null }) {
   const x = r ? RESPONSE[r] : undefined;
   return x ? <span className={`badge ${x.tone}`} title={x.why}>{x.label}</span> : <span className="muted small">—</span>;
+}
+
+/** A CVE's page outside Periskope: the organisation's Vulnerability-Lookup (every source side by side), else the NVD. */
+export function CveLink({ k }: { k: string }) {
+  const base = useQuery(meQuery).data?.lookup_url;
+  if (!base && !k.startsWith("CVE-")) return null;
+  return <a href={base ? `${base}/vuln/${encodeURIComponent(k)}` : `https://nvd.nist.gov/vuln/detail/${encodeURIComponent(k)}`} target="_blank" rel="noreferrer">
+    {base ? "Vulnerability-Lookup" : "Fiche NVD"}<span className="sr-only"> (nouvel onglet)</span></a>;
 }

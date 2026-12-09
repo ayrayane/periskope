@@ -9,7 +9,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import HTTPException
 from periskope_api import auth
-from periskope_api.auth import Settings, Verifier, viewer
+from periskope_api.auth import Settings, Verifier, manages, viewer
 from periskope_core.settings import Instance
 from periskope_db import connect
 from periskope_db.bootstrap import bootstrap
@@ -166,3 +166,28 @@ def test_workspace_roles_mapped(database_url, monkeypatch):
     manager = asyncio.run(run())
     # A manager reads everything, administers nothing.
     assert manager.reads_all and not manager.admin and manager.where() == ("true", [])
+
+
+def test_manages_reads_the_workspace_groups():
+    served = ["gl", "beta"]
+    assert manages({"groups": ["/gl.manager"]}, served) == {"gl"}            # Keycloak's default: the full path
+    assert manages({"groups": ["/platform/GL.Manager", "beta.user"]}, served) == {"gl"}  # a subgroup, any case; .user grants nothing here
+    assert manages({"groups": ["/other.manager"]}, served) == frozenset()    # a workspace this deployment does not serve
+    assert manages({"groups": ["gl.managers", "gl"]}, served) == frozenset()
+    assert manages({}, served) == frozenset()                                # no group mapper on the client: no claim at all
+
+
+def test_workspace_manager_reads_its_workspace_only(database_url):
+    v = verifier()
+    sub = f"u-{uuid.uuid4().hex}"
+
+    async def run():
+        pool = await connect(database_url)
+        await bootstrap(pool, {"gl": INSTANCE})
+        manager = await viewer(pool, Arq({}), v, {"sub": sub, "preferred_username": "marie", "groups": ["/gl.manager", "/elsewhere.manager"]})
+        await pool.close()
+        return manager
+    manager = asyncio.run(run())
+    # Reads one workspace: neither global reading, nor administration, nor the cyber cell's rights.
+    assert manager.read_instances == {"gl"} and not (manager.reads_all or manager.admin or manager.cert or manager.maintains)
+    assert manager.where()[1][-1] == ["gl"]

@@ -12,6 +12,9 @@ imagePullSecrets: [{ name: {{ . }} }]
 
 {{- define "periskope.container" -}}
 image: {{ include "periskope.image" . }}
+{{- with .Values.image.pullPolicy }}
+imagePullPolicy: {{ . }}
+{{- end }}
 securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
 env:
   - name: PERISKOPE_DATABASE_URL
@@ -20,6 +23,7 @@ env:
   - { name: PERISKOPE_INSTANCES_FILE, value: /etc/periskope/instances.json }
   - { name: PERISKOPE_SECRETS_DIR, value: /var/run/secrets/periskope }
   - { name: PERISKOPE_TIMEZONE, value: {{ .Values.timezone | quote }} }
+  - { name: PERISKOPE_NIGHTLY_TRIES, value: {{ .Values.scheduler.nightlyTries | default 3 | quote }} }
   - { name: PERISKOPE_PUBLIC_URL, value: {{ printf "https://%s" .Values.host | quote }} }
   - { name: PERISKOPE_OIDC_ISSUER, value: {{ .Values.oidc.issuer | quote }} }
   - { name: PERISKOPE_OIDC_CLIENT_ID, value: {{ .Values.oidc.clientId | quote }} }
@@ -30,6 +34,7 @@ env:
   - { name: PERISKOPE_KEV_URL, value: {{ .Values.vulnFeeds.kevUrl | quote }} }
   - { name: PERISKOPE_EPSS_URL, value: {{ .Values.vulnFeeds.epssUrl | quote }} }
   - { name: PERISKOPE_CERTFR_URL, value: {{ .Values.vulnFeeds.certfrUrl | quote }} }
+  - { name: PERISKOPE_LOOKUP_URL, value: {{ .Values.vulnFeeds.lookupUrl | quote }} }
   - { name: PERISKOPE_FEEDS_PROXY, value: {{ .Values.vulnFeeds.proxy | quote }} }
   - { name: PERISKOPE_DT_URL, value: {{ .Values.dependencyTrack.url | quote }} }
   - { name: PERISKOPE_DT_INSTANCE, value: {{ .Values.dependencyTrack.instance | default (first .Values.instances).slug | quote }} }

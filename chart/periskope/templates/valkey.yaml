@@ -18,6 +18,9 @@ spec:
       containers:
         - name: valkey
           image: {{ .Values.image.valkey }}
+          {{- with .Values.image.pullPolicy }}
+          imagePullPolicy: {{ . }}
+          {{- end }}
           args: [--save, "", --appendonly, "no", --maxmemory, 200mb, --maxmemory-policy, noeviction]
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
           ports: [{ name: redis, containerPort: 6379 }]

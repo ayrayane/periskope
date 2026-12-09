@@ -3,10 +3,12 @@ DT's work items, and the indicators for management. A viewer sees only the brick
 
 No `from __future__ import annotations` here: FastAPI resolves the closure-local dependencies from real annotations."""
 
+from functools import cmp_to_key
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from periskope_core.settings import env
+from periskope_core.versions import below, fixed_in, package
 from periskope_db import Viewer
 from periskope_db import settings as hot
 from periskope_db.dt import OUTSIDE
@@ -158,7 +160,13 @@ def router(state: dict[str, Any], current, scoped) -> APIRouter:
             f" WHERE l.key = ${len(lparams)} AND {where} ORDER BY l.opened_at", *lparams)
         if not places and not ledger:
             raise HTTPException(404, "CVE introuvable")
-        return {"key": key, "places": [{k: v for k, v in dict(x).items() if k != "tree_env"} for x in places], "fixed_in": [dict(x) for x in fixed], "ledger": [dict(x) for x in ledger]}
+        # The GitLab issues opened from Periskope for it, and the instances where a person may open one with their own account.
+        from periskope_api.fixit import enabled  # fixit reads this module's STATUS
+        issues = await db.fetch(f"SELECT p.instance, p.path, i.iid, i.url FROM cve_issues i JOIN projects p ON p.id = i.project_id"
+                                f" WHERE i.key = ${len(lparams)} AND {where}", *lparams)
+        return {"key": key, "places": [{k: v for k, v in dict(x).items() if k != "tree_env"} for x in places], "fixed_in": [dict(x) for x in fixed],
+                "ledger": [dict(x) for x in ledger], "issues": [dict(x) for x in issues],
+                "issue_instances": sorted({x["instance"] for x in ledger if enabled(x["instance"])})}
 
     @r.get("/dt/exceptions")
     async def exceptions(me: Me, instance: str | None = None, namespace: str | None = None, environment: Env = None) -> dict:
@@ -171,6 +179,42 @@ def router(state: dict[str, Any], current, scoped) -> APIRouter:
             f" ORDER BY {STATUS}, f.expires_on NULLS LAST, f.key, b.name LIMIT 2000", *params)
         items = [dict(x) for x in rows]
         return {"exceptions": [x for x in items if x["kind"] == "exception"], "not_concerned": [x for x in items if x["kind"] == "not_concerned"]}
+
+    @r.get("/dt/quickwins")
+    async def quickwins(me: Me, instance: str | None = None, namespace: str | None = None, environment: Env = None) -> list[dict]:
+        """Quick wins: each component version that carries open CVEs in running versions, and the update that removes them: the first
+        version that fixes every one of them (OSV records from Vulnerability-Lookup), else the latest release DT knows. Exploited and
+        critical first. A transitive dependency moves with its parent."""
+        cond, params = visible(me, instance, namespace, environment)
+        exploited = "f.kev OR k.cve IS NOT NULL OR cf.cve IS NOT NULL"
+        db = state["db"]
+        rows = await db.fetch(
+            f"SELECT f.component_name AS component, f.component_version AS version, min(f.purl) AS purl, max(f.latest_version) AS latest,"
+            f" count(DISTINCT f.key) AS cves, count(DISTINCT f.key) FILTER (WHERE {exploited}) AS exploited,"
+            f" count(DISTINCT f.key) FILTER (WHERE f.severity = 'critical') AS critical, count(DISTINCT f.key) FILTER (WHERE f.severity = 'high') AS high,"
+            f" jsonb_agg(DISTINCT jsonb_build_object('key', f.key, 'severity', f.severity, 'exploited', {exploited}, 'ghsa', to_jsonb(f.ghsa))) AS keys,"
+            f" jsonb_agg(DISTINCT jsonb_build_object('instance', p.instance, 'path', p.path, 'brick', b.name)) AS projects"
+            f" FROM {IN_FORCE[0]} LEFT JOIN projects p ON p.id = b.project_id {JOIN_FEEDS}"
+            f" WHERE {IN_FORCE[1]} AND {STATUS} = 'open' AND f.component_name <> '' AND {cond}"
+            f" GROUP BY f.component_name, f.component_version ORDER BY exploited DESC, critical DESC, high DESC, cves DESC, min({SEV}), component LIMIT 100", *params)
+        ids = sorted({g for x in rows for k in x["keys"] for g in k.get("ghsa") or []})
+        osv = {r["id"]: r["affected"] for r in await db.fetch("SELECT id, affected FROM vuln_osv WHERE id = ANY($1) AND affected IS NOT NULL", ids)}
+        out = []
+        for x in rows:
+            w = dict(x)
+            pkg = package(w.pop("purl"))
+            for k in w["keys"]:
+                k["fix"], k["fixed_in"] = "unknown", None
+                for g in k.pop("ghsa", None) or []:
+                    if pkg and w["version"] and g in osv and (verdict := fixed_in(osv[g], *pkg, w["version"]))[0] != "unknown":
+                        k["fix"], k["fixed_in"] = verdict
+                        break
+            known = [k["fixed_in"] for k in w["keys"] if k["fix"] == "fixed"]
+            # The smallest version that fixes them all: the highest of their fixed versions.
+            w["target"] = max(known, key=cmp_to_key(lambda a, b: -1 if below(a, b) else 1 if below(b, a) else 0)) if known else None
+            w["fixed"], w["no_fix"] = len(known), sum(1 for k in w["keys"] if k["fix"] == "no_fix")
+            out.append(w)
+        return out
 
     @r.get("/indicators")
     async def indicators(me: Me, instance: str | None = None, namespace: str | None = None, environment: Env = None,

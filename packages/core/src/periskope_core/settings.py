@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -14,6 +15,9 @@ class Instance(BaseModel):
     url: str
     rate_per_min: int = 600
     sonar_url: str | None = None
+    # How this SonarQube names a project: "path", group/sub/project → group_sub_project (the GitLab integration's default), or
+    # "name", the repository name alone. A project's key set by hand in Periskope wins over both.
+    sonar_key: Literal["path", "name"] = "path"
     # CE instances lack Ultimate fields; the checks that need them say unknown.
     enterprise: bool = True
     tracked_namespaces: list[str] = []

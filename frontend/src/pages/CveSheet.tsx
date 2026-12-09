@@ -1,12 +1,12 @@
 // Follow-up sheet of one CVE, from detection to closure: the threat and its score in our environment, the cyber cell's decisions, every
 // version where DT finds it with its analysis, the versions already updated, and when each project opened and closed it.
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { api, ApiError, CveSheet as Sheet, DtPlace } from "../api";
 import { DecisionForm, DecisionsCard, ProjectsCard, ThreatCard, useCveContext } from "../components/CertPanel";
 import { treeKind } from "../components/Dtrack";
 import { Skeleton } from "../components/status";
-import { Response, SevTag } from "../components/Vulns";
+import { CveLink, Response, SevTag } from "../components/Vulns";
 
 const SEVERITIES = ["critical", "high", "medium", "low", "info", "unknown"];
 const day = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString("fr-FR") : "—");
@@ -29,13 +29,13 @@ export default function CveSheet() {
   // The most severe in our projects, as the response above: the header names the worst case.
   const worst = c?.projects.map((p) => p.env_severity).sort((a, b) => SEVERITIES.indexOf(a) - SEVERITIES.indexOf(b))[0];
   return (
-    <article>
+    <article className="cve-sheet">
       <p className="crumbs"><Link to={`/vulnerabilites?cve=${encodeURIComponent(key)}`}>Vulnérabilités</Link> › Fiche de suivi</p>
       <header className="page-head">
         <h1 tabIndex={-1}>{key}</h1>
-        {first && <p className="vuln-meta"><SevTag s={worst ?? first.severity} /> <Response r={holds} />
-          {first.kev && <span className="badge tone-fail kev" title="Au catalogue KEV de la CISA : exploitée dans la nature">Exploitée (KEV)</span>}{first.title && <span>{first.title}</span>}
-          {key.startsWith("CVE-") && <a href={`https://nvd.nist.gov/vuln/detail/${encodeURIComponent(key)}`} target="_blank" rel="noreferrer">Fiche NVD</a>}</p>}
+        <p className="vuln-meta">{first && <><SevTag s={worst ?? first.severity} /> <Response r={holds} />
+          {first.kev && <span className="badge tone-fail kev" title="Au catalogue KEV de la CISA : exploitée dans la nature">Exploitée (KEV)</span>}{first.title && <span>{first.title}</span>}</>}
+          <CveLink k={key} /></p>
       </header>
       {c && (
         <div className="vulns-split cert-split">
@@ -55,10 +55,10 @@ export default function CveSheet() {
         <>
           <section className="card" aria-labelledby="places-title">
             <h2 id="places-title">Versions touchées {open.length > 0 ? <span className="badge tone-fail">{open.length} ouverte{open.length > 1 ? "s" : ""} en service</span> : <span className="badge tone-pass">aucune ouverte en service</span>}</h2>
-            <p className="card-sub">Chaque version de brique où Dependency-Track trouve la CVE, et la décision prise dans DT (fichier VEX du dépôt). La réponse qui s'applique, avec le profil et les décisions, est dans « Dans nos projets ».</p>
+            <p className="card-sub">Chaque version de brique où Dependency-Track trouve la CVE, et la décision prise dans Dependency-Track (fichier VEX du dépôt). La réponse qui s'applique, avec le profil et les décisions, est dans « Dans nos projets ».</p>
             {q.data.places.length === 0 ? <p className="muted">Dependency-Track ne la trouve dans aucune version visible : elle vient de GitLab (voir l'historique).</p> : (
               <table aria-labelledby="places-title" className="vuln-table">
-                <thead><tr><th scope="col">Version</th><th scope="col">Brique</th><th scope="col">Composant</th><th scope="col">État</th><th scope="col">Décision dans DT</th></tr></thead>
+                <thead><tr><th scope="col">Version</th><th scope="col">Brique</th><th scope="col">Composant</th><th scope="col">État</th><th scope="col">Décision dans Dependency-Track</th></tr></thead>
                 <tbody>
                   {q.data.places.map((p, i) => (
                     <tr key={i}>
@@ -85,10 +85,10 @@ export default function CveSheet() {
             </section>
             <section className="card" aria-labelledby="ledger-title">
               <h2 id="ledger-title">Historique par projet</h2>
-              <p className="card-sub">Ouverture, échéance et clôture : une CVE est corrigée quand elle ne reste dans aucune version en service (D15)</p>
+              <p className="card-sub">Ouverture, échéance et clôture : une CVE est corrigée quand elle ne reste dans aucune version en service</p>
               {q.data.ledger.length === 0 ? <p className="muted">Pas encore d'historique.</p> : (
                 <table aria-labelledby="ledger-title" className="vuln-table">
-                  <thead><tr><th scope="col">Projet</th><th scope="col">Ouverte</th><th scope="col">Échéance</th><th scope="col">Fermée</th></tr></thead>
+                  <thead><tr><th scope="col">Projet</th><th scope="col">Ouverte</th><th scope="col">Échéance</th><th scope="col">Fermée</th><th scope="col">Issue GitLab</th></tr></thead>
                   <tbody>
                     {q.data.ledger.map((l, i) => {
                       const late = l.deadline_at && (l.closed_at ?? new Date().toISOString()) > l.deadline_at;
@@ -98,6 +98,8 @@ export default function CveSheet() {
                           <td>{day(l.opened_at)}</td>
                           <td>{l.deadline_at ? day(l.deadline_at) : "sans délai"}</td>
                           <td className="age-late">{l.closed_at ? <>{day(l.closed_at)} {late && <span className="badge tone-fail">après l'échéance</span>}</> : late ? <>ouverte <span className="badge tone-fail">hors délai</span></> : "ouverte"}</td>
+                          <td><Issue cve={key} instance={l.instance} path={l.path} open={!l.closed_at}
+                            made={q.data.issues?.find((x) => x.instance === l.instance && x.path === l.path)} can={!!q.data.issue_instances?.includes(l.instance)} /></td>
                         </tr>
                       );
                     })}
@@ -109,5 +111,34 @@ export default function CveSheet() {
         </>
       )}
     </article>
+  );
+}
+
+/** The GitLab issue to fix this CVE in one project: its link once opened, else a button that opens it with the person's own GitLab
+ * account (confidential, due at the deadline, naming the version that fixes it). */
+function Issue({ cve, instance, path, open, made, can }: { cve: string; instance: string; path: string; open: boolean; made?: { iid: number; url: string }; can: boolean }) {
+  const client = useQueryClient();
+  const create = useMutation({
+    mutationFn: async () => {
+      try {
+        return await api<{ iid: number; url: string; existing: boolean }>(`/projects/${instance}/${path}/cve/${encodeURIComponent(cve)}/issue`, { method: "POST" });
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 428)) throw e;
+        // First action of the session in GitLab: it asks the person to authorise Periskope, then brings them back here.
+        const login = await api<{ url: string }>(`/fixit/${encodeURIComponent(instance)}/login`, { method: "POST", body: JSON.stringify({ return_to: location.pathname + location.search }) });
+        location.assign(login.url);
+        return new Promise<never>(() => {});
+      }
+    },
+    onSuccess: () => client.invalidateQueries({ queryKey: ["cve-sheet", cve] }),
+  });
+  const done = made ?? create.data;
+  if (done) return <a href={done.url} target="_blank" rel="noreferrer">#{done.iid}<span className="sr-only"> (nouvel onglet)</span> ↗</a>;
+  if (!open || !can) return <span className="muted">—</span>;
+  return (
+    <>
+      <button type="button" className="secondary" onClick={() => create.mutate()} disabled={create.isPending}>{create.isPending ? "Création…" : "Créer l'issue"}</button>
+      {create.isError && <span className="error small vuln-title" role="alert">{(create.error as Error).message}</span>}
+    </>
   );
 }

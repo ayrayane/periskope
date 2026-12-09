@@ -1,0 +1,40 @@
+suite: options de déploiement
+templates: [database.yaml, api.yaml, frontend.yaml, keycloak.yaml, config.yaml]
+set:
+  host: periskope.test
+  instances:
+    - { slug: gl-prod, name: Prod, url: https://gl-prod.test }
+tests:
+  - it: renders the CloudNativePG cluster by default
+    template: database.yaml
+    asserts:
+      - containsDocument: { kind: Cluster, apiVersion: postgresql.cnpg.io/v1, name: periskope-db }
+  - it: renders no database object when the database is managed elsewhere
+    template: database.yaml
+    set: { postgres: { enabled: false, backup: { enabled: true } } }
+    asserts:
+      - hasDocuments: { count: 0 }
+  - it: still reads the database URI from periskope-db-app without the cluster
+    template: api.yaml
+    documentIndex: 0
+    set: { postgres: { enabled: false } }
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: PERISKOPE_DATABASE_URL, valueFrom: { secretKeyRef: { name: periskope-db-app, key: uri } } }
+  - it: sets no pull policy unless asked
+    template: frontend.yaml
+    documentIndex: 0
+    asserts:
+      - notExists: { path: "spec.template.spec.containers[0].imagePullPolicy" }
+  - it: applies the pull policy asked for
+    template: frontend.yaml
+    documentIndex: 0
+    set: { image: { pullPolicy: Always } }
+    asserts:
+      - equal: { path: "spec.template.spec.containers[0].imagePullPolicy", value: Always }
+  - it: declares the five client roles
+    template: keycloak.yaml
+    set: { keycloakClient: { enabled: true } }
+    asserts:
+      - equal: { path: spec.client.roles, value: [viewer, maintainer, auditor, cert, admin] }

@@ -31,7 +31,7 @@ export const INSTANCES = SITES.map((c, k) => ({
 }));
 
 const MESSAGES: Record<Status, (c: Check) => string> = {
-  pass: (c) => `constaté : ${c.title.charAt(0).toLowerCase() + c.title.slice(1)}`,
+  pass: (c) => `constaté : ${/^.[a-zà-ÿ]/.test(c.title) ? c.title.charAt(0).toLowerCase() + c.title.slice(1) : c.title}`,
   fail: (c) => `non constaté : ${/^.[a-zà-ÿ]/.test(c.title) ? c.title.charAt(0).toLowerCase() + c.title.slice(1) : c.title}`,
   unknown: (c) => (c.source === "SonarQube" ? "SonarQube non configuré pour cette instance"
     : c.source === "Dependency-Track" ? "Dependency-Track non relié à cette instance" : "source indisponible lors de l'analyse"),
@@ -343,7 +343,21 @@ function dtRoute(p: string, q: URLSearchParams): unknown {
       priority: priorityOf(f), response: responseOf(f, x.topics), deadline_at: SLA[responseOf(f, x.topics)] ? iso(Date.parse(f.detected_at) + SLA[responseOf(f, x.topics)] * 3_600_000) : null });
     if (key === "CVE-2022-22965") ledger.push({ instance: BRICKS[0].instance, path: BRICKS[0].path, opened_at: iso(NOW - 300 * DAY), closed_at: iso(NOW - 250 * DAY), priority: "critical", response: "immediate", deadline_at: iso(NOW - 293 * DAY) });
     if (!places.length && !ledger.length) throw new DemoError(404, "CVE introuvable.");
-    return { key, places, fixed_in: fixed, ledger };
+    return { key, places, fixed_in: fixed, ledger, issues: ISSUES.filter((x) => x.key === key), issue_instances: [...new Set(ledger.map((l) => l.instance))] };
+  }
+  if (p === "/dt/quickwins") {
+    const at = (...xs: (typeof BRICKS)[number][]) => xs.map((x) => ({ instance: x.instance, path: x.path, brick: brickName(x) }));
+    return [
+      { component: "org.apache.logging.log4j:log4j-core", version: "2.14.1", latest: "2.24.3", target: "2.17.1", fixed: 3, no_fix: 0, cves: 3, exploited: 1, critical: 2, high: 1, projects: at(BRICKS[0], BRICKS[1]),
+        keys: [{ key: "CVE-2021-44228", severity: "critical", exploited: true, fix: "fixed", fixed_in: "2.15.0" }, { key: "CVE-2021-45046", severity: "critical", exploited: false, fix: "fixed", fixed_in: "2.16.0" },
+          { key: "CVE-2021-45105", severity: "high", exploited: false, fix: "fixed", fixed_in: "2.17.1" }] },
+      { component: "org.springframework:spring-beans", version: "5.3.17", latest: "6.2.1", target: "5.3.18", fixed: 1, no_fix: 0, cves: 1, exploited: 1, critical: 1, high: 0, projects: at(BRICKS[0]),
+        keys: [{ key: "CVE-2022-22965", severity: "critical", exploited: true, fix: "fixed", fixed_in: "5.3.18" }] },
+      { component: "io.netty:netty-codec-http2", version: "4.1.84.Final", latest: "4.1.116.Final", target: "4.1.108.Final", fixed: 2, no_fix: 0, cves: 2, exploited: 0, critical: 0, high: 2, projects: at(BRICKS[1]),
+        keys: [{ key: "CVE-2023-44487", severity: "high", exploited: false, fix: "fixed", fixed_in: "4.1.100.Final" }, { key: "CVE-2024-29025", severity: "high", exploited: false, fix: "fixed", fixed_in: "4.1.108.Final" }] },
+      { component: "com.fasterxml.jackson.core:jackson-databind", version: "2.13.2", latest: "2.18.2", target: null, fixed: 0, no_fix: 0, cves: 1, exploited: 0, critical: 0, high: 1, projects: at(BRICKS[0]),
+        keys: [{ key: "CVE-2022-42003", severity: "high", exploited: false, fix: "unknown", fixed_in: null }] },
+    ];
   }
   if (p === "/dt/exceptions") return { exceptions: EXCEPTIONS().sort((a, b) => a.expires_on.localeCompare(b.expires_on)), not_concerned: NOT_CONCERNED() };
   if (p === "/indicators") {
@@ -359,6 +373,7 @@ function dtRoute(p: string, q: URLSearchParams): unknown {
 }
 
 // The CERT's screens work in the demo: profiles and decisions change for the visit, in memory.
+const ISSUES: { instance: string; path: string; key: string; iid: number; url: string }[] = [];
 const CERT = certDemo({ projects: PROJECTS, kev: KEV, epssOf, responseOf, now: NOW });
 const CERT_PATHS = /^\/(cert\/|cves\/|profiles|profile-assignments|decisions\/)/;
 
@@ -368,6 +383,15 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
   const p = decodeURIComponent(u.pathname);
   const fix = /^\/projects\/([^/]+)\/(.+?)\/fixes(?:\/([^/]+?)(\/preview)?)?$/.exec(p);
   if (fix) return demoFix(fix[1], fix[2], fix[3], !!fix[4]);
+  const issue = /^\/projects\/([^/]+)\/(.+?)\/cve\/([^/]+)\/issue$/.exec(p);
+  if (issue && method === "POST") {
+    // As GitLab would answer: the issue is shown at once, kept for the session.
+    const made = ISSUES.find((x) => x.instance === issue[1] && x.path === issue[2] && x.key === issue[3]);
+    if (made) return { ...made, existing: true };
+    const created = { instance: issue[1], path: issue[2], key: issue[3], iid: 40 + ISSUES.length, url: `https://gitlab-${issue[1]}.example.org/${issue[2]}/-/issues/${40 + ISSUES.length}` };
+    ISSUES.push(created);
+    return { ...created, existing: false };
+  }
   if (CERT_PATHS.test(p)) {
     try {
       return CERT.route(p, method, body);
@@ -376,7 +400,7 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
     }
   }
   if (method !== "GET") throw new DemoError(403, "Démo en lecture seule : aucune analyse ni modification n'est possible ici.");
-  if (p === "/me") return { sub: "demo", username: "demo", admin: false, reads_all: true, cert: true, namespaces: [], maintains: [], pending: [] };
+  if (p === "/me") return { sub: "demo", username: "demo", admin: false, reads_all: true, cert: true, namespaces: [], maintains: [], pending: [], lookup_url: "https://vulnerability.circl.lu" };
   if (p === "/instances") return INSTANCES.map(({ sonar, ...i }) => i);
   if (p === "/checks") return CHECKS.map((c) => ({ ...c, scope: null }));
   if (p === "/activities") return { version: "5.0.2", items: ACTIVITIES };

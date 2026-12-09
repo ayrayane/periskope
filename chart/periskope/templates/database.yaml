@@ -1,9 +1,13 @@
+{{- if .Values.postgres.enabled }}
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata: { name: periskope-db }
 spec:
   instances: {{ .Values.postgres.instances }}
   imageName: {{ .Values.image.postgres }}
+  {{- with .Values.image.pullPolicy }}
+  imagePullPolicy: {{ . }}
+  {{- end }}
   {{- with .Values.image.pullSecret }}
   imagePullSecrets: [{ name: {{ . }} }]
   {{- end }}
@@ -30,3 +34,4 @@ spec:
   schedule: "0 0 3 * * *"
   cluster: { name: periskope-db }
   {{- end }}
+{{- end }}

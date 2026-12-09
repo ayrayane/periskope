@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+import structlog
 from arq.connections import RedisSettings
 from arq.worker import func
 from periskope_clients.gitlab import GitLab
@@ -20,6 +21,7 @@ from periskope_collector.sync import memberships, sync_projects
 MEMBERSHIP_TTL_S = 900
 BRANCHES_TTL_S = 120
 INSTANCE = env("INSTANCE", "")
+log = structlog.get_logger()
 RESPONSES = Counter("periskope_gitlab_responses", "GitLab API responses by HTTP status (0: unreachable)", ["instance", "code"])
 
 
@@ -34,6 +36,28 @@ async def startup(ctx: dict[str, Any]) -> None:
     ctx["gl"] = GitLab(instance.url, secret(f"gitlab-token-{instance.slug}") / "token", acquire=bucket.acquire, verify=instance.ca_file or True,
                        on_response=lambda code: RESPONSES.labels(instance.slug, str(code)).inc())
     ctx["sonar"] = SonarQube(instance.sonar_url, secret(f"sonar-token-{instance.slug}") / "token", verify=instance.ca_file or True) if instance.sonar_url else None
+    await check_tokens(ctx)
+
+
+async def check_tokens(ctx: dict[str, Any]) -> None:
+    """Is each token accepted, not merely mounted (a synced Secret can hold a token the source refuses): at start and at each
+    sync, one call each. Never blocks the start; the administration shows the state and the scheduler alerts once."""
+    slug = ctx["instance"].slug
+    try:
+        gitlab = await ctx["gl"].token_state()
+        sonar = await ctx["sonar"].token_state() if ctx["sonar"] else None
+    except OSError:
+        # The token file itself is missing or unreadable: the runs will say so; the state stays as last checked.
+        log.exception("token_unreadable", instance=slug)
+        return
+    await ctx["db"].execute(
+        "UPDATE gitlab_instances SET token_state = $2, token_checked_at = now(), sonar_token_state = $3,"
+        " sonar_token_checked_at = CASE WHEN $3::text IS NULL THEN NULL ELSE now() END WHERE slug = $1", slug, gitlab, sonar)
+    for source, state in (("gitlab", gitlab), ("sonar", sonar)):
+        if state == "refused":
+            log.error("token_refused", instance=slug, source=source)
+        elif state == "unknown":
+            log.warning("token_unchecked", instance=slug, source=source)
 
 
 async def shutdown(ctx: dict[str, Any]) -> None:
@@ -61,6 +85,7 @@ async def analyse_project(ctx: dict[str, Any], project_id: int, trigger: str, re
 
 
 async def run_sync(ctx: dict[str, Any]) -> dict[str, int]:
+    await check_tokens(ctx)
     return await sync_projects(ctx["db"], ctx["gl"], ctx["instance"])
 
 

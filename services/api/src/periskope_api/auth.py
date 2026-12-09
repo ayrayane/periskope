@@ -79,6 +79,13 @@ class Verifier:
         return next((r for r in reversed(ROLES) if r in mapped), "viewer")
 
 
+def manages(claims: dict, slugs: list[str]) -> frozenset[str]:
+    """The workspaces this person manages: each Keycloak group "<slug>.manager" (full path or bare name, any case) of an instance
+    this deployment serves. The token holds groups only when the client carries a group mapper (docs/prerequis.md)."""
+    names = {g.rstrip("/").rsplit("/", 1)[-1].lower() for g in claims.get("groups") or [] if isinstance(g, str)}
+    return frozenset(s for s in slugs if f"{s.lower()}.manager" in names)
+
+
 async def viewer(db: asyncpg.Pool, arq: ArqRedis, verifier: Verifier, claims: dict) -> Viewer:
     """The sub is the key, never the login. Visibility is GitLab membership, cached 15 min by the collectors."""
     sub, username = claims["sub"], claims.get("preferred_username") or claims["sub"]
@@ -99,6 +106,7 @@ async def viewer(db: asyncpg.Pool, arq: ArqRedis, verifier: Verifier, claims: di
     maintains: set[tuple[str, str]] = set()
     pending: set[str] = set()
     slugs = [r["slug"] for r in await db.fetch("SELECT slug FROM gitlab_instances WHERE enabled")]
+    managed = manages(claims, slugs)
     for slug, found in zip(slugs, await asyncio.gather(*(membership(arq, sub, username, email, s) for s in slugs))):
         if found is None:
             pending.add(slug)
@@ -108,7 +116,8 @@ async def viewer(db: asyncpg.Pool, arq: ArqRedis, verifier: Verifier, claims: di
         # Launching and scoping follow GitLab: Maintainer or Owner of the group or project, whatever the Keycloak role.
         maintains |= {(slug, path) for path in found.get("maintains", [])}
     return Viewer(sub, username, reads_all=role in ("auditor", "cert"), cert=role == "cert", namespaces=frozenset(namespaces), projects=frozenset(projects),
-                  maintains=frozenset(maintains), pending=frozenset(pending))
+                  # A managed workspace is read whole: its GitLab rights, still being read or not, add nothing to wait for.
+                  maintains=frozenset(maintains), pending=frozenset(pending - managed), read_instances=managed)
 
 
 async def membership(arq: ArqRedis, sub: str, username: str, email: str | None, instance: str) -> dict | None:

@@ -488,3 +488,18 @@ async def test_harbor_and_nexus_are_allowed_sources_without_a_list(tmp_path, mon
     monkeypatch.setenv("PERISKOPE_ALLOWED_SOURCES", "")
     monkeypatch.setenv("PERISKOPE_HARBOR_HOSTS", "")
     assert (await run_all(context(good(), tmp_path), ["repo.allowed_sources"]))["repo.allowed_sources"].status == CheckStatus.UNKNOWN
+
+
+async def test_ledger_checks_follow_a_measured_project_findings_or_not(tmp_path):
+    """followed = measured: a clean project holds its deadlines, a project never read is not judged."""
+    ids = ["ledger.sla", "ledger.fix_rate", "ledger.kpi_targets"]
+
+    async def statuses(**tracking):
+        data = good()
+        data["tracking"].update(tracking)
+        return {i: o.status for i, o in (await run_all(context(data, tmp_path), ids)).items()}
+
+    assert await statuses(followed=True, ledger=[]) == {"ledger.sla": CheckStatus.PASS, "ledger.fix_rate": CheckStatus.NOT_APPLICABLE,
+                                                        "ledger.kpi_targets": CheckStatus.NOT_APPLICABLE}
+    assert CheckStatus.UNKNOWN not in (await statuses(followed=True)).values()
+    assert set((await statuses(followed=False)).values()) == {CheckStatus.UNKNOWN}

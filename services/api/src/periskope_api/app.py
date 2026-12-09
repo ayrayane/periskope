@@ -141,11 +141,13 @@ async def health() -> dict:
 
 @api.get("/me")
 async def me_(me: Me) -> dict:
-    return {"sub": me.sub, "username": me.username, "admin": me.admin, "reads_all": me.reads_all, "cert": me.cert,
+    return {"sub": me.sub, "username": me.username, "admin": me.admin, "reads_all": me.reads_all, "cert": me.cert, "manages": sorted(me.read_instances),
             "namespaces": sorted(f"{i}:{n}" for i, n in me.namespaces),
             "maintains": sorted(f"{i}:{n}" for i, n in me.maintains),
             # Instances whose GitLab rights are still being read: the interface waits and asks again.
-            "pending": sorted(me.pending)}
+            "pending": sorted(me.pending),
+            # Where each CVE links: the organisation's Vulnerability-Lookup, else the NVD.
+            "lookup_url": env("LOOKUP_URL", "").rstrip("/") or None}
 
 
 @api.get("/instances")
@@ -835,7 +837,7 @@ async def after_scope_change(instance: str | None, project_id: int | None) -> No
 @api.get("/scope")
 async def scope(me: Me, instance: str | None = None, project: str | None = None) -> list[dict]:
     """The scope in force for every check and activity at that level, and where each decision comes from."""
-    if instance and not (me.admin or me.reads_all) and instance not in {i for i, _ in me.namespaces} | {i for i, _ in me.projects}:
+    if instance and not (me.admin or me.reads_all) and instance not in me.read_instances | {i for i, _ in me.namespaces} | {i for i, _ in me.projects}:
         raise HTTPException(404, "instance introuvable")
     project_id = (await project_row(me, instance, project))["id"] if project and instance else None
     decisions = await scope_db.decisions_for(state["db"], instance, project_id)

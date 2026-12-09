@@ -23,6 +23,10 @@ class SourceDown(Exception):
     """GitLab itself is unusable (unreachable, 5xx, token rejected): the run fails, the last score stays."""
 
 
+class TokenRefused(SourceDown):
+    """The token is refused (401), even read again from its file: rotated at the source, revoked or expired."""
+
+
 class GitLab:
     def __init__(
         self,
@@ -76,7 +80,7 @@ class GitLab:
                 self._auth(force=True)
                 continue
             if r.status_code == 401:
-                raise SourceDown("jeton GitLab refusé (révoqué ou expiré)")
+                raise TokenRefused("jeton GitLab refusé (révoqué ou expiré)")
             if r.status_code == 429:
                 await asyncio.sleep(float(r.headers.get("Retry-After", 2**attempt)))
                 continue
@@ -87,6 +91,16 @@ class GitLab:
                 continue
             return r
         raise SourceDown("GitLab limite les appels (429) au-delà des reprises")
+
+    async def token_state(self) -> str:
+        """ok, refused (401 or 403 on the token's own user), or unknown when GitLab itself is down: one cheap call, never the token."""
+        try:
+            r = await self.request("GET", "/api/v4/user")
+        except TokenRefused:
+            return "refused"
+        except SourceDown:
+            return "unknown"
+        return {200: "ok", 403: "refused"}.get(r.status_code, "unknown")
 
     async def get(self, path: str, **params: Any) -> Any | None:
         """JSON body, or None when GitLab says forbidden or not found (the check is then unknown)."""

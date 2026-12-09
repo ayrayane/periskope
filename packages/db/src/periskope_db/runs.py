@@ -1,7 +1,7 @@
 """Run lifecycle: one active run per project and branch, written once, project state updated in the same transaction."""
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta, tzinfo
 from typing import Any
 
 import asyncpg
@@ -117,3 +117,27 @@ async def fail(db: asyncpg.Pool, run_id: int, error: str) -> None:
                 " ON CONFLICT (project_id) DO UPDATE SET last_error = $2",
                 run["project_id"], error, run["branch"],
             )
+
+
+async def fail_stuck(db: asyncpg.Pool) -> int:
+    """A collector killed mid-run leaves its run active, and the one-active-run index then blocks the project for good.
+    Running: well past the 10 min job timeout. Queued: a day, so a long nightly backlog is never cut."""
+    done = await db.execute(
+        "UPDATE runs SET status = 'failed', finished_at = now(), error = 'analyse interrompue (collecteur arrêté)'"
+        " WHERE (status = 'running' AND started_at < now() - interval '2 hours') OR (status = 'queued' AND created_at < now() - interval '1 day')")
+    return int(done.split()[-1])
+
+
+async def nightly_failures(db: asyncpg.Pool, tz: tzinfo) -> list[asyncpg.Record]:
+    """Projects whose nightly analysis failed tonight (since local midnight) and has not succeeded since, nor is running again:
+    each with its failed nightly attempts and when the last one ended. Manual and webhook runs are never counted, but a success
+    of any kind after the failure clears it."""
+    return await db.fetch(
+        "SELECT * FROM (SELECT p.id, p.instance, p.path, count(*) AS failed, max(r.created_at) AS last_created, max(r.finished_at) AS last_failed"
+        " FROM runs r JOIN projects p ON p.id = r.project_id"
+        " WHERE r.trigger = 'nightly' AND r.status = 'failed' AND r.branch = p.default_branch AND p.enabled AND r.created_at >= $1"
+        " GROUP BY p.id) f"
+        " WHERE NOT EXISTS (SELECT 1 FROM runs x JOIN projects p ON p.id = x.project_id WHERE x.project_id = f.id AND x.branch = p.default_branch"
+        " AND x.created_at > f.last_created AND x.status IN ('succeeded', 'queued', 'running'))"
+        " ORDER BY f.instance, f.path", datetime.combine(datetime.now(tz).date(), time.min, tzinfo=tz))
+

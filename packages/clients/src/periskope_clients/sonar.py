@@ -24,11 +24,21 @@ class SonarQube:
         if r.status_code in (403, 404):
             return None
         if r.status_code == 401:
-            raise SonarDown("jeton SonarQube refusé")
+            raise SonarTokenRefused("jeton SonarQube refusé")
         if r.status_code >= 500:
             raise SonarDown(f"SonarQube répond {r.status_code}")
         r.raise_for_status()
         return r.json()
+
+    async def token_state(self) -> str:
+        """ok, refused, or unknown when SonarQube itself is down. SonarQube answers an unknown token with {"valid": false}, not a 401."""
+        try:
+            body = await self.get("/authentication/validate")
+        except SonarTokenRefused:
+            return "refused"
+        except (SonarDown, httpx.HTTPError):
+            return "unknown"
+        return "ok" if (body or {}).get("valid") else "refused"
 
     async def aclose(self) -> None:
         await self.http.aclose()
@@ -36,4 +46,8 @@ class SonarQube:
 
 class SonarDown(Exception):
     """SonarQube itself is unusable: its checks are unknown, the run goes on (GitLab is the run's source)."""
+
+
+class SonarTokenRefused(SonarDown):
+    """The token is refused (401)."""
 

@@ -111,7 +111,7 @@ export default function CertQueue() {
                               <button type="button" className="primary" disabled={act.isPending} onClick={() => act.mutate([{ d: r.decision!, what: "accept" }])}>Valider</button></>}
                             {acts && r.kind === "expiring" && <>
                               <button type="button" className="secondary" disabled={act.isPending} onClick={() => act.mutate([{ d: r.decision!, what: "revoke" }])}>Retirer</button>
-                              <button type="button" className="primary" disabled={act.isPending} onClick={() => act.mutate([{ d: r.decision!, what: "extend" }])}>Prolonger 90 j</button></>}
+                              <button type="button" className="primary" disabled={act.isPending} onClick={() => act.mutate([{ d: r.decision!, what: "extend" }])}>Prolonger de 90 jours</button></>}
                             {(r.kind === "threats" || r.kind === "contested" || r.kind === "lapsed") && <Link className="button-link" to={sheet(r.key)}>Décider</Link>}
                           </div>
                         </td>}

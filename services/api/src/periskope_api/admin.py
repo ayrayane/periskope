@@ -6,10 +6,12 @@ import re
 import time
 from datetime import datetime
 from typing import Annotated, Any
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from periskope_core.settings import queue
+from periskope_core.settings import env, queue
 from periskope_db import Viewer
+from periskope_db import runs as runs_db
 from periskope_db import settings as hot
 from pydantic import BaseModel, Field
 
@@ -36,13 +38,19 @@ def router(state: dict[str, Any], current, audit) -> APIRouter:
         db, arq = state["db"], state["arq"]
         instances = []
         for i in await db.fetch(
-            "SELECT i.slug, i.name, i.url, i.enterprise, i.space_dormant, i.last_sync_at,"
+            "SELECT i.slug, i.name, i.url, i.enterprise, i.space_dormant, i.last_sync_at, i.sonar_url IS NOT NULL AS sonar,"
+            " i.token_state, i.token_checked_at, i.sonar_token_state, i.sonar_token_checked_at,"
             " count(p.id) FILTER (WHERE p.enabled) AS tracked, count(p.id) FILTER (WHERE NOT p.enabled) AS excluded,"
             " min(s.next_due_at) FILTER (WHERE p.enabled AND s.next_due_at < now()) AS oldest_overdue"
             " FROM gitlab_instances i LEFT JOIN projects p ON p.instance = i.slug LEFT JOIN project_state s ON s.project_id = p.id"
             " WHERE i.enabled GROUP BY i.slug ORDER BY i.slug"):
             health = await arq.get(f"{queue(i['slug'])}:health-check")
-            instances.append({**dict(i), "queued": await arq.zcard(queue(i["slug"])), "collector": worker_health(health)})
+            row = dict(i)
+            # Accepted by the source, not merely mounted: checked by the collector at start and at each sync (never the token).
+            tokens = {"token": {"state": row.pop("token_state") or "unknown", "checked_at": row.pop("token_checked_at")},
+                      "sonar_token": {"state": row.pop("sonar_token_state") or "unknown", "checked_at": row.pop("sonar_token_checked_at")}
+                      if row.pop("sonar") else None}
+            instances.append({**row, **tokens, "queued": await arq.zcard(queue(i["slug"])), "collector": worker_health(health)})
         runs = await db.fetch(
             "SELECT status, trigger, count(*) AS n, count(reused_from) AS reused, coalesce(sum(gitlab_calls), 0) AS calls"
             " FROM runs WHERE created_at > now() - interval '24 hours' GROUP BY status, trigger ORDER BY status, trigger")
@@ -52,8 +60,13 @@ def router(state: dict[str, Any], current, audit) -> APIRouter:
         failures = await db.fetch(
             "SELECT error, count(*) AS n FROM runs WHERE status = 'failed' AND created_at > now() - interval '24 hours'"
             " GROUP BY error ORDER BY n DESC LIMIT 10")
+        # Tonight's failed analyses: retried an hour after they failed while under PERISKOPE_NIGHTLY_TRIES, then given up.
+        tries = int(env("NIGHTLY_TRIES", "3"))
+        night = await runs_db.nightly_failures(db, ZoneInfo(env("TIMEZONE", "Europe/Paris")))
         return {"instances": instances, "runs_24h": [dict(x) for x in runs], "active": [dict(x) for x in active],
-                "failures_24h": [dict(x) for x in failures]}
+                "failures_24h": [dict(x) for x in failures],
+                "nightly": {"tries": tries, "retrying": [f"{x['instance']}:{x['path']}" for x in night if x["failed"] < tries],
+                            "given_up": [f"{x['instance']}:{x['path']}" for x in night if x["failed"] >= tries]}}
 
     @r.post("/instances/{instance}/sync", status_code=202)
     async def sync(instance: str, me: Admin) -> dict:

@@ -43,7 +43,8 @@ The chart declares its client with the operator's `KeycloakOIDCClient` (Keycloak
 
 - the server feature `client-admin-api:v2` (`spec.features.enabled` on the Keycloak CR);
 - a Secret `<keycloak>-admin` in the Keycloak namespace with `client-id` and `client-secret` of a master-realm service account holding the `admin` role;
-- users get the client role `viewer`, `maintainer` or `admin` (or a realm role mapped by `oidc.roleMap`). No audience mapper is needed: the API accepts the tokens issued to the `periskope` client (`azp`), whatever their `aud`.
+- the client declares five roles: `viewer`, `maintainer` (former name, same right as `viewer`), `auditor`, `cert` and `admin`. Declaring a role grants it to no one: giving one stays a Keycloak gesture, per person or per group (or a realm role mapped by `oidc.roleMap`). No audience mapper is needed: the API accepts the tokens issued to the `periskope` client (`azp`), whatever their `aud`.
+- for the rules by group (`<slug>.manager`, see Rights): a **group membership mapper** on the client, which the chart cannot declare (the `KeycloakOIDCClient` CRD has no field for protocol mappers). See below.
 - a way to tie each Keycloak user to their GitLab account, chosen with `identity.match`:
   - `verified_email` (default): the realm's `email` scope sends `email_verified` (built-in "email verified" mapper), and GitLab has the same e-mail. A user without a verified e-mail sees no project.
   - `username`: for a realm whose accounts all come from a trusted directory (LDAP federation, no local accounts, no self-registration). The login is the person; set `identity.gitlabLdapOnly: true` when GitLab uses the same LDAP, so a local GitLab account of the same name is never taken.
@@ -54,7 +55,25 @@ The chart declares its client with the operator's `KeycloakOIDCClient` (Keycloak
 |---|---|---|---|
 | `viewer` | the projects of their GitLab groups and projects | where GitLab makes them Maintainer or Owner | no |
 | `auditor` | every project of every instance | where GitLab makes them Maintainer or Owner | no |
+| `cert` | every project of every instance; decides on CVEs, keeps the environment profiles | where GitLab makes them Maintainer or Owner | no |
 | `admin` | everything | everything | settings, organisation scoping, audit log |
+
+The role is a function; a Keycloak **group** gives a reach, and the two compose:
+
+| Keycloak group | Sees |
+|---|---|
+| `<slug>.manager` | every project of the instance `<slug>`, nothing of the others; administers, launches and decides nothing |
+| `<slug>.user`, or none | their GitLab projects (unchanged) |
+
+The group may come as a full path (`/alpha.manager`, Keycloak's default) or a bare name, in any case; one naming an instance this
+deployment does not serve grants nothing. `/me` lists the managed instances (`manages`). This is not the role `manager` mapped to
+`auditor` below, which reads every instance.
+
+> **Groups reach the token only through a mapper.** Keycloak puts no groups in tokens by default, and without them every rule by
+> group is silently inert: the person falls back on their GitLab rights and nothing says why. On the `periskope` client, add a
+> mapper of type *Group Membership* (`oidc-group-membership-mapper`): token claim name `groups`, full group path on or off (both
+> are read), added to the access token and the ID token. The chart's CRD cannot declare it: set it in Keycloak, or in the tooling
+> that declares the realm, and again after the realm is reinstalled. Check by decoding a token: it holds `"groups": [...]`.
 
 Admins can also be listed by Keycloak login, whatever their roles: chart value `admins: [prenom.nom, ...]`, kept in the deployment repository (`admins.yaml`).
 
@@ -143,6 +162,10 @@ VIEW_VULNERABILITY and SYSTEM_CONFIGURATION_READ, the last one to read when the 
   is keyed by its CVE alias). KEV and EPSS come from Periskope's feeds, else from DT. A finding analysed `NOT_AFFECTED` or
   `FALSE_POSITIVE` is « non concernée » (VEX); a suppressed one, or one answered `WILL_NOT_FIX`/`CAN_NOT_FIX`, is an exception
   that ends on the date written in its analysis detail (`expire 2027-03-01`), else 90 days after it was recorded (`exception_days`).
+- **SBOM and VEX go to two endpoints**: a SBOM to `PUT /api/v1/bom`, a VEX to `PUT /api/v1/vex`, never the other way. A VEX put
+  on `/api/v1/bom` is not ignored: it replaces the project's SBOM (3 components before, 1 after, on DT 5), the project looks empty in
+  Periskope and its `dt.*` evidence fails with nothing pointing at the endpoint. Send them one after the other, the VEX once the SBOM
+  is processed: parallel uploads have broken DT's import. The body, an example and what to check: `docs/prerequis.md` § 9.
 - **Sources**: the last completed mirror run of each DT vulnerability source (`dependencyTrack.sources`, default `nvd,github,osv`;
   one DT does not run is skipped). A source, or KEV/EPSS, older than 2 days is flagged and alerted.
 

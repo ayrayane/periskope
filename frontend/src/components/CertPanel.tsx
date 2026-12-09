@@ -1,10 +1,11 @@
 // A CVE in our context, on its follow-up sheet: what is known of the threat, each source's score, each project's environmental score
 // and response, the cyber cell's decisions, and the form to decide (the cell) or to propose (a Maintainer of the group or project).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FormEvent, useState } from "react";
+import { FormEvent, useId, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, ApiError, CveContext, CveProject, Decision, DecisionScope, Direction, Response as Resp } from "../api";
 import { cvss, day, decisionLabel, DIRECTIONS, JUSTIFICATION, pct, REASONS, scopeLabel, STATUS, statusOf } from "../cert";
+import Select from "./Select";
 import { Response, RESPONSES, SevTag } from "./Vulns";
 
 const ORDER = RESPONSES.map(([k]) => k) as Resp[];
@@ -22,11 +23,12 @@ function invalidate(client: ReturnType<typeof useQueryClient>, key: string) {
 export function RefuseButton({ disabled, onRefuse }: { disabled?: boolean; onRefuse: (reason: string) => void }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
+  const id = useId();
   if (!open) return <button type="button" className="secondary" disabled={disabled} onClick={() => setOpen(true)}>Refuser</button>;
   return (
     <form className="cert-refuse" onSubmit={(e) => { e.preventDefault(); if (reason.trim()) { onRefuse(reason.trim()); setOpen(false); setReason(""); } }}>
-      <label className="sr-only" htmlFor="refuse-reason">Motif du refus, lu par l'équipe</label>
-      <input id="refuse-reason" autoFocus maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Motif du refus, lu par l'équipe" />
+      <label className="sr-only" htmlFor={id}>Motif du refus, lu par l'équipe</label>
+      <input id={id} autoFocus maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Motif du refus, lu par l'équipe" />
       <button type="submit" className="secondary" disabled={disabled || !reason.trim()}>Confirmer le refus</button>
       <button type="button" className="link" onClick={() => setOpen(false)}>Annuler</button>
     </form>
@@ -129,10 +131,10 @@ export function DecisionsCard({ c }: { c: CveContext }) {
               </p>
               <div className="row-actions">
                 {c.can_decide && d.status === "proposed" && <>
-                  <button type="button" className="secondary" disabled={act.isPending} onClick={() => act.mutate({ d, what: "accept" })}>Valider</button>
-                  <RefuseButton disabled={act.isPending} onRefuse={(reason) => act.mutate({ d, what: "refuse", reason })} /></>}
+                  <RefuseButton disabled={act.isPending} onRefuse={(reason) => act.mutate({ d, what: "refuse", reason })} />
+                  <button type="button" className="primary" disabled={act.isPending} onClick={() => act.mutate({ d, what: "accept" })}>Valider</button></>}
                 {c.can_decide && status === "active" && <>
-                  <button type="button" className="secondary" disabled={act.isPending} onClick={() => act.mutate({ d, what: "extend" })}>Prolonger 90 j</button>
+                  <button type="button" className="secondary" disabled={act.isPending} onClick={() => act.mutate({ d, what: "extend" })}>Prolonger de 90 jours</button>
                   <button type="button" className="secondary" disabled={act.isPending} onClick={() => act.mutate({ d, what: "revoke" })}>Retirer</button></>}
                 {!c.can_decide && d.status === "proposed" && d.proposed_by === c.me &&
                   <button type="button" className="secondary" disabled={act.isPending} onClick={() => act.mutate({ d, what: "revoke" })}>Retirer ma proposition</button>}
@@ -224,7 +226,7 @@ export function DecisionForm({ c }: { c: CveContext }) {
             <legend>Nouvelle réponse <span className="muted small">la politique dit {LABEL[current]}</span></legend>
             {levels.length === 0 ? <p className="muted small">{direction === "raise" ? "Déjà au niveau le plus urgent." : "Déjà au niveau le plus bas."}</p> : (
               <div className="status-filter" role="radiogroup" aria-label="Nouvelle réponse">
-                {levels.map((k) => <button key={k} type="button" role="radio" aria-checked={picked === k} aria-pressed={picked === k} disabled={blocked(k)}
+                {levels.map((k) => <button key={k} type="button" role="radio" aria-checked={picked === k} disabled={blocked(k)}
                   title={blocked(k) ? "Sous le plancher" : undefined} onClick={() => setLevel(k)}>{LABEL[k]}</button>)}
               </div>
             )}
@@ -236,7 +238,7 @@ export function DecisionForm({ c }: { c: CveContext }) {
           <fieldset>
             <legend>Source retenue <span className="muted small">son vecteur devient la base, puis le profil et la politique s'appliquent</span></legend>
             <div className="status-filter" role="radiogroup" aria-label="Source retenue">
-              {sources.map((x) => <button key={x.source} type="button" role="radio" aria-checked={pickedSource === x.source} aria-pressed={pickedSource === x.source}
+              {sources.map((x) => <button key={x.source} type="button" role="radio" aria-checked={pickedSource === x.source}
                 onClick={() => setSource(x.source)}>{x.source} · {cvss(x.score)}</button>)}
             </div>
           </fieldset>
@@ -244,15 +246,13 @@ export function DecisionForm({ c }: { c: CveContext }) {
         <fieldset>
           <legend>Portée</legend>
           <div className="status-filter" role="radiogroup" aria-label="Portée">
-            {scopes.map(([k, label]) => <button key={k} type="button" role="radio" aria-checked={scope === k} aria-pressed={scope === k} onClick={() => { setScope(k); setTarget(0); }}>{label}</button>)}
+            {scopes.map(([k, label]) => <button key={k} type="button" role="radio" aria-checked={scope === k} onClick={() => { setScope(k); setTarget(0); }}>{label}</button>)}
           </div>
           {scope !== "org" && (
-            <label className="cert-target">
-              <span className="sr-only">{scope === "instance" ? "Instance" : scope === "group" ? "Groupe" : "Projet"}</span>
-              <select value={target} onChange={(e) => setTarget(Number(e.target.value))}>
-                {targets[scope].map((t, i) => <option key={`${t.instance}:${t.path}`} value={i}>{t.label}</option>)}
-              </select>
-            </label>
+            <div className="cert-target">
+              <Select label={scope === "instance" ? "Instance" : scope === "group" ? "Groupe" : "Projet"} hideLabel value={String(target)}
+                options={targets[scope].map((t, i) => [String(i), t.label] as const)} onChange={(v) => setTarget(Number(v))} />
+            </div>
           )}
           <p className="muted small">{inScope.length} projet{inScope.length > 1 ? "s" : ""} touché{inScope.length > 1 ? "s" : ""} parmi ceux que vous voyez.</p>
           {(scope === "org" || scope === "instance") && <p className="banner small">Une décision pour {scope === "org" ? "toute l'organisation" : "toute une instance"} est lue par
@@ -281,7 +281,7 @@ export function DecisionForm({ c }: { c: CveContext }) {
         <fieldset>
           <legend>Valable</legend>
           <div className="status-filter" role="radiogroup" aria-label="Durée">
-            {[30, 60, 90, 180, 365].map((d) => <button key={d} type="button" role="radio" aria-checked={days === d} aria-pressed={days === d} onClick={() => setDays(d)}>{d} jours</button>)}
+            {[30, 60, 90, 180, 365].map((d) => <button key={d} type="button" role="radio" aria-checked={days === d} onClick={() => setDays(d)}>{d} jours</button>)}
           </div>
         </fieldset>
         <div className="cert-lapse">

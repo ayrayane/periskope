@@ -3,11 +3,11 @@ import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-qu
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, DtWork, Feed, ProjectRow, Sla, Source, Summary, VulnByProject, VulnCoverage, VulnItem, VulnProject } from "../api";
-import { Exceptions, Versions } from "../components/Dtrack";
+import { Exceptions, QuickWins, Versions } from "../components/Dtrack";
 import { useScopeData } from "../components/GroupNav";
 import { EnvFilter, scopeQuery } from "../components/Pilot";
 import { Score, Skeleton } from "../components/status";
-import { Age, NOT_MEASURED, Priority, Response, RESPONSES, Severity, SevTag, span, urgent, VulnBar } from "../components/Vulns";
+import { Age, CveLink, NOT_MEASURED, Priority, PRIORITY_RANK, Response, RESPONSES, Severity, SevTag, span, urgent, VulnBar } from "../components/Vulns";
 import Select from "../components/Select";
 
 const SCANNER: Record<string, string> = {
@@ -81,6 +81,7 @@ export default function Vulnerabilities() {
         <button type="button" aria-pressed={byProject} onClick={() => { setSearch(""); set({ vue: "projets", q: null, cve: null }); }}>Par projet</button>
         {dt.data?.configured && <>
           <button type="button" aria-pressed={view === "versions"} onClick={() => { setSearch(""); set({ vue: "versions", q: null, cve: null }); }}>Par version livrée</button>
+          <button type="button" aria-pressed={view === "gains"} onClick={() => { setSearch(""); set({ vue: "gains", q: null, cve: null }); }}>Gains rapides</button>
           <button type="button" aria-pressed={view === "exceptions"} onClick={() => { setSearch(""); set({ vue: "exceptions", q: null, cve: null }); }}>Exceptions et VEX</button>
         </>}
       </div>
@@ -88,6 +89,7 @@ export default function Vulnerabilities() {
       </div>
 
       {view === "versions" && <Versions />}
+      {view === "gains" && <QuickWins qs={scope} />}
       {view === "exceptions" && <Exceptions qs={scope} />}
       {(byCve || byProject) && <form className="filters" role="search" onSubmit={(e) => e.preventDefault()}>
         <label className="search">
@@ -101,36 +103,6 @@ export default function Vulnerabilities() {
         {!byProject && <button type="button" className="chip" aria-pressed={contested} onClick={() => set({ conteste: contested ? null : "1" })}
           title="Les sources (NVD, GitHub, OSV) s'écartent de 2 points ou plus sur le score CVSS">Scores contestés{contested ? " ✕" : ""}</button>}
       </form>}
-
-      {(byCve || byProject) && summary.data && summary.data.total > 0 && <Coverage s={summary.data} bucket={bucket} onBucket={(b) => set({ couverture: b === bucket ? null : b })}
-        projects={inBucket.data} loading={inBucket.isLoading} name={name} />}
-      {(byCve || byProject) && summary.data?.vulns && (
-        <section className="card vulns vulns-overview" aria-labelledby="overview-title">
-          <h2 id="overview-title">Vulnérabilités ouvertes par sévérité</h2>
-          <p className="card-sub">{dt.data?.configured ? "Dépendances et images d'après Dependency-Track, code, secrets et application (SAST, DAST) d'après GitLab, non corrigées ni écartées"
-            : "CVE et autres failles détectées par les scanners de GitLab (dépendances, conteneurs, SAST, DAST), non corrigées ni écartées"}</p>
-          <div className="vulns-body">
-            <div>
-              <VulnBar v={summary.data.vulns} />
-              <Deadlines v={summary.data.vulns} feeds={summary.data.feeds} sources={summary.data.sources} />
-            </div>
-            <div>
-              <h3 className="vulns-sub">Projets les plus exposés {!byProject && <button type="button" className="link small" onClick={() => set({ vue: "projets", q: null, cve: null })}>Tout voir</button>}</h3>
-              {summary.data.vulns.exposed.length === 0 ? <p className="muted">Aucune vulnérabilité critique ou haute.</p> : (
-                <ul className="exposed">
-                  {summary.data.vulns.exposed.map((e) => (
-                    <li key={`${e.instance}/${e.path}`}>
-                      <Link to={`/p/${e.instance}/${e.path}?vue=vulnerabilites`}>{e.path.split("/").at(-1)}</Link>
-                      <span className="muted small" title={e.path}>{e.path}</span>
-                      <span className="badge tone-fail">{urgent(e.vulns)}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </div>
-        </section>
-      )}
 
       {byProject && <ByProject qs={listQs} sla={summary.data?.vulns?.sla_hours} name={name} />}
       {byCve && list.isError && <p className="error" role="alert">{(list.error as Error).message}</p>}
@@ -171,8 +143,9 @@ export default function Vulnerabilities() {
                   {selected && <><span className="muted small">Priorité</span> <Priority p={selected.priority} kev={selected.kev} epss={selected.epss} />
                     <span className="muted small">Réponse</span> <Response r={selected.response} /></>}{selected?.cve && <span>{selected.title}</span>}
                   <Link to={`/vulnerabilites/cve/${encodeURIComponent(key)}`}>Fiche de suivi</Link>
-                  {key.startsWith("CVE-") && <a href={`https://nvd.nist.gov/vuln/detail/${encodeURIComponent(key)}`} target="_blank" rel="noreferrer">Fiche NVD</a>}</p>}
+                  <CveLink k={key} /></p>}
                 {projects.isLoading && <Skeleton lines={4} label="Chargement des projets…" />}
+                {projects.isError && <p className="error" role="alert">{(projects.error as Error).message}</p>}
                 {projects.data && (
                   <>
                     <h3 className="vulns-sub">{projects.data.length} projet{projects.data.length > 1 ? "s" : ""} touché{projects.data.length > 1 ? "s" : ""}</h3>
@@ -196,6 +169,37 @@ export default function Vulnerabilities() {
           </section>
         </div>
       )}
+      {/* The list first: the synthesis (coverage, severities, deadlines) reads after it, the same on both views. */}
+      {(byCve || byProject) && summary.data && summary.data.total > 0 && <Coverage s={summary.data} bucket={bucket} onBucket={(b) => set({ couverture: b === bucket ? null : b })}
+        projects={inBucket.data} loading={inBucket.isLoading} name={name} />}
+      {(byCve || byProject) && summary.data?.vulns && (
+        <section className="card vulns vulns-overview" aria-labelledby="overview-title">
+          <h2 id="overview-title">Vulnérabilités ouvertes par sévérité</h2>
+          <p className="card-sub">{dt.data?.configured ? "Dépendances et images d'après Dependency-Track, code, secrets et application (SAST, DAST) d'après GitLab, non corrigées ni écartées"
+            : "CVE et autres failles détectées par les scanners de GitLab (dépendances, conteneurs, SAST, DAST), non corrigées ni écartées"}</p>
+          <div className="vulns-body">
+            <div>
+              <VulnBar v={summary.data.vulns} />
+              <Deadlines v={summary.data.vulns} feeds={summary.data.feeds} sources={summary.data.sources} />
+            </div>
+            <div>
+              <h3 className="vulns-sub">Projets les plus exposés {!byProject && <button type="button" className="link small" onClick={() => set({ vue: "projets", q: null, cve: null })}>Tout voir</button>}</h3>
+              {summary.data.vulns.exposed.length === 0 ? <p className="muted">Aucune vulnérabilité critique ou haute.</p> : (
+                <ul className="exposed">
+                  {summary.data.vulns.exposed.map((e) => (
+                    <li key={`${e.instance}/${e.path}`}>
+                      <Link to={`/p/${e.instance}/${e.path}?vue=vulnerabilites`}>{e.path.split("/").at(-1)}</Link>
+                      <span className="muted small" title={e.path}>{e.path}</span>
+                      <span className="badge tone-fail">{urgent(e.vulns)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
     </article>
   );
 }
@@ -243,13 +247,13 @@ function ByProject({ qs, sla, name }: { qs: URLSearchParams; sla?: Sla; name: (s
         hors délai selon la réponse SSVC{sla ? ` (${RESPONSES.filter(([k]) => sla[k]).map(([k, l]) => `${l.toLowerCase()} ${span(sla[k]!)}`).join(", ")})` : ""}</p>
       {rows.length === 0 ? <p className="muted">Aucun projet avec une vulnérabilité ouverte.</p> : (
         <table aria-labelledby="by-project-title" className="vuln-table">
-          <thead><tr><th scope="col">Projet</th>{PRIORITY_COLS.map(([k, l]) => <th key={k} scope="col" className="num">{l}</th>)}
+          <thead><tr><th scope="col">Projet</th>{PRIORITY_COLS.map(([k, l]) => <th key={k} scope="col" className="num" title={`Priorité ${l.toLowerCase()}`}>{PRIORITY_RANK[k]} {l}</th>)}
             <th scope="col" className="num">Immédiat</th><th scope="col" className="num">Hors délai</th><th scope="col" className="num">Exploitées (KEV)</th><th scope="col" className="num">Total</th><th scope="col">Score</th></tr></thead>
           <tbody>
             {rows.map((r) => (
               <tr key={`${r.instance}/${r.path}`}>
                 <td><Link to={`/p/${r.instance}/${r.path}?vue=vulnerabilites`} title={r.path}>{r.path.split("/").at(-1)}</Link><span className="muted small vuln-title">{name(r.instance)} · {group(r.path)}</span></td>
-                {PRIORITY_COLS.map(([k]) => <td key={k} className="num">{r.by_priority[k] ? <span className="sev-tag"><span className={`swatch sev-${k}`} aria-hidden="true" />{r.by_priority[k]}</span> : <span className="muted">0</span>}</td>)}
+                {PRIORITY_COLS.map(([k]) => <td key={k} className="num">{r.by_priority[k] ? <strong>{r.by_priority[k]}</strong> : <span className="muted">0</span>}</td>)}
                 <td className="num">{r.by_response?.immediate ? <span className="badge tone-fail">{r.by_response.immediate}</span> : 0}</td>
                 <td className="num">{r.overdue ? <span className="badge tone-fail">{r.overdue}</span> : 0}</td>
                 <td className="num">{r.kev || 0}</td>

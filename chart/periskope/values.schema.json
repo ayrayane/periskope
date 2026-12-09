@@ -8,6 +8,11 @@
     "oidc"
   ],
   "properties": {
+    "image": {
+      "type": "object",
+      "properties": { "pullPolicy": { "type": "string", "enum": ["", "Always", "IfNotPresent", "Never"] } }
+    },
+    "postgres": { "type": "object", "properties": { "enabled": { "type": "boolean" } } },
     "admins": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
     "argocd": {
       "type": "object", "additionalProperties": false,
@@ -39,6 +44,7 @@
       "properties": {
         "kevUrl": { "type": "string", "pattern": "^(https?://.*)?$" },
         "certfrUrl": { "type": "string", "pattern": "^(https?://.*)?$" },
+        "lookupUrl": { "type": "string", "pattern": "^(https?://.*)?$" },
         "epssUrl": { "type": "string", "pattern": "^(https?://.*)?$" },
         "proxy": { "type": "string", "pattern": "^(https?://.*)?$" }
       }
@@ -85,6 +91,10 @@
           },
           "sonarTokenSecret": {
             "type": "string"
+          },
+          "sonarKey": {
+            "type": "string",
+            "enum": ["path", "name"]
           },
           "trackedNamespaces": {
             "type": "array",

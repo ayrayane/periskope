@@ -35,6 +35,7 @@ export default function Report() {
     + (env ? ` · Environnement : ${ENVS.find(([k]) => k === env)?.[1] ?? env}` : "");
   const today = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeStyle: "short" }).format(new Date());
 
+  if (summary.isError) return <p className="error" role="alert">{(summary.error as Error).message}</p>;
   if (!s) return <Skeleton lines={8} label="Préparation du rapport…" />;
   const weakest = Object.entries(s.dimensions).sort((a, b) => a[1] - b[1])[0];
   const pct = (n: number) => (s.total ? Math.round((100 * n) / s.total) : 0);
@@ -126,7 +127,7 @@ export default function Report() {
 
       <section className="report-block">
         <h2>Projets du périmètre</h2>
-        {!projects.data ? <Skeleton lines={4} label="Chargement des projets…" /> : (
+        {projects.isError ? <p className="error" role="alert">{(projects.error as Error).message}</p> : !projects.data ? <Skeleton lines={4} label="Chargement des projets…" /> : (
           <table aria-label="Projets du périmètre" className="report-table">
             <thead><tr><th scope="col">Projet</th><th scope="col">Instance</th><th scope="col">Score</th><th scope="col">Couverture</th><th scope="col">Dernière analyse réussie</th><th scope="col">État</th></tr></thead>
             <tbody>

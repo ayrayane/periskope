@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { api, ApiError, Criticality, DataKind, EnvProfile, Exposure, meQuery, Profiles as Data } from "../api";
 import { CRITICALITY, DATA, day, EXPOSURE, profileSummary } from "../cert";
+import Select from "../components/Select";
 import { Skeleton } from "../components/status";
 
 type Values = Pick<EnvProfile, "name" | "exposure" | "sso" | "data" | "criticality">;
@@ -93,8 +94,7 @@ export default function Profiles() {
             <h2 id="assign-title">Affectation</h2>
             <p className="card-sub">Le profil d'un groupe vaut pour ses sous-groupes et ses projets ; celui d'un projet l'emporte</p>
             <div className="row-actions">
-              {instances.length > 1 && <select aria-label="Instance GitLab" value={shownInstance} onChange={(e) => setInstance(e.target.value)}>
-                {instances.map((i) => <option key={i} value={i}>{i}</option>)}</select>}
+              {instances.length > 1 && <Select label="Instance GitLab" hideLabel value={shownInstance} options={instances.map((i) => [i, i] as const)} onChange={setInstance} />}
               <label className="search"><span className="sr-only">Filtrer les groupes</span>
                 <input type="search" placeholder="Filtrer les groupes" value={filter} onChange={(e) => setFilter(e.target.value)} /></label>
             </div>
@@ -107,10 +107,10 @@ export default function Profiles() {
                   return (
                     <tr key={`${g.instance}:${g.path}`}>
                       <td><span className="mono small" style={{ paddingLeft: `${(g.path.split("/").length - 1) * 16}px` }}>{g.path}</span></td>
-                      <td><select aria-label={`Profil de ${g.path}`} value={mine ?? ""} disabled={readOnly || assign.isPending} onChange={(e) => change(g.instance, g.path, "group", e.target.value)}>
-                        <option value="">{g.path.includes("/") ? "Hériter du groupe parent" : "Aucun : profil par défaut"}</option>
-                        {data.profiles.filter((p) => !p.is_default).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                      </select></td>
+                      <td><Select label={`Profil de ${g.path}`} hideLabel value={String(mine ?? "")} disabled={readOnly || assign.isPending}
+                        options={[["", g.path.includes("/") ? "Hériter du groupe parent" : "Aucun : profil par défaut"] as const,
+                          ...data.profiles.filter((p) => !p.is_default).map((p) => [String(p.id), p.name] as const)]}
+                        onChange={(v) => change(g.instance, g.path, "group", v)} /></td>
                       <td className={`small ${eff.from === undefined ? "warn-text" : "muted"}`}>{byId.get(eff.id)?.name}{eff.from ? ` (hérité de ${eff.from})` : eff.from === undefined ? " (par défaut)" : ""}</td>
                     </tr>
                   );
@@ -127,11 +127,9 @@ export default function Profiles() {
             {!readOnly && <form className="row-actions" onSubmit={(e) => { e.preventDefault(); if (project.path && project.profile) change(shownInstance, project.path.trim(), "project", project.profile); }}>
               <label className="search"><span className="sr-only">Chemin du projet</span>
                 <input placeholder="groupe/projet" value={project.path} onChange={(e) => setProject({ ...project, path: e.target.value })} /></label>
-              <select aria-label="Profil du projet" value={project.profile} onChange={(e) => setProject({ ...project, profile: e.target.value })}>
-                <option value="">Profil…</option>
-                {/* The default too: a project of a group with another profile can come back to the prudent one. */}
-                {data.profiles.map((p) => <option key={p.id} value={p.id}>{p.name}{p.is_default ? " (par défaut)" : ""}</option>)}
-              </select>
+              {/* The default too: a project of a group with another profile can come back to the prudent one. */}
+              <Select label="Profil du projet" hideLabel value={project.profile} onChange={(profile) => setProject({ ...project, profile })}
+                options={[["", "Choisir un profil"] as const, ...data.profiles.map((p) => [String(p.id), `${p.name}${p.is_default ? " (par défaut)" : ""}`] as const)]} />
               <button type="submit" className="secondary" disabled={!project.path || !project.profile}>Donner un profil propre</button>
             </form>}
             {assign.isError && <p className="error" role="alert">{(assign.error as Error).message}</p>}
@@ -168,7 +166,7 @@ function Editor({ profile, readOnly, onSaved }: { profile: EnvProfile | null; re
     <fieldset>
       <legend>{legend}</legend>
       <div className="status-filter" role="radiogroup" aria-label={legend}>
-        {list.map(([k, label, hint]) => <button key={k} type="button" role="radio" aria-checked={v[field] === k} aria-pressed={v[field] === k} title={hint}
+        {list.map(([k, label, hint]) => <button key={k} type="button" role="radio" aria-checked={v[field] === k} title={hint}
           onClick={() => setV({ ...v, [field]: k })}>{label}</button>)}
       </div>
     </fieldset>
@@ -184,7 +182,7 @@ function Editor({ profile, readOnly, onSaved }: { profile: EnvProfile | null; re
         <fieldset>
           <legend>Accès derrière le SSO (MPR)</legend>
           <div className="status-filter" role="radiogroup" aria-label="Accès derrière le SSO">
-            {([[true, "Oui"], [false, "Non"]] as const).map(([k, label]) => <button key={label} type="button" role="radio" aria-checked={v.sso === k} aria-pressed={v.sso === k} onClick={() => setV({ ...v, sso: k })}>{label}</button>)}
+            {([[true, "Oui"], [false, "Non"]] as const).map(([k, label]) => <button key={label} type="button" role="radio" aria-checked={v.sso === k} onClick={() => setV({ ...v, sso: k })}>{label}</button>)}
           </div>
         </fieldset>
         {choice("data", DATA, "Données traitées (CR)")}
@@ -197,7 +195,7 @@ function Editor({ profile, readOnly, onSaved }: { profile: EnvProfile | null; re
           <button type="submit" className="primary" disabled={!!missing || save.isPending}>{profile ? "Enregistrer le profil" : "Créer le profil"}</button>
           {profile && !profile.is_default && <button type="button" className="secondary" disabled={remove.isPending}
             onClick={() => confirm(`Supprimer le profil « ${profile.name} » ? Ses groupes et projets reprendront le profil de leur parent.`) && remove.mutate()}>Supprimer</button>}
-          {missing && dirty && <span className="muted small">{missing}</span>}
+          {missing && <span className="muted small">{missing}</span>}
         </div></>}
         {(save.isError || remove.isError) && <p className="error" role="alert">{((save.error ?? remove.error) as Error).message}</p>}
       </form>
@@ -205,7 +203,7 @@ function Editor({ profile, readOnly, onSaved }: { profile: EnvProfile | null; re
         <div className="cert-history">
           <h3 className="vulns-sub">Historique</h3>
           <p className="muted small">Revu le {day(profile.reviewed_at)}{profile.reviewed_by ? ` par ${profile.reviewed_by}` : ""}.</p>
-          {history.data?.length ? <ul className="plain small">{history.data.map((h, i) => (
+          {history.isLoading ? <Skeleton lines={2} label="Chargement de l'historique…" /> : history.data?.length ? <ul className="plain small">{history.data.map((h, i) => (
             <li key={i}><span className="muted">{day(h.at)} · {h.actor} ·</span> {h.action === "profile.create" ? "créé" : h.action === "profile.update" ? "modifié" : h.action}{h.after?.reason ? ` : « ${h.after.reason} »` : ""}</li>))}</ul>
             : <p className="muted small">Aucun changement enregistré.</p>}
         </div>

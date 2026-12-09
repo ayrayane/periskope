@@ -24,6 +24,7 @@ def unlinked(ctx: Context) -> Outcome | None:
 def ledger(ctx: Context) -> tuple[list[dict[str, Any]], Outcome | None]:
     if ctx.tracking is None:
         return [], Outcome.unknown("registre des vulnérabilités non lu")
+    # followed: measured, with or without findings (Context.tracking).
     if not ctx.tracking["followed"]:
         return [], Outcome.unknown("vulnérabilités du projet non mesurées : ni Dependency-Track, ni rapport GitLab")
     return ctx.tracking["ledger"], None

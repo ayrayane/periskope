@@ -12,16 +12,20 @@ import re
 import secrets
 from datetime import timedelta
 from typing import Annotated, Any
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Response
+from fastapi import Path as PathParam
 from fastapi.responses import RedirectResponse
 from periskope_core.settings import Instance, env, instances, queue, secret
+from periskope_core.versions import fixed_in, package
 from periskope_db import Viewer, runs
 from periskope_fixes import FIXES, FixError, Target, UserGitLab
 from pydantic import BaseModel, Field
+
+from periskope_api.dtrack import STATUS
 
 STATE_TTL_S = 600
 # Ties the GitLab answer to the browser that asked: a login link sent to someone else completes nothing.
@@ -35,13 +39,19 @@ def _secret_text(name: str, key: str) -> str | None:
     return path.read_text().strip() if path.exists() else None
 
 
+def enabled(slug: str) -> Instance | None:
+    """The instance, when people may act in it from Periskope with their own GitLab account."""
+    found = instances().get(slug)
+    return found if found and found.fixes and _secret_text(f"gitlab-oauth-{slug}", "client_id") else None
+
+
 def router(state: dict[str, Any], current, audit, project_row) -> APIRouter:
     Me = Annotated[Viewer, Depends(current)]
     r = APIRouter(prefix="/api/v1")
 
     def instance(slug: str) -> Instance:
-        found = instances().get(slug)
-        if found is None or not found.fixes or not _secret_text(f"gitlab-oauth-{slug}", "client_id"):
+        found = enabled(slug)
+        if found is None:
             raise HTTPException(404, "les corrections depuis Periskope ne sont pas activées pour cette instance")
         return found
 
@@ -146,14 +156,14 @@ def router(state: dict[str, Any], current, audit, project_row) -> APIRouter:
     async def list_fixes(slug: str, path: str, me: Me) -> dict:
         project = await project_row(me, slug, path)
         found = instances().get(slug)
-        enabled = bool(found and found.fixes and _secret_text(f"gitlab-oauth-{slug}", "client_id"))
+        on = enabled(slug) is not None
         results = {}
-        if enabled and project["last_run_id"]:
+        if on and project["last_run_id"]:
             results = await state["db"].fetchval("SELECT results FROM runs WHERE id = $1", project["last_run_id"]) or {}
         items = [{"check": f.check, "kind": f.kind, "label": f.label, "needs": f.needs} for f in FIXES.values()
                  if results.get(f.check, {}).get("status") == "fail" and not (f.needs in NEEDS_LICENCE and not found.enterprise)]
-        return {"enabled": enabled, "can_fix": enabled and me.can_maintain(slug, path),
-                "connected": enabled and await user_token(me, slug) is not None, "items": items}
+        return {"enabled": on, "can_fix": on and me.can_maintain(slug, path),
+                "connected": on and await user_token(me, slug) is not None, "items": items}
 
     @r.post("/projects/{slug}/{path:path}/fixes/{check}/preview")
     async def preview(slug: str, path: str, check: str, me: Me) -> dict:
@@ -187,5 +197,67 @@ def router(state: dict[str, Any], current, audit, project_row) -> APIRouter:
             except runs.AlreadyActive as e:
                 result["run"] = e.run_id
         return {"check": check, "kind": f.kind, **result}
+
+    @r.post("/projects/{slug}/{path:path}/cve/{key}/issue")
+    async def cve_issue(slug: str, path: str, key: Annotated[str, PathParam(max_length=64)], me: Me) -> dict:
+        """A confidential GitLab issue to fix one CVE in one project, opened with the person's own account, due at the correction
+        deadline, naming the update that fixes it. One per project and CVE: the next person gets the link to it."""
+        project = await project_row(me, slug, path)
+        db = state["db"]
+        known = await db.fetchrow("SELECT iid, url FROM cve_issues WHERE project_id = $1 AND key = $2", project["id"], key)
+        if known:
+            return {"iid": known["iid"], "url": known["url"], "existing": True}
+        found = await db.fetch(
+            f"SELECT f.component_name, f.component_version, f.purl, f.ghsa, f.title, f.severity, b.name AS brick, b.version AS brick_version"
+            f" FROM dt_findings f JOIN dt_projects b ON b.uuid = f.project WHERE b.project_id = $1 AND f.key = $2 AND {STATUS} = 'open'"
+            f" ORDER BY f.component_name, b.version", project["id"], key)
+        ledger = await db.fetchrow("SELECT priority, response, deadline_at FROM vuln_ledger WHERE project_id = $1 AND key = $2 AND closed_at IS NULL",
+                                   project["id"], key)
+        if not found and not ledger:
+            raise HTTPException(404, "CVE ouverte introuvable dans ce projet")
+        inst = instance(slug)
+        exploited = await db.fetchval("SELECT EXISTS (SELECT 1 FROM vuln_kev WHERE cve = $1) OR EXISTS (SELECT 1 FROM vuln_certfr WHERE cve = $1)", key)
+        ids = sorted({g for x in found for g in x["ghsa"] or []})
+        osv = {r["id"]: r["affected"] for r in await db.fetch("SELECT id, affected FROM vuln_osv WHERE id = ANY($1) AND affected IS NOT NULL", ids)}
+        lines, fixes = [], []
+        for x in found:
+            pkg, fix = package(x["purl"]), None
+            for g in x["ghsa"] or []:
+                if pkg and x["component_version"] and g in osv and (verdict := fixed_in(osv[g], *pkg, x["component_version"]))[0] == "fixed":
+                    fix = verdict[1]
+                    break
+            fixes.append(fix)
+            lines.append(f"- `{x['component_name']}` {x['component_version']} → " + (f"**{fix}**" if fix else "version corrigée inconnue")
+                         + f" (brique {x['brick']} {x['brick_version'] or ''})".rstrip())
+        lines = list(dict.fromkeys(lines))
+        title = found[0]["title"] if found else None
+        if found and len({x["component_name"] for x in found}) == 1 and fixes[0]:
+            subject = f"{key} : mettre à jour {found[0]['component_name'].split(':')[-1]} {found[0]['component_version']} → {fixes[0]}"
+        else:
+            subject = f"Corriger {key}"
+        severity = found[0]["severity"] if found else (ledger["priority"] or "")
+        base = env("PUBLIC_URL").rstrip("/")
+        lookup = env("LOOKUP_URL", "").rstrip("/")
+        body = "\n".join(filter(None, [
+            f"**{key}**{' : ' + title if title else ''}", "",
+            f"- Sévérité : {severity}" + (" · **exploitée** (KEV ou CERT-FR)" if exploited else ""),
+            f"- Échéance de correction : {ledger['deadline_at']:%d/%m/%Y}" if ledger and ledger["deadline_at"] else None,
+            "", "**À mettre à jour**" if lines else None, *lines, "",
+            f"[Fiche dans Periskope]({base}/vulnerabilites/cve/{quote(key)})" + (f" · [Vulnerability-Lookup]({lookup}/vuln/{quote(key)})" if lookup else ""),
+            "", f"_Ouverte depuis Periskope par @{me.username}. Une dépendance transitive se met à jour par celle qui l'apporte._"]))
+        gl = client(inst, await need_login(me, slug))
+        try:
+            made = await gl.call("POST", f"/projects/{project['gitlab_id']}/issues", json={
+                "title": subject[:255], "description": body, "confidential": True, "labels": "sécurité,CVE",
+                **({"due_date": ledger["deadline_at"].date().isoformat()} if ledger and ledger["deadline_at"] else {})})
+        except FixError as e:
+            raise HTTPException(e.status if e.status in (403, 404, 409) else 502, str(e)) from None
+        finally:
+            await gl.aclose()
+        # Two people at once: the first one kept; the second issue exists in GitLab and the audit says so.
+        await db.execute("INSERT INTO cve_issues (project_id, key, iid, url, created_by) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
+                         project["id"], key, made["iid"], made["web_url"], me.username)
+        await audit(me, "cve.issue", f"{slug}:{path}", after={"key": key, "iid": made["iid"], "url": made["web_url"]})
+        return {"iid": made["iid"], "url": made["web_url"], "existing": False}
 
     return r

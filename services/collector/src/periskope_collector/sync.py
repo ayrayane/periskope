@@ -29,6 +29,11 @@ def exclusion(p: dict[str, Any], excluded_namespaces: list[str]) -> str | None:
     return None
 
 
+def sonar_key(path: str, mode: str) -> str:
+    """The SonarQube project key of a GitLab project, as the instance's SonarQube names its projects (Instance.sonar_key)."""
+    return path.rsplit("/", 1)[-1] if mode == "name" else path.replace("/", "_")
+
+
 def under(ns: str, namespaces: list[str]) -> bool:
     return any(ns == e or ns.startswith(e + "/") for e in namespaces)
 
@@ -63,7 +68,7 @@ async def sync_projects(db: asyncpg.Pool, gl: GitLab, instance: Instance) -> dic
             seen.append(p["id"])
             rows.append((instance.slug, p["id"], p["path_with_namespace"], p["namespace"]["full_path"], p["namespace"]["kind"],
                          p.get("default_branch"), bool(p.get("archived")), exclusion(p, instance.excluded_namespaces),
-                         p["path_with_namespace"].replace("/", "_"), _ts(p.get("last_activity_at")),
+                         sonar_key(p["path_with_namespace"], instance.sonar_key), _ts(p.get("last_activity_at")),
                          [t.lower() for t in p.get("topics") or []]))
     async with db.acquire() as conn, conn.transaction():
         # A path now held by another GitLab project (deleted and created again, or swapped): its old row gives it up first.

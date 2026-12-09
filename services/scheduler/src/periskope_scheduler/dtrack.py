@@ -62,6 +62,10 @@ def finding_row(f: dict) -> dict:
         "severity": severity if severity in SEVERITIES else "unknown",
         "title": v.get("title") or v.get("subtitle") or (v.get("description") or "")[:160] or None,
         "component_name": ":".join(filter(None, (c.get("group"), c.get("name")))), "component_version": c.get("version"), "purl": c.get("purl"),
+        # The newest release DT's repository analysis found (Maven Central, npm… or the Nexus proxy that mirrors them).
+        "latest_version": c.get("latestVersion"),
+        # Its GitHub advisories: their OSV records say which version fixes each package line (lookup.py).
+        "ghsa": sorted({x for x in [v.get("vulnId"), *(al.get("ghsaId") for al in v.get("aliases") or [])] if str(x or "").startswith("GHSA-")}) or None,
         "vector": v.get("cvssV3Vector") or v.get("cvssV4Vector"), "kev": bool(v.get("isKev") or v.get("kev")), "epss": v.get("epssScore"),
         "state": a.get("state"), "suppressed": bool(a.get("isSuppressed")),
         "attributed_at": ms((f.get("attribution") or {}).get("attributedOn")),
@@ -164,7 +168,7 @@ async def sync(db: asyncpg.Pool, dt: httpx.AsyncClient | None = None) -> dict[st
         # Findings of the versions no longer read are dropped with the others: only what runs is kept.
         await conn.execute("DELETE FROM dt_findings")
         cols = ["project", "component", "vuln", "key", "cve", "severity", "title", "component_name", "component_version", "purl", "vector", "kev", "epss",
-                "state", "suppressed", "response", "justification", "detail", "analysed_at", "expires_on", "attributed_at", "source", "scope"]
+                "state", "suppressed", "response", "justification", "detail", "analysed_at", "expires_on", "attributed_at", "source", "scope", "latest_version", "ghsa"]
         # A component in two places of one SBOM is one finding.
         records = list({(u, r["component"], r["vuln"]): tuple([u] + [r.get(c) for c in cols[1:]]) for u, rs in findings.items() for r in rs}.values())
         await conn.copy_records_to_table("dt_findings", records=records, columns=cols)

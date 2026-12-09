@@ -1,4 +1,5 @@
 """Scope filter, run lifecycle and API rules against a real PostgreSQL (and Valkey for the API)."""
+import json
 import os
 import sys
 import uuid
@@ -47,6 +48,19 @@ async def test_scope_filter(db):
     assert await visible(db, Viewer("s4", "dan", namespaces=frozenset({("other", "team-a")}))) == []
     assert await visible(db, Viewer("s5", "eve")) == []
     assert len(await visible(db, Viewer("s6", "root", admin=True))) == 4
+
+
+async def test_workspace_manager_sees_its_instance_and_nothing_else(db):
+    await bootstrap(db, {"gl": INSTANCE, "beta": Instance(slug="beta", name="Beta", url="https://beta.test")})
+    await db.execute("INSERT INTO projects (instance, gitlab_id, path, namespace_path, namespace_kind, default_branch)"
+                     " VALUES ('beta', 9, 'team-a/app', 'team-a', 'group', 'main')")
+    every_gl = await visible(db, Viewer("s6", "root", admin=True))
+    manager = Viewer("s7", "marie", read_instances=frozenset({"gl"}))
+    rows = await db.fetch(f"SELECT instance FROM projects p WHERE {manager.where('p', 1)[0]}", *manager.where("p", 1)[1])
+    assert {r["instance"] for r in rows} == {"gl"} and len(rows) == len(every_gl) - 1   # the admin sees beta's project too
+    # Managing beta adds beta's projects to the viewer's own GitLab memberships, and only them.
+    both = Viewer("s8", "lea", namespaces=frozenset({("gl", "team-ab")}), read_instances=frozenset({"beta"}))
+    assert sorted(await visible(db, both)) == ["team-a/app", "team-ab/other"]
 
 
 async def test_run_lifecycle_and_reuse(db, tmp_path):
@@ -538,8 +552,12 @@ def test_score_drop_alert_is_posted_once(database_url, tmp_path, monkeypatch):
         return route
 
     route = asyncio.run(scenario())
-    assert route.call_count == 1
-    body = route.calls[0].request.content.decode()
+    # The session database is shared: rows other modules left (a critical CVE, a stale source, their own drops) post alerts of
+    # their own to the same webhook. Only this project's drop is under test, and it must be posted exactly once.
+    props = [(c, json.loads(c.request.content)["props"]) for c in route.calls]
+    ours = [c for c, p in props if p["kind"] == "score_drop" and p["project"] == "team-z/api"]
+    assert len(ours) == 1
+    body = ours[0].request.content.decode()
     assert "team-z/api" in body and "90" in body and "70" in body and "https://periskope.example.org/p/gl/team-z/api" in body
 
 
@@ -860,3 +878,139 @@ def test_exploitation_feeds_set_priority_and_deadline(client, database_url, monk
     assert summary["feeds"]["kev"]["rows"] == 1 and summary["feeds"]["kev"]["error"] == "JSONDecodeError"
     assert "nexus.internal" not in str(summary["feeds"])  # the internal address is never shown to users
     assert summary["feeds"]["epss"]["rows"] == 3 and summary["feeds"]["epss"]["published"].startswith("2026-11-08")
+
+
+def test_followed_means_measured(database_url):
+    """followed (Context.tracking): a report read, with or without findings; a project never read is not followed."""
+    import asyncio
+
+    from periskope_collector.analysis import tracking
+
+    async def scenario():
+        pool = await connect(database_url)
+        await bootstrap(pool, {"gl": INSTANCE})
+        followed = {}
+        # The pool's codec takes jsonb as Python values: NULL (never read), [] (read, clean), a list (read, findings).
+        for gid, findings in ((9911, None), (9912, []), (9913, [{"type": "sast", "severity": "high"}])):
+            pid = await pool.fetchval("INSERT INTO projects (instance, gitlab_id, path, namespace_path, namespace_kind, default_branch)"
+                                      " VALUES ('gl', $1, $2, 'team-f', 'group', 'main') RETURNING id", gid, f"team-f/p{gid}")
+            await pool.execute("INSERT INTO project_state (project_id, vuln_findings) VALUES ($1, $2::jsonb)", pid, findings)
+            followed[gid] = (await tracking(pool, "gl", pid))["followed"]
+        await pool.close()
+        return followed
+
+    assert list(asyncio.run(scenario()).values()) == [False, True, True]
+
+
+def test_failed_nightly_runs_are_retried_then_alerted_once(database_url, tmp_path, monkeypatch):
+    """Tonight's failures are queued again an hour after they failed; three failed attempts make one alert, no more retries."""
+    import asyncio
+
+    import httpx
+    import respx
+    from periskope_scheduler import app as scheduler
+
+    (tmp_path / "periskope-alerts").mkdir()
+    (tmp_path / "periskope-alerts" / "url").write_text("https://chat.example.org/hooks/night\n")
+    monkeypatch.setenv("PERISKOPE_SECRETS_DIR", str(tmp_path))
+
+    class Arq:
+        def __init__(self):
+            self.seen, self.jobs = set(), []
+
+        async def set(self, key, value, nx=False, ex=None):
+            if nx and key in self.seen:
+                return None
+            self.seen.add(key)
+            return True
+
+        async def delete(self, key):
+            self.seen.discard(key)
+
+        async def enqueue_job(self, name, *args, _queue_name=None, _job_id=None):
+            self.jobs.append((name, args, _job_id))
+
+    # Per project: (trigger, status, finished minutes ago) in order, the last one newest.
+    plan = {
+        "night/once": [("nightly", "failed", 120)],                        # failed 2 h ago: retried
+        "night/just-now": [("nightly", "failed", 10)],                     # failed 10 min ago: not yet
+        "night/thrice": [("nightly", "failed", 200), ("nightly", "failed", 130), ("nightly", "failed", 70)],  # given up: alerted
+        "night/manual": [("user", "failed", 120)],                         # a manual run is never retried
+        "night/recovered": [("nightly", "failed", 120), ("user", "succeeded", 60)],  # succeeded since
+    }
+
+    async def scenario():
+        pool = await connect(database_url)
+        await bootstrap(pool, {"gl": INSTANCE})
+        ids = {}
+        for n, (path, attempts) in enumerate(plan.items()):
+            pid = await pool.fetchval("INSERT INTO projects (instance, gitlab_id, path, namespace_path, namespace_kind, default_branch)"
+                                      " VALUES ('gl', $1, $2, 'night', 'group', 'main') RETURNING id", 99500 + n, path)
+            ids[path] = pid
+            for k, (trigger, status, ago) in enumerate(attempts):
+                # Created a few seconds apart, after local midnight; finished `ago` minutes back for the hour's delay.
+                await pool.execute("INSERT INTO runs (project_id, branch, trigger, status, created_at, finished_at, referential_version)"
+                                   " VALUES ($1, 'main', $2, $3, now() - make_interval(secs => $4), now() - make_interval(mins => $5), '5.0.2')",
+                                   pid, trigger, status, 10 - k, ago)
+        arq = Arq()
+        scheduler.state.update(db=pool, arq=arq)
+        await scheduler.retry_nightly()
+        with respx.mock:
+            route = respx.post("https://chat.example.org/hooks/night").mock(return_value=httpx.Response(200))
+            await scheduler.alerts()
+            await scheduler.alerts()
+        await pool.close()
+        return ids, arq.jobs, route
+
+    ids, jobs, route = asyncio.run(scenario())
+    # The session database is shared: only this test's projects are judged (see test_score_drop_alert_is_posted_once).
+    ours = set(ids.values())
+    assert [(name, args[0], args[1]) for name, args, _ in jobs if args[0] in ours] == [("analyse_project", ids["night/once"], "nightly")]
+    night = [p for p in (json.loads(c.request.content)["props"] for c in route.calls) if p["kind"] == "nightly_failed"]
+    assert len(night) == 1 and [x for x in night[0]["projects"] if x.startswith("night/")] == ["night/thrice"]
+
+
+
+def test_refused_token_is_stored_and_alerted_once(database_url, tmp_path, monkeypatch):
+    """The collector stores what GitLab answers for its token; a refusal is alerted once, again only after an accepted check."""
+    import asyncio
+
+    import httpx
+    import respx
+    from periskope_clients.gitlab import GitLab
+    from periskope_collector.worker import check_tokens
+    from periskope_scheduler import app as scheduler
+
+    (tmp_path / "periskope-alerts").mkdir()
+    (tmp_path / "periskope-alerts" / "url").write_text("https://chat.example.org/hooks/tok\n")
+    (tmp_path / "token").write_text("glpat-x\n")
+    monkeypatch.setenv("PERISKOPE_SECRETS_DIR", str(tmp_path))
+    answers = []
+
+    class Keys:
+        async def set(self, *a, **k):
+            return True
+
+    async def scenario():
+        pool = await connect(database_url)
+        await bootstrap(pool, {"gl": INSTANCE})
+        gl = GitLab("https://gitlab.test", tmp_path / "token", transport=httpx.MockTransport(lambda request: httpx.Response(answers[-1])))
+        ctx = {"instance": INSTANCE, "gl": gl, "sonar": None, "db": pool}
+        scheduler.state.update(db=pool, arq=Keys())
+        states, posted = [], []
+        with respx.mock:
+            route = respx.post("https://chat.example.org/hooks/tok").mock(return_value=httpx.Response(200))
+            # refused twice (one alert), accepted (cleared), refused again (a new alert); a GitLab error is not a refusal.
+            for status in (401, 401, 200, 403, 502):
+                answers.append(status)
+                await check_tokens(ctx)
+                states.append(await pool.fetchval("SELECT token_state FROM gitlab_instances WHERE slug = 'gl'"))
+                await scheduler.alerts()
+                posted.append(sum(json.loads(c.request.content)["props"]["kind"] == "token_refused" for c in route.calls))
+        await gl.aclose()
+        await pool.close()
+        return states, posted
+
+    states, posted = asyncio.run(scenario())
+    assert states == ["refused", "refused", "ok", "refused", "unknown"]
+    assert posted == [1, 1, 1, 2, 2]

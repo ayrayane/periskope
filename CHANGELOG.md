@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.10.0 — 2026-12-09
+
+- A workspace manager reads their workspace: the Keycloak group `<slug>.manager` makes every project of instance `<slug>` visible, and nothing of the others; it administers, launches and decides nothing (`Viewer.read_instances`, `/me` › `manages`). Needs a group membership mapper on the client, which the chart cannot declare (README, `docs/prerequis.md` § 10).
+- The Keycloak client declares its five roles: `viewer`, `maintainer`, `auditor`, `cert`, `admin` (declared, granted to no one).
+- A failed nightly analysis is queued again an hour after it failed, up to `scheduler.nightlyTries` attempts (3); past that it stays failed and one alert per instance and night names the projects. Runs left active by a killed collector are failed at each pass, not only at the catch-up. The administration and `periskope_nightly_failed_projects` show them.
+- Tokens are checked, not merely mounted: the collector asks GitLab (`/user`) and SonarQube (`authentication/validate`) at start and at each sync; a refused token shows in the administration, is alerted once (again only after an accepted check) and sets `periskope_token_refused`; GitLab down is « non vérifié », never « refusé » (migration 0019).
+- `sonarKey` per instance: `path` (default, `group/project` → `group_project`) or `name` (the repository name).
+- `postgres.enabled: false`: the chart renders no CloudNativePG object and reads the database from the Secret `periskope-db-app`, key `uri`.
+- `image.pullPolicy` (empty by default: no line, Kubernetes' default).
+- The frontend image runs one nginx worker (`auto` counted the host's CPUs).
+- « Followed » is written down once: the project's vulnerabilities are measured, with or without findings (unchanged).
+- Docs: SBOM to `/api/v1/bom`, VEX to `/api/v1/vex` (a VEX on `/bom` replaces the SBOM), with a VEX example; the external database contract; the SonarQube key.
+- The score-drop alert test counts only its own alert (the session database is shared).
+- Vulnérabilités: the list comes first, the synthesis (coverage, severities, deadlines) after it.
+- Priority reads P1–P4 (« P1 · Critique »), an outlined rank with no severity colour, so the two scales are no longer read as one.
+- One title size on every page; in « À arbitrer » one button family (« Décider » is the primary pill); a greyed button says why (Cadrage: the reason; Profils: « Aucun changement »).
+- Dead CSS removed (unused classes and pastel tokens, a header rule the current look overrode, a duplicated breakpoint); a running badge keeps its accent outline.
+- Vulnérabilités › « Gains rapides »: each dependency version that carries open CVEs in what runs, the smallest version that fixes them all and how many it removes, exploited and critical first (`GET /dt/quickwins`). The fixed versions come from Vulnerability-Lookup (`vulnFeeds.lookupUrl`, CIRCL's or the organisation's own instance): the OSV record of each GitHub advisory DT names, read after each DT synchronisation and kept a week; without one, the latest release DT knows, marked unverified (migration 0018).
+- Each CVE links to its Vulnerability-Lookup page instead of the NVD's when `vulnFeeds.lookupUrl` is set.
+- « Créer l'issue » on a CVE's sheet, per project: a confidential GitLab issue opened with the person's own GitLab account (« Corriger dans GitLab » login), due at the correction deadline, naming the update that fixes it; one per project and CVE, its link shown to everyone who sees the project (`POST /projects/{instance}/{path}/cve/{key}/issue`, audit `cve.issue`).
+- The CVE sheet's last two cards stay side by side, the history (five columns) on the wider side.
+- Light or dark from the header (« Mode sombre / Mode clair »), kept in the browser; without a pick the system's, followed live; set before the first paint (`theme.js`), and prints are always light.
+- Interface review: errors shown where a page waited forever (report, Mesure/Analyse, vulnerabilities, administration); buttons disabled while sending; tables no longer cut dates and words mid-way; one sort arrow; « Basse » in yellow, apart from « Moyenne »; dark contrasts fixed (critical severity, heat map, placeholders, field borders, cards outlined); the « À arbitrer » count no longer paints the group tree's counts red; radio choices no longer announce two roles; one wording per action (« Prolonger de 90 jours », « Valider » primary after « Refuser »); « Dependency-Track » spelled out, « Non classés » everywhere.
+- Every dropdown is the same pill and list (`Select`): profiles, decision target; an open list is no longer cut by its table.
+
 ## 1.9.0 — 2026-12-09
 
 - Argo CD on one cluster: an application without `periskope.io/environment` takes its environment from its destination namespace, matched against `argocd.environments` (shell patterns, e.g. `prod: ["*-prod"]`).

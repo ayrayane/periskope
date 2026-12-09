@@ -8,6 +8,7 @@ instances: []
 #    spaceDormant: false           # true: idle projects re-analysed weekly (7 days) or monthly (6 months), not nightly
 #    sonarUrl: https://sonar.example.com
 #    sonarTokenSecret: sonar-token-gl-prod  # key "token": a user token able to browse the projects
+#    sonarKey: path                # SonarQube project key: path (group/project → group_project) or name (project)
 #    trackedNamespaces: [platform]   # ["*"]: every top-level group, a root group created later joins on its own
 #    excludedNamespaces: [platform/sandbox]
 #    # Without Crossplane: existing Secrets holding key "token" (read_api + read_repository, admin-wide read).
@@ -25,6 +26,9 @@ image:
   valkey: docker.io/valkey/valkey:8.0-alpine
   postgres: ghcr.io/cloudnative-pg/postgresql:16
   pullSecret: ""                  # also used for valkey and postgres
+  # Empty: no imagePullPolicy, Kubernetes' default (IfNotPresent for a versioned tag): right for immutable tags. Always when
+  # a tag is republished (a node could otherwise run a cached image that no longer matches it); Never for preloaded nodes.
+  pullPolicy: ""
 
 host: periskope.example.com
 podLabels: {}                     # extra labels on every pod (team, cost centre, the label a NetworkPolicy lets out to GitLab); "" drops one a shared file set
@@ -42,6 +46,9 @@ vulnFeeds:
   # CERT-FR alerts (active exploitation) as an internal mirror gathers them: a JSON list of CERT-FR documents (reference, title,
   # cves, revisions), or {"items": [...]}. A CVE in an alert counts as exploited, like KEV.
   certfrUrl: ""
+  # Vulnerability-Lookup (CIRCL), the organisation's own instance or https://vulnerability.circl.lu: the OSV records of the GitHub
+  # advisories DT names give the version that fixes each CVE (« Gains rapides »), and each CVE links to its page there.
+  lookupUrl: ""
   proxy: ""                        # e.g. http://proxy.internal:3128, used for these feeds only
   # A URL may hold {date} (YYYY-MM-DD, UTC): the most recent of the last 7 days is read, e.g. a daily archive in Nexus.
 # Prometheus Operator resources: a ServiceMonitor (scheduler), a PodMonitor (collectors) and the spec's alert rules.
@@ -135,6 +142,10 @@ keda:
   namespace: keda
 
 postgres:
+  # false: the chart renders no CloudNativePG object and the database is yours (a Cluster in the tenant's repository, a managed
+  # PostgreSQL); it still reads its URI from the Secret periskope-db-app, key uri (what CloudNativePG writes for a Cluster named
+  # periskope-db), which you then provide. The migration job and every service use that URI.
+  enabled: true
   instances: 2
   storage: 20Gi
   backup:
@@ -150,6 +161,9 @@ collector:
   concurrency: 20
   resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 1Gi } }
 scheduler:
+  # A failed nightly analysis is queued again an hour later, up to this many attempts in all; then it stays failed and one alert
+  # per instance and night names the projects. Raise it for an instance whose collector restarts often, lower it to alert sooner.
+  nightlyTries: 3
   resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 256Mi } }
 timezone: Europe/Paris
 

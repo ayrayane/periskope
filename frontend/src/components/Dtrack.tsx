@@ -1,7 +1,7 @@
-// Dependency-Track views: delivered versions (and two side by side), exceptions and VEX, a project's bricks.
+// Dependency-Track views: delivered versions (and two side by side), quick wins, exceptions and VEX, a project's bricks.
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, DtBrick, DtCompare, DtException, DtFinding, DtTree, DtVersion } from "../api";
+import { api, DtBrick, DtCompare, DtException, DtFinding, DtQuickWin, DtTree, DtVersion } from "../api";
 import { Skeleton } from "./status";
 import { Response, SevTag } from "./Vulns";
 
@@ -129,7 +129,7 @@ export function Bricks({ rows, first = "Brique" }: { rows: BrickRow[]; first?: s
             <td>{b.version ?? "—"}</td>
             <td>{b.sbom ? "oui" : <span className="badge tone-fail">aucun SBOM</span>}{b.by_tag && <span className="badge tone-warn" title="Déployée par tag : l'image peut changer sans changer de version">par tag</span>}</td>
             <td className="num">{b.components ?? "—"}</td>
-            <td className="num">{b.no_purl ? <span className="badge tone-warn" title="Sans purl, DT ne rapproche ce composant d'aucune CVE">{b.no_purl}</span> : b.components == null ? "—" : 0}</td>
+            <td className="num">{b.no_purl ? <span className="badge tone-warn" title="Sans purl, Dependency-Track ne rapproche ce composant d'aucune CVE">{b.no_purl}</span> : b.components == null ? "—" : 0}</td>
           </tr>
         ))}
       </tbody>
@@ -156,6 +156,51 @@ const JUSTIFICATION: Record<string, string> = {
 };
 
 /** Accepted exceptions with their end (lapsed ones first, in red), and the CVEs declared not concerned with their justification. */
+const SEV_ORDER = ["critical", "high", "medium", "low", "info", "unknown"];
+
+/** Quick wins: the updates that remove the most open CVEs from what runs, exploited and critical first. */
+export function QuickWins({ qs }: { qs: URLSearchParams }) {
+  const q = useQuery({ queryKey: ["dt-quickwins", qs.toString()], queryFn: () => api<DtQuickWin[]>(`/dt/quickwins?${qs}`) });
+  if (q.isError) return <p className="error" role="alert">{(q.error as Error).message}</p>;
+  if (!q.data) return <Skeleton lines={6} label="Chargement des gains rapides…" />;
+  const wins = q.data;
+  return (
+    <section className="card" aria-labelledby="qw-title">
+      <h2 id="qw-title">Gains rapides</h2>
+      <p className="card-sub">Chaque ligne est une version de dépendance qui porte des CVE ouvertes dans ce qui tourne, et la plus petite version qui les corrige toutes (avis de sécurité lus dans Vulnerability-Lookup). Une dépendance transitive se met à jour par celle qui l'apporte.</p>
+      {wins.length === 0 ? <p className="muted">Aucune CVE ouverte sur une dépendance.</p> : (
+        <table aria-labelledby="qw-title" className="vuln-table">
+          <thead><tr><th scope="col">Dépendance</th><th scope="col">Mise à jour</th><th scope="col">CVE retirées</th><th scope="col">Projets</th></tr></thead>
+          <tbody>
+            {wins.map((w) => {
+              const [group, name] = w.component.includes(":") ? [w.component.slice(0, w.component.lastIndexOf(":")), w.component.slice(w.component.lastIndexOf(":") + 1)] : ["", w.component];
+              const keys = [...w.keys].sort((a, b) => Number(b.exploited) - Number(a.exploited) || SEV_ORDER.indexOf(a.severity) - SEV_ORDER.indexOf(b.severity));
+              return (
+                <tr key={`${w.component}@${w.version}`}>
+                  <td><strong>{name}</strong>{group && <span className="muted small vuln-title">{group}</span>}</td>
+                  <td>{w.target ? <>{w.version} → <strong>{w.target}</strong><span className="muted small vuln-title">
+                      corrige {w.fixed === w.cves ? (w.cves > 1 ? `les ${w.cves} CVE` : "la CVE") : `${w.fixed} des ${w.cves} CVE`}{w.no_fix > 0 ? `, ${w.no_fix} sans correctif publié` : ""}
+                      {w.latest && w.latest !== w.target ? ` · dernière : ${w.latest}` : ""}</span></>
+                    : w.latest && w.latest !== w.version ? <>{w.version} → <strong>{w.latest}</strong><span className="muted small vuln-title">dernière version connue, correctif non vérifié</span></>
+                    : <>{w.version}<span className="muted small vuln-title">{w.no_fix > 0 ? "aucun correctif publié" : "aucune version corrigée connue"}</span></>}</td>
+                  <td>
+                    <strong>{w.cves}</strong> {w.exploited > 0 && <span className="badge tone-fail">dont {w.exploited} exploitée{w.exploited > 1 ? "s" : ""}</span>}
+                    <span className="vuln-title small qw-keys">{keys.slice(0, 5).map((k) => <span key={k.key}><Link to={`/vulnerabilites/cve/${encodeURIComponent(k.key)}`} className="vuln-key vuln-id"
+                      title={k.fixed_in ? `corrigée en ${k.fixed_in}` : k.fix === "no_fix" ? "aucun correctif publié" : undefined}>{k.key}</Link> <SevTag s={k.severity} /> </span>)}
+                      {keys.length > 5 && <span className="muted">et {keys.length - 5} autre{keys.length > 6 ? "s" : ""}</span>}</span>
+                  </td>
+                  <td className="small">{w.projects.slice(0, 3).map((p, i) => <span key={i}>{i > 0 && ", "}{p.path ? <Link to={`/p/${p.instance}/${p.path}?vue=vulnerabilites`} title={p.path}>{p.path.split("/").at(-1)}</Link> : p.brick}</span>)}
+                    {w.projects.length > 3 && <span className="muted"> et {w.projects.length - 3} autre{w.projects.length > 4 ? "s" : ""}</span>}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
 export function Exceptions({ qs }: { qs: URLSearchParams }) {
   const q = useQuery({ queryKey: ["dt-exceptions", qs.toString()], queryFn: () => api<{ exceptions: DtException[]; not_concerned: DtException[] }>(`/dt/exceptions?${qs}`) });
   if (q.isError) return <p className="error" role="alert">{(q.error as Error).message}</p>;
@@ -167,7 +212,7 @@ export function Exceptions({ qs }: { qs: URLSearchParams }) {
     <div className="vulns-split">
       <section className="card" aria-labelledby="exc-title">
         <h2 id="exc-title">{exceptions.length} exception{exceptions.length > 1 ? "s" : ""} {expired > 0 && <span className="badge tone-fail">{expired} expirée{expired > 1 ? "s" : ""}</span>}</h2>
-        <p className="card-sub">Risques acceptés par le référent et le RSSI (fichier VEX du dépôt, envoyé à DT), 90 jours au plus sans échéance écrite</p>
+        <p className="card-sub">Risques acceptés par le référent et le RSSI (fichier VEX du dépôt, envoyé à Dependency-Track), 90 jours au plus sans échéance écrite</p>
         {exceptions.length === 0 ? <p className="muted">Aucune exception.</p> : (
           <table aria-labelledby="exc-title" className="vuln-table">
             <thead><tr><th scope="col">CVE</th><th scope="col">Brique</th><th scope="col">Échéance</th><th scope="col">Motif</th></tr></thead>

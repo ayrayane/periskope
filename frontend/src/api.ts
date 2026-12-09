@@ -107,9 +107,16 @@ export interface DtPlace { tree_uuid: string; tree: string; env: string | null; 
   state: string | null; analysis_response: string | null; justification: string | null; detail: string | null; analysed_at: string | null; expires_on: string | null; attributed_at: string | null;
   status: "open" | "not_concerned" | "exception" | "resolved"; response: Response }
 export interface CveSheet { key: string; places: DtPlace[]; fixed_in: { tree: string; env: string | null; tree_active: boolean; brick: string; version: string | null; active: boolean }[];
-  ledger: { instance: string; path: string; opened_at: string; closed_at: string | null; priority: string | null; response: Response | null; deadline_at: string | null }[] }
+  ledger: { instance: string; path: string; opened_at: string; closed_at: string | null; priority: string | null; response: Response | null; deadline_at: string | null }[];
+  // GitLab issues opened from Periskope to fix it, and the instances where one can be opened with one's own GitLab account.
+  issues?: { instance: string; path: string; iid: number; url: string }[]; issue_instances?: string[] }
 export interface DtException { key: string; title: string | null; severity: keyof Vulns; kind: "exception" | "not_concerned"; state: string | null; justification: string | null; response: string | null;
   detail: string | null; analysed_at: string | null; expires_on: string | null; expired: boolean | null; brick: string; version: string | null; tree: string; instance: string | null; path: string | null }
+/** One update with its gain: a component version carrying open CVEs in what runs, the version that fixes them, the latest release DT knows. */
+export interface DtQuickWin { component: string; version: string | null; latest: string | null; cves: number; exploited: number; critical: number; high: number;
+  // The first version that fixes every CVE whose fix is known (Vulnerability-Lookup), how many it fixes, and how many have no fix yet.
+  target: string | null; fixed: number; no_fix: number;
+  keys: { key: string; severity: keyof Vulns; exploited: boolean; fix: "fixed" | "no_fix" | "unknown"; fixed_in: string | null }[]; projects: { instance: string | null; path: string | null; brick: string }[] }
 type DtBrickRef = { uuid: string; name: string; version: string | null; components: number | null; no_purl: number | null; tree: string; instance: string | null; path: string | null };
 /** What Dependency-Track says needs doing in the scope (null fields when DT is not configured). */
 export interface DtWork { configured: boolean; synced_at?: string | null; no_sbom?: DtBrickRef[]; by_tag?: DtBrickRef[]; no_purl?: DtBrickRef[]; expired_exceptions?: number; stale_sources?: { name: string; completed_at: string | null; via: string }[] }
@@ -259,6 +266,10 @@ export interface Me {
   cert?: boolean;
   // Instances whose GitLab rights are still being read. An API older than this page does not send it.
   pending?: string[];
+  // Instances whose workspace this person manages (Keycloak group <slug>.manager): every project there is visible.
+  manages?: string[];
+  // The organisation's Vulnerability-Lookup, where each CVE links; null: the NVD.
+  lookup_url?: string | null;
 }
 /** Who is signed in, asked the same way everywhere so that the pages share one answer. */
 export const meQuery = { queryKey: ["me"], queryFn: () => api<Me>("/me"), staleTime: 60_000 };

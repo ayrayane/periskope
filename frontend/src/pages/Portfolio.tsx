@@ -186,8 +186,8 @@ export default function Portfolio() {
     [s.analysed - s.foundation_ok, "Socle niveau 1 incomplet", "Projets où une pratique de base manque encore : à traiter en premier", tabUrl("inventaire", { foundation_missing: "true" })],
     [s.declining, "En recul sur 30 jours", "Projets dont le score a baissé depuis un mois", tabUrl("inventaire", { trend: "down" })],
     [s.unmeasured, "Non mesurés", "Projets jamais analysés ou dont la dernière analyse a échoué : leur maturité est inconnue", tabUrl("inventaire", { unmeasured: "true" })],
-    [dt?.no_purl?.length ?? 0, "Composants sans purl", "Briques dont des composants n'ont pas de purl : DT ne les rapproche d'aucune CVE (souvent internes, à vérifier)", "/vulnerabilites?vue=versions"],
-    [env ? 0 : s.envs.none, "Sans environnement", "Projets sans topic prod, test ou dev : l'ajouter dans GitLab pour les classer", tabUrl("inventaire", { env: "none" })],
+    [dt?.no_purl?.length ?? 0, "Composants sans purl", "Briques dont des composants n'ont pas de purl : Dependency-Track ne les rapproche d'aucune CVE (souvent internes, à vérifier)", "/vulnerabilites?vue=versions"],
+    [env ? 0 : s.envs.none, "Non classés", "Projets sans topic prod, test ou dev : l'ajouter dans GitLab pour les classer", tabUrl("inventaire", { env: "none" })],
   ] as [number, string, string, string][]).filter(([n]) => n > 0);
   const analyse = nothing || (s && (
     <div className="dash analyse">
@@ -319,6 +319,7 @@ export default function Portfolio() {
         <EnvFilter counts={s?.envs} />
       </div>
       <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
+        {summary.isError && tab !== "inventaire" && <p className="error" role="alert">{(summary.error as Error).message}</p>}
         {tab === "mesure" ? mesure : tab === "analyse" ? analyse : inventaire}
       </div>
     </section>
