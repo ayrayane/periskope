@@ -405,10 +405,10 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
   if (p === "/checks") return CHECKS.map((c) => ({ ...c, scope: null }));
   if (p === "/activities") return { version: "5.0.2", items: ACTIVITIES };
   if (p === "/groups") {
-    const g: Record<string, { instance: string; path: string; projects: number; analysed: number; score_sum: number }> = {};
+    const g: Record<string, { instance: string; path: string; projects: number; measured: number; score_sum: number }> = {};
     for (const x of PROJECTS) {
-      const e = (g[`${x.instance} ${x.namespace_path}`] ||= { instance: x.instance, path: x.namespace_path, projects: 0, analysed: 0, score_sum: 0 });
-      e.projects++; if (x.score != null) { e.analysed++; e.score_sum += x.score; }
+      const e = (g[`${x.instance} ${x.namespace_path}`] ||= { instance: x.instance, path: x.namespace_path, projects: 0, measured: 0, score_sum: 0 });
+      e.projects++; if (x.score != null && !x.last_error) { e.measured++; e.score_sum += x.score; }
     }
     return Object.values(g);
   }
@@ -444,7 +444,7 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
     }).filter((g) => g.missing).sort((a, b) => b.missing - a.missing || a.level - b.level);
     return {
       envs: { prod: count("prod"), test: count("test"), dev: count("dev"), none: all.filter((x) => !x.topics.length).length, total: all.length },
-      total: items.length, analysed: sc.length, score: avg(sc.map((x) => x.score!)), coverage: avg(sc.map((x) => x.coverage!)),
+      total: items.length, analysed: sc.length, measured: sc.filter((x) => !x.last_error).length, score: avg(sc.map((x) => x.score!)), coverage: avg(sc.map((x) => x.coverage!)),
       below_target: sc.filter((x) => x.score! < 100).length, failed: items.filter((x) => x.last_error).length, never: items.length - sc.length,
       high: sc.filter((x) => x.score! >= 75).length, mid: sc.filter((x) => x.score! >= 50 && x.score! < 75).length, low: sc.filter((x) => x.score! < 50).length,
       dimensions: Object.fromEntries(dims.map((d) => [d, avg(sc.map((x) => x.by_dimension![d]).filter((v): v is number => v != null)) ?? 0])),
@@ -456,7 +456,7 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
       sources: [{ name: "EPSS", completed_at: iso(Date.now()), error: null, via: "periskope" }, { name: "KEV", completed_at: iso(Date.now()), error: null, via: "periskope" },
         { name: "GITHUB", completed_at: iso(Date.now() - 3600_000), error: null, via: "dependency-track" }, { name: "NVD", completed_at: iso(Date.now() - 4 * DAY), error: null, via: "dependency-track" },
         { name: "OSV", completed_at: iso(Date.now() - 5 * 3600_000), error: null, via: "dependency-track" }],
-      foundation_ok: items.filter(foundation).length, unmeasured: items.filter((x) => x.score == null || x.last_error).length,
+      foundation_ok: items.filter(foundation).length, foundation_missing: sc.filter((x) => !foundation(x)).length, unmeasured: items.filter((x) => x.score == null || x.last_error).length,
       improving: items.filter((x) => trendOf(x) === "up").length, declining: items.filter((x) => trendOf(x) === "down").length,
       compared: items.filter((x) => trendOf(x) != null).length,
       practices: sc.length ? { projects: sc.length, ...Object.fromEntries((["done", "partial", "missing", "unknown", "counted"] as const).map((k) => [k, avg(sc.map((x) => practices(x)![k]))])) } : null,
@@ -504,7 +504,7 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
     return {
       months: Array.from({ length: 11 }, (_, k) => ({ month: `2026-${String(k + 1).padStart(2, "0")}-01`, score: Math.max(3, now - (10 - k) * 2.1 + Math.sin(k * 1.7) * 2.5), projects: sc.length })),
       declining: sc.filter((x) => before(x) != null && x.score! < before(x)! - Number(q.get("drop") ?? 5)).sort((a, b) => a.score! - before(a)! - (b.score! - before(b)!)).slice(0, 10)
-        .map((x) => ({ instance: x.instance, path: x.path, score: x.score, before: before(x), since: iso(NOW - 30 * DAY) })),
+        .map((x) => ({ instance: x.instance, path: x.path, score: x.score, before: before(x), since: iso(NOW - 30 * DAY), comparable: true })),
     };
   }
   if (p === "/groups/heatmap") {
@@ -527,7 +527,7 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
     if (runMatch[2] === "/diff") {
       const prev = proj.history[proj.history.indexOf(run) - 1] ?? run;
       const pick = (h: typeof run) => ({ id: h.id, branch: h.branch, commit_sha: h.commit_sha, finished_at: h.finished_at, score: h.score, coverage: h.coverage });
-      return { before: pick(prev), after: pick(run), gained: [], lost: [], changed: [] };
+      return { before: pick(prev), after: pick(run), comparable: true, gained: [], lost: [], changed: [] };
     }
     return { ...run, instance: proj.instance, path: proj.path, default_branch: "main", results: proj.results };
   }

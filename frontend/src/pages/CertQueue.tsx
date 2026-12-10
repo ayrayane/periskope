@@ -99,7 +99,7 @@ export default function CertQueue() {
                     const [, label, tone] = KINDS.find(([k]) => k === r.kind)!;
                     return (
                       <tr key={r.id} className={selected.has(r.id) ? "selected" : undefined}>
-                        {acts && <td>{r.decision && <input type="checkbox" checked={selected.has(r.id)} onChange={() => toggle(r.id)} aria-label={`Sélectionner ${r.key}`} />}</td>}
+                        {acts && <td>{r.decision && <label className="cell-check"><input type="checkbox" checked={selected.has(r.id)} onChange={() => toggle(r.id)} aria-label={`Sélectionner ${r.key}`} /></label>}</td>}
                         <td><Link to={sheet(r.key)} className="vuln-id">{r.key}</Link>{r.what && <span className="muted small vuln-title">{r.what}</span>}</td>
                         <td><span className={`badge ${tone}`}>{label}</span><span className="small vuln-title">{r.reason}</span></td>
                         <td className="small">{r.projects}</td>

@@ -1,4 +1,5 @@
 """The 74 retained checks, from the spec tables "Les preuves retenues"."""
+import hashlib
 import json
 from importlib.resources import files
 
@@ -82,6 +83,10 @@ CHECKS: tuple[Check, ...] = (
     Check('ci.reproducible_build', 'Version livrée reconstruite à l\'identique par un tiers', 'Projet sécurité du groupe', 'Reproducible build of delivered versions', 4, Kind.PROOF),
     Check('deploy.same_digest', 'Le digest en prod a d\'abord tourné en test', 'Argo CD', 'Same artifact for environments', 4, Kind.PROOF),
 )
+
+# What a score is computed from: each check, the practice it proves and how. A run records it, so a trend or a diff can tell two scores
+# computed on different catalogues (54 checks before 1.10.0, 74 after) from a real change. Titles and wording do not count.
+CATALOG_VERSION = hashlib.sha256(json.dumps(sorted((c.id, c.activity, c.level, str(c.kind)) for c in CHECKS)).encode()).hexdigest()[:12]
 
 # How to fix each check: steps, an optional snippet and official docs. Served with the catalogue, never stored with runs.
 FIXES: dict[str, dict] = json.loads(files("periskope_core").joinpath("data/fixes.json").read_text())

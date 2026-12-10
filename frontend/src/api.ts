@@ -43,7 +43,8 @@ export async function download(path: string): Promise<void> {
 
 export interface Trend {
   months: { month: string; score: number; projects: number }[];
-  declining: { instance: string; path: string; score: number; before: number; since: string }[];
+  // comparable: both scores computed on the same check catalogue.
+  declining: { instance: string; path: string; score: number; before: number; since: string; comparable: boolean }[];
 }
 export interface Heatmap { dimensions: string[]; rows: { key: string; projects: number; cells: Record<string, number> }[] }
 
@@ -54,7 +55,8 @@ export type CheckStatus = "pass" | "fail" | "unknown" | "not_applicable";
 export type ActivityStatus = "implemented" | "partial" | "not_implemented" | "unknown" | "not_applicable" | "out_of_scope";
 
 export interface Instance { slug: string; name: string; url: string; enterprise: boolean; last_sync_at: string | null }
-export interface Group { instance: string; path: string; projects: number; analysed: number; score_sum: number }
+/** measured: projects whose last analysis succeeded; score_sum adds up their scores only. */
+export interface Group { instance: string; path: string; projects: number; measured: number; score_sum: number }
 
 export interface Vulns { critical: number; high: number; medium: number; low: number; info: number; unknown: number }
 
@@ -77,7 +79,7 @@ export interface Practices { done: number; partial: number; missing: number; unk
 /** Whether a project's vulnerability count can be trusted: it reports some, it publishes an SBOM and has none, it has no SBOM (zero means nothing), or it is not measured. */
 export type VulnCoverage = "reporting" | "clean" | "blind" | "unmeasured";
 
-export interface Summary { total: number; analysed: number; score: number | null; coverage: number | null; below_target: number; failed: number; never: number; high: number; mid: number; low: number; dimensions: Record<string, number>;
+export interface Summary { total: number; analysed: number; measured: number; foundation_missing: number; score: number | null; coverage: number | null; below_target: number; failed: number; never: number; high: number; mid: number; low: number; dimensions: Record<string, number>;
   gaps: { activity: string; level: number; dimension: string; missing: number; measured: number }[];
   lowest: { instance: string; path: string; score: number; coverage: number; last_success_at: string | null }[];
   // Projects with every level-1 practice in place; compared with their score 30 days ago (compared: those with such a history); never analysed or last analysis failed.
@@ -232,6 +234,7 @@ interface DiffRow {
 export interface Diff {
   before: Pick<Run, "id" | "branch" | "commit_sha" | "finished_at" | "score" | "coverage">;
   after: Pick<Run, "id" | "branch" | "commit_sha" | "finished_at" | "score" | "coverage">;
+  comparable: boolean;
   gained: DiffRow[];
   lost: DiffRow[];
   changed: DiffRow[];

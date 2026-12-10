@@ -91,6 +91,8 @@ identity:
 
 A project's environment is the GitLab topic it carries: `prod`, `test` or `dev` (any case; Settings › General › Topics). The dashboard, the Vulnerabilities tab, the report and the CSV exports filter on it (`?env=prod|test|dev|none`); a project with several of these topics counts in each, one with none is « Non classé ». Topics are read at each synchronisation.
 
+A project is **measured** when its last analysis succeeded; « Non mesurés » are the others (never analysed, or last analysis failed: their old score is kept on the project page, but left out of the averages). The CSV export holds what the list shows: same scope, same filters (`q`, `failed`, `unmeasured`, …). An unknown query parameter is refused (422). The OpenAPI schema is served only with `api.docs: true` (`/api/v1/openapi.json`, `/api/v1/docs`).
+
 ## Vulnerability priority (KEV and EPSS)
 
 Each open CVE gets a priority (shown) and an SSVC response, which sets its correction deadline (Immédiat 7 days, Hors cycle 30,

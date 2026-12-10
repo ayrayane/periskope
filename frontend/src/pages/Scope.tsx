@@ -76,16 +76,16 @@ export function ScopeEditor({ where, canEdit }: { where: Where; canEdit: boolean
       {visible.length > 0 && <div className="table-scroll"><table aria-label="Preuves et activités">
         <thead>
           <tr>
-            {canEdit && <th scope="col"><input type="checkbox" aria-label="Tout sélectionner" checked={allSelected}
-              onChange={(e) => setSelected(e.target.checked ? new Set(visible.map(k)) : new Set())} /></th>}
+            {canEdit && <th scope="col"><label className="cell-check"><input type="checkbox" aria-label="Tout sélectionner" checked={allSelected}
+              onChange={(e) => setSelected(e.target.checked ? new Set(visible.map(k)) : new Set())} /></label></th>}
             <th scope="col">Cible</th><th scope="col">Décision</th><th scope="col">Motif</th><th scope="col">Origine</th>
           </tr>
         </thead>
         <tbody>
           {visible.map((r) => (
             <tr key={k(r)}>
-              {canEdit && <td><input type="checkbox" aria-label={`Sélectionner ${r.target_id}`} checked={selected.has(k(r))}
-                onChange={(e) => { const s = new Set(selected); if (e.target.checked) s.add(k(r)); else s.delete(k(r)); setSelected(s); }} /></td>}
+              {canEdit && <td><label className="cell-check"><input type="checkbox" aria-label={`Sélectionner ${r.target_id}`} checked={selected.has(k(r))}
+                onChange={(e) => { const s = new Set(selected); if (e.target.checked) s.add(k(r)); else s.delete(k(r)); setSelected(s); }} /></label></td>}
               <td>
                 {r.target === "check" ? <>{titles[r.target_id]}<br /><span className="mono small muted">{r.target_id}</span></> : <span title={r.target_id}>{practice(r.target_id)}</span>}
                 <span className="muted small"> · {r.target === "check" ? "preuve" : "activité"}</span>

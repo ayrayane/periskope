@@ -5,6 +5,7 @@ from datetime import UTC, datetime, time, timedelta, tzinfo
 from typing import Any
 
 import asyncpg
+from periskope_core.catalog import CATALOG_VERSION
 from periskope_core.referential import REFERENTIAL_VERSION
 
 EVIDENCE_DAYS = 14
@@ -64,8 +65,8 @@ async def succeed(
     async with db.acquire() as conn, conn.transaction():
         run = await conn.fetchrow(
             "UPDATE runs SET status = 'succeeded', finished_at = now(), commit_sha = $2, results = $3, score = $4, coverage = $5,"
-            " by_dimension = $6, reused_from = $7, gitlab_calls = $8 WHERE id = $1 AND status = 'running' RETURNING project_id, branch",
-            run_id, commit_sha, results, score, coverage, by_dimension, reused_from, gitlab_calls,
+            " by_dimension = $6, reused_from = $7, gitlab_calls = $8, catalog_version = $9 WHERE id = $1 AND status = 'running' RETURNING project_id, branch",
+            run_id, commit_sha, results, score, coverage, by_dimension, reused_from, gitlab_calls, CATALOG_VERSION,
         )
         if run is None:
             return  # cancelled meanwhile: a run is never rewritten

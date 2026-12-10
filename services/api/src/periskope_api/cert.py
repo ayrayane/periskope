@@ -11,7 +11,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path
 from periskope_db import Viewer, decisions, environment, vulns
 from periskope_db import settings as hot
 from periskope_db.vulns import EPSS, EXPLOITED, EXPOSED, FINDINGS, KEV, RESPONSES, SEVERITY, applies, rules
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 # A profile untouched this long is flagged « à revoir »: infrastructure moves.
 REVIEW_DAYS = 365
@@ -38,14 +38,21 @@ class Assignment(BaseModel):
     path: str = Field(min_length=1, max_length=500)
     kind: Literal["group", "project"]
     # None: no profile of its own (inherits, or the prudent default).
-    profile_id: int | None
+    profile_id: int | None = Field(gt=0, le=2**63 - 1)
     reason: str | None = Field(None, max_length=500)
 
 
 class Preview(BaseModel):
-    id: int | None = None
+    """Either an edited profile (`id` and `values`) or an assignment, never both, never neither."""
+    id: int | None = Field(None, gt=0, le=2**63 - 1)
     values: ProfileBody | None = None
     assignment: Assignment | None = None
+
+    @model_validator(mode="after")
+    def one_change(self) -> "Preview":
+        if (self.id is None) != (self.values is None) or (self.values is None) == (self.assignment is None):
+            raise ValueError("attendu : {id, values} ou {assignment}")
+        return self
 
 
 class DecisionBody(BaseModel):
@@ -207,10 +214,12 @@ def router(state: dict[str, Any], current, audit, scoped) -> APIRouter:
     @r.post("/profiles/preview")
     async def preview(body: Preview, me: Cyber) -> dict:
         """Before saving: how many findings would see their environmental severity go down or up, and in how many projects."""
+        target = body.id or (body.assignment.profile_id if body.assignment else None)
+        # A profile deleted since the page was opened: say so, the interface then applies nothing.
+        if target is not None and not await state["db"].fetchval("SELECT EXISTS (SELECT 1 FROM env_profiles WHERE id = $1)", target):
+            raise HTTPException(404, "profil introuvable")
         changed = None
         if body.values is not None:
-            if body.id is None:
-                return {"lower": 0, "higher": 0, "projects": 0}
             v = body.values
             changed = {body.id: environment.Profile(body.id, v.name, v.exposure, v.sso, v.data, v.criticality)}
         assign = {(body.assignment.instance, body.assignment.path): body.assignment.profile_id} if body.assignment else None

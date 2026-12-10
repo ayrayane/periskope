@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, Group, Instance } from "../api";
 
-type Node = { path: string; name: string; projects: number; analysed: number; sum: number; children: Map<string, Node> };
+type Node = { path: string; name: string; projects: number; measured: number; sum: number; children: Map<string, Node> };
 
 /** The dashboard of another scope, on the same tab and the same environment as the current page. */
 export function useScopeUrl() {
@@ -18,14 +18,14 @@ export function useScopeUrl() {
 
 /** One tree per instance; a group without projects of its own still appears when a subgroup has some. */
 export function buildTree(groups: Group[], instance: string): Node {
-  const root: Node = { path: "", name: instance, projects: 0, analysed: 0, sum: 0, children: new Map() };
+  const root: Node = { path: "", name: instance, projects: 0, measured: 0, sum: 0, children: new Map() };
   for (const g of groups.filter((x) => x.instance === instance)) {
     let node = root;
-    const add = (n: Node) => { n.projects += g.projects; n.analysed += g.analysed; n.sum += g.score_sum; };
+    const add = (n: Node) => { n.projects += g.projects; n.measured += g.measured; n.sum += g.score_sum; };
     add(root);
     g.path.split("/").forEach((seg, i, all) => {
       const path = all.slice(0, i + 1).join("/");
-      if (!node.children.has(seg)) node.children.set(seg, { path, name: seg, projects: 0, analysed: 0, sum: 0, children: new Map() });
+      if (!node.children.has(seg)) node.children.set(seg, { path, name: seg, projects: 0, measured: 0, sum: 0, children: new Map() });
       node = node.children.get(seg)!;
       add(node);
     });
@@ -34,8 +34,8 @@ export function buildTree(groups: Group[], instance: string): Node {
 }
 
 function ScoreChip({ n }: { n: Node }) {
-  if (!n.analysed) return <span className="nav-score muted" title="Aucun projet analysé">—</span>;
-  const v = Math.round(n.sum / n.analysed);
+  if (!n.measured) return <span className="nav-score muted" title="Aucun projet mesuré">—</span>;
+  const v = Math.round(n.sum / n.measured);
   return <span className={`nav-score band-${v >= 75 ? "high" : v >= 50 ? "mid" : "low"}`} title={`Score moyen ${v}/100`}>{v}</span>;
 }
 

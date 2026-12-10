@@ -20,6 +20,8 @@ from periskope_db import Viewer
 # Lowest to highest. "auditor" reads every project without administering; "cert" reads every project too, decides on CVEs and keeps
 # the environment profiles (the cyber cell); "maintainer" is kept for old realms (same as viewer).
 ROLES = ("viewer", "maintainer", "auditor", "cert", "admin")
+# RFC 6750: a refused token says which scheme the API expects.
+BEARER = {"WWW-Authenticate": 'Bearer realm="periskope"'}
 MEMBERSHIP_WAIT_S = 2.0
 # A cached entry this close to its end is read again in the background: someone at work never meets an expired one.
 MEMBERSHIP_REFRESH_S = 300
@@ -54,7 +56,7 @@ class Verifier:
 
     async def claims(self, authorization: str | None) -> dict:
         if not authorization or not authorization.lower().startswith("bearer "):
-            raise HTTPException(401, "jeton manquant")
+            raise HTTPException(401, "jeton manquant", headers=BEARER)
         token = authorization[7:]
         try:
             key = await asyncio.to_thread(self.jwks.get_signing_key_from_jwt, token)
@@ -63,9 +65,9 @@ class Verifier:
             claims = jwt.decode(token, key.key, algorithms=["RS256", "ES256", "PS256"], issuer=self.settings.issuer,
                                 options={"require": ["exp", "iss", "sub"], "verify_aud": False})
         except jwt.PyJWTError as e:
-            raise HTTPException(401, f"jeton refusé : {e}") from None
+            raise HTTPException(401, f"jeton refusé : {e}", headers=BEARER) from None
         if claims.get("azp") != self.settings.client_id:
-            raise HTTPException(401, "jeton émis pour un autre client")
+            raise HTTPException(401, "jeton émis pour un autre client", headers=BEARER)
         return claims
 
     def role(self, claims: dict) -> str:

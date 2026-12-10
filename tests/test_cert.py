@@ -95,6 +95,15 @@ def test_profiles_rescore_in_our_environment(ctx, database_url):
     # Before saving, what it would do: CVE-2099-1001 goes from critical to high on team-a's projects.
     assert api.post("/api/v1/profiles/preview", json={"assignment": {"instance": "gl", "path": "team-a", "kind": "group", "profile_id": pid}}).json() \
         == {"lower": 2, "higher": 0, "projects": 1}
+    # Seen on 1.10.0: an unknown profile was a 500 and an empty body an estimate of zero; the interface then applied without asking.
+    team_a = {"instance": "gl", "path": "team-a", "kind": "group"}
+    assert api.post("/api/v1/profiles/preview", json={"assignment": {**team_a, "profile_id": 999999}}).status_code == 404
+    assert api.post("/api/v1/profiles/preview", json={"id": 999999, "values": internal}).status_code == 404
+    for body in ({}, {"id": pid}, {"values": internal}, {"assignment": {**team_a, "profile_id": -1}}, {"assignment": {**team_a, "profile_id": 2**63}},
+                 {"id": pid, "values": internal, "assignment": {**team_a, "profile_id": pid}}):
+        assert api.post("/api/v1/profiles/preview", json=body).status_code == 422, body
+    assert api.post("/api/v1/profiles/preview", json={"id": pid, "values": internal}).status_code == 200
+    assert api.post("/api/v1/profiles/preview", json={"assignment": {**team_a, "profile_id": None}}).status_code == 200
     assert api.put("/api/v1/profile-assignments", json={"instance": "gl", "path": "nowhere", "kind": "group", "profile_id": pid}).status_code == 404
     assert api.put("/api/v1/profile-assignments", json={"instance": "gl", "path": "team-a", "kind": "group", "profile_id": pid, "reason": "VPN"}).status_code == 200
     app = where(api, "CVE-2099-1001")["team-a/app"]

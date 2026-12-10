@@ -9,12 +9,16 @@ import json
 import re
 import time
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
 
+import asyncpg
 from arq import create_pool
 from arq.connections import RedisSettings
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import params as fastapi_params
+from fastapi.dependencies.utils import get_flat_params
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -52,11 +56,34 @@ async def lifespan(app: FastAPI):
     await state["db"].close()
 
 
-# The route map is public only when asked for (development): it tells an attacker where to knock.
+KNOWN_PARAMS: dict[int, frozenset[str]] = {}
+
+
+def known_params(request: Request) -> None:
+    """A misspelt filter (`environment` for `env`, `base` for `against`) would widen the answer without a word: refused instead."""
+    route = request.scope["route"]
+    known = KNOWN_PARAMS.get(id(route))
+    if known is None:
+        known = KNOWN_PARAMS[id(route)] = frozenset(
+            f.alias for f in get_flat_params(route.dependant) if isinstance(f.field_info, fastapi_params.Query))
+    if unknown := sorted(set(request.query_params) - known):
+        raise HTTPException(422, f"paramètre inconnu : {', '.join(unknown)} (acceptés : {', '.join(sorted(known)) or 'aucun'})")
+
+
+# The route map is public only when asked for (chart value api.docs): it tells an attacker where to knock.
 DOCS = env("API_DOCS", "false") == "true"
 app = FastAPI(title="Periskope", lifespan=lifespan, openapi_url="/api/v1/openapi.json" if DOCS else None,
-              docs_url="/api/v1/docs" if DOCS else None, redoc_url=None)
+              docs_url="/api/v1/docs" if DOCS else None, redoc_url=None, dependencies=[Depends(known_params)])
 app.add_middleware(GZipMiddleware, minimum_size=1024)
+
+
+@app.middleware("http")
+async def api_headers(request: Request, call_next):
+    """The API answers with personal data: no cache keeps it, no browser guesses its type. The shell's own headers are nginx's."""
+    answer = await call_next(request)
+    answer.headers["Cache-Control"] = "no-store"
+    answer.headers["X-Content-Type-Options"] = "nosniff"
+    return answer
 api = APIRouter(prefix="/api/v1")
 
 
@@ -74,7 +101,9 @@ async def http_error(_: Request, e: StarletteHTTPException) -> JSONResponse:
     # A wrong method on a route reads like a missing route: 405 would tell a reserved route exists.
     if e.status_code == 405:
         return problem(404, "Not Found")
-    return problem(e.status_code, e.detail)
+    answer = problem(e.status_code, e.detail)
+    answer.headers.update(e.headers or {})
+    return answer
 
 
 @app.exception_handler(RequestValidationError)
@@ -82,6 +111,13 @@ async def validation_error(_: Request, e: RequestValidationError) -> JSONRespons
     # In French, field by field: the screens show this detail as it is.
     return problem(422, " ; ".join(f"{'.'.join(str(x) for x in err['loc'] if x != 'body') or 'requête'} : {VALIDATION_FR.get(err['type'], err['msg'])}"
                                    for err in e.errors()))
+
+
+# A value PostgreSQL cannot take (a NUL byte, an integer past 64 bits, a cursor of another sort) came from the request: it is the
+# client's error, never a 500. The class covers SQL state 22 only, so a broken query still fails loudly.
+@app.exception_handler(asyncpg.DataError)
+async def data_error(_: Request, __: asyncpg.DataError) -> JSONResponse:
+    return problem(422, "valeur non permise (caractère nul, nombre hors limites ou type inattendu)")
 
 
 VALIDATION_FR = {"missing": "obligatoire", "string_too_short": "trop court ou vide", "string_too_long": "trop long", "too_long": "trop d'éléments",
@@ -196,26 +232,60 @@ async def list_groups(me: Me) -> list[dict]:
     """Groups holding visible projects, per instance, with what the tree needs to roll counts and scores up to parents."""
     where, params = scoped(me, None, None)
     rows = await state["db"].fetch(
-        "SELECT p.instance, p.namespace_path AS path, count(*) AS projects, count(s.score) AS analysed, coalesce(sum(s.score), 0) AS score_sum"
+        # Measured as in the portfolio: a group whose every last analysis failed shows no score, not the old one.
+        f"SELECT p.instance, p.namespace_path AS path, count(*) AS projects, count(*) FILTER (WHERE NOT {UNMEASURED}) AS measured,"
+        f" coalesce(sum(s.score) FILTER (WHERE NOT {UNMEASURED}), 0) AS score_sum"
         f" FROM projects p LEFT JOIN project_state s ON s.project_id = p.id WHERE {where} GROUP BY 1, 2 ORDER BY 1, 2", *params)
     return [dict(r) for r in rows]
+
+
+@dataclass
+class ListFilters:
+    """The portfolio list's filters, shared with its CSV export: what is exported is what the list shows."""
+    q: str | None = Query(None, max_length=100)
+    below_target: bool = False
+    failed: bool = False
+    stale: bool = False
+    never: bool = False
+    unmeasured: bool = False
+    foundation_missing: bool = False
+    trend: Literal["up", "down"] | None = None
+    vuln_coverage: Literal["reporting", "clean", "blind", "unmeasured"] | None = None
+
+    def conditions(self, params: list) -> list[str]:
+        """SQL conditions on `p` (projects) and `s` (project_status); their values go to the end of `params`."""
+        def arg(value: Any) -> str:
+            params.append(value)
+            return f"${len(params)}"
+        conds = []
+        if self.q:
+            conds.append(f"strpos(lower(p.path), lower({arg(self.q)})) > 0")
+        if self.below_target:
+            conds.append("s.score < 100")
+        if self.failed:
+            conds.append("s.last_error IS NOT NULL")
+        if self.stale:
+            conds.append("s.last_success_at < now() - interval '7 days'")
+        if self.never:
+            conds.append("s.last_run_id IS NULL")
+        if self.unmeasured:
+            conds.append(UNMEASURED)
+        if self.foundation_missing:
+            conds.append(f"s.statuses IS NOT NULL AND NOT {FOUNDATION}")
+        if self.trend:
+            conds.append(f"s.score {'>' if self.trend == 'up' else '<'} {BEFORE} {'+' if self.trend == 'up' else '-'} 1")
+        if self.vuln_coverage:
+            conds.append(f"{COVERAGE} = {arg(self.vuln_coverage)}")
+        return conds
 
 
 @api.get("/projects")
 async def list_projects(
     me: Me,
+    filters: Annotated[ListFilters, Depends()],
     instance: str | None = None,
     namespace: str | None = None,
     environment: Env = None,
-    q: str | None = Query(None, max_length=100),
-    below_target: bool = False,
-    failed: bool = False,
-    stale: bool = False,
-    never: bool = False,
-    unmeasured: bool = False,
-    foundation_missing: bool = False,
-    trend: Literal["up", "down"] | None = None,
-    vuln_coverage: Literal["reporting", "clean", "blind", "unmeasured"] | None = None,
     sort: Literal["score", "name", "last_run"] = "name",
     dir: Literal["asc", "desc"] | None = None,
     cursor: str | None = None,
@@ -223,28 +293,10 @@ async def list_projects(
 ) -> dict:
     """The portfolio reads project_state, never runs: it pages on an index."""
     where, params = scoped(me, instance, namespace, environment)
-    conds = [where]
+    conds = [where, *filters.conditions(params)]
     def arg(value: Any) -> str:
         params.append(value)
         return f"${len(params)}"
-    if q:
-        conds.append(f"strpos(lower(p.path), lower({arg(q)})) > 0")
-    if below_target:
-        conds.append("s.score < 100")
-    if failed:
-        conds.append("s.last_error IS NOT NULL")
-    if stale:
-        conds.append("s.last_success_at < now() - interval '7 days'")
-    if never:
-        conds.append("s.last_run_id IS NULL")
-    if unmeasured:
-        conds.append(UNMEASURED)
-    if foundation_missing:
-        conds.append(f"s.statuses IS NOT NULL AND NOT {FOUNDATION}")
-    if trend:
-        conds.append(f"s.score {'>' if trend == 'up' else '<'} {BEFORE} {'+' if trend == 'up' else '-'} 1")
-    if vuln_coverage:
-        conds.append(f"{COVERAGE} = {arg(vuln_coverage)}")
     key = SORTS[sort]
     descending = (dir or ("asc" if sort == "name" else "desc")) == "desc"
     # Keyset on (sort key, id) in either direction; NULL keys sort last.
@@ -252,6 +304,9 @@ async def list_projects(
     if cursor:
         try:
             last_key, last_id = json.loads(base64.urlsafe_b64decode(cursor))
+            # A cursor of another sort reads as a bad request, not as a value of the wrong type in the query.
+            if not isinstance(last_id, int) or not (last_key is None or isinstance(last_key, str if sort != "score" else (int, float))):
+                raise TypeError
             # The cursor carries a date as text; the query compares dates.
             if sort == "last_run" and last_key is not None:
                 last_key = datetime.fromisoformat(last_key)
@@ -324,11 +379,16 @@ async def projects_summary(me: Me, instance: str | None = None, namespace: str |
         f"SELECT {', '.join(f"count(*) FILTER (WHERE '{e}' = ANY(p.topics)) AS {e}" for e in ENVS)}, count(*) FILTER (WHERE {NO_ENV}) AS none,"
         f" count(*) AS total FROM projects p WHERE {every}", *every_params)
     row = await state["db"].fetchrow(
-        "SELECT count(*) AS total, count(s.last_run_id) AS analysed, avg(s.score) AS score, avg(s.coverage) AS coverage,"
+        # analysed: projects with at least one run, whatever its outcome. measured: whose last analysis succeeded, the complement of
+        # unmeasured; the average score, coverage and score bands are theirs, so the headline never mixes a stale score in.
+        f"SELECT count(*) AS total, count(s.last_run_id) AS analysed, count(*) FILTER (WHERE NOT {UNMEASURED}) AS measured,"
+        f" avg(s.score) FILTER (WHERE NOT {UNMEASURED}) AS score, avg(s.coverage) FILTER (WHERE NOT {UNMEASURED}) AS coverage,"
         " count(*) FILTER (WHERE s.score < 100) AS below_target, count(*) FILTER (WHERE s.last_error IS NOT NULL) AS failed,"
-        " count(*) FILTER (WHERE s.last_run_id IS NULL) AS never, count(*) FILTER (WHERE s.score >= 75) AS high,"
-        " count(*) FILTER (WHERE s.score >= 50 AND s.score < 75) AS mid, count(*) FILTER (WHERE s.score < 50) AS low,"
-        f" count(*) FILTER (WHERE {FOUNDATION}) AS foundation_ok, count(*) FILTER (WHERE {UNMEASURED}) AS unmeasured,"
+        f" count(*) FILTER (WHERE s.last_run_id IS NULL) AS never, count(*) FILTER (WHERE s.score >= 75 AND NOT {UNMEASURED}) AS high,"
+        f" count(*) FILTER (WHERE s.score >= 50 AND s.score < 75 AND NOT {UNMEASURED}) AS mid,"
+        f" count(*) FILTER (WHERE s.score < 50 AND NOT {UNMEASURED}) AS low,"
+        f" count(*) FILTER (WHERE {FOUNDATION}) AS foundation_ok, count(*) FILTER (WHERE s.statuses IS NOT NULL AND NOT {FOUNDATION}) AS foundation_missing,"
+        f" count(*) FILTER (WHERE {UNMEASURED}) AS unmeasured,"
         f" count(*) FILTER (WHERE s.score > {BEFORE} + 1) AS improving, count(*) FILTER (WHERE s.score < {BEFORE} - 1) AS declining,"
         f" count({BEFORE}) AS compared,"
         f" count(s.vulns) AS vulns_measured, {', '.join(f'sum({vuln(k)}) AS vulns_{k}' for k in SEVERITIES)}"
@@ -480,8 +540,11 @@ async def projects_trend(me: Me, instance: str | None = None, namespace: str | N
         f" WHERE {where} AND h.score IS NOT NULL AND h.month > now() - interval '12 months' GROUP BY h.month ORDER BY h.month", *params)
     n = len(params)
     declining = await state["db"].fetch(
-        "SELECT p.instance, p.path, s.score, b.score AS before, b.created_at AS since FROM projects p JOIN project_state s ON s.project_id = p.id"
-        " JOIN LATERAL (SELECT r.score, r.created_at FROM runs r WHERE r.project_id = p.id AND r.branch = p.default_branch"
+        # comparable: both scores computed on the same check catalogue (unknown before 1.11.0 counts as different).
+        "SELECT p.instance, p.path, s.score, b.score AS before, b.created_at AS since,"
+        " coalesce(b.catalog_version = (SELECT catalog_version FROM runs WHERE id = s.last_run_id), false) AS comparable"
+        " FROM projects p JOIN project_state s ON s.project_id = p.id"
+        " JOIN LATERAL (SELECT r.score, r.created_at, r.catalog_version FROM runs r WHERE r.project_id = p.id AND r.branch = p.default_branch"
         f" AND r.status = 'succeeded' AND r.score IS NOT NULL AND r.created_at < now() - make_interval(days => ${n + 1}::int)"
         " ORDER BY r.created_at DESC LIMIT 1) b ON true"
         f" WHERE {where} AND s.score < b.score - ${n + 2}::real ORDER BY s.score - b.score, p.path LIMIT 10", *params, days, drop)
@@ -521,9 +584,11 @@ def cell(value: Any) -> str:
 
 
 @api.get("/projects/export.csv")
-async def export_csv(me: Me, instance: str | None = None, namespace: str | None = None, environment: Env = None, detail: bool = False) -> StreamingResponse:
-    """The scope as a spreadsheet: one row per project, or with detail one row per project and practice with its evidence."""
+async def export_csv(me: Me, filters: Annotated[ListFilters, Depends()], instance: str | None = None, namespace: str | None = None,
+                     environment: Env = None, detail: bool = False) -> StreamingResponse:
+    """The list as a spreadsheet, same scope and filters: one row per project, or with detail one row per project and practice with its evidence."""
     where, params = scoped(me, instance, namespace, environment)
+    where = " AND ".join([where, *filters.conditions(params)])
     sql = ("SELECT p.instance, p.namespace_path, p.path, p.target_level, p.topics, s.score, s.coverage, s.last_success_at, s.last_error, s.statuses"
            + (", r.results" if detail else "") + " FROM projects p LEFT JOIN project_status s ON s.project_id = p.id"
            + (" LEFT JOIN runs r ON r.id = s.last_run_id" if detail else "") + f" WHERE {where} ORDER BY p.instance, p.path")
@@ -732,12 +797,17 @@ async def get_run(run_id: int, me: Me) -> dict:
 
 @api.get("/runs/{run_id}/evidence")
 async def run_evidence(run_id: int, me: Me) -> dict:
-    """Raw evidence, kept 14 days; a reused analysis points to the original's."""
+    """Raw evidence, kept 14 days; a reused analysis points to the original's.
+
+    `purged` tells an evidence dropped by the retention from a run that never had one (failed, cancelled, still running).
+    """
     run = await run_row(me, run_id)
-    evidence = await state["db"].fetchval(
-        "SELECT evidence FROM run_evidence WHERE run_id = $1 AND created_at >= $2::timestamptz - interval '1 day'",
-        run["reused_from"] or run_id, run["created_at"])
-    return {"evidence": evidence}
+    source = run["reused_from"] or run_id
+    # The time bound only prunes the daily partitions: it follows the source run, which may be days older than this one.
+    row = await state["db"].fetchrow(
+        "SELECT s.status, (SELECT e.evidence FROM run_evidence e WHERE e.run_id = s.id AND e.created_at >= s.created_at - interval '1 day')"
+        " AS evidence FROM runs s WHERE s.id = $1", source)
+    return {"evidence": row["evidence"], "source_run_id": source, "purged": row["evidence"] is None and row["status"] == "succeeded"}
 
 
 @api.get("/runs/{run_id}/diff")
@@ -760,9 +830,12 @@ async def run_diff(run_id: int, me: Me, against: int | Literal["previous"] | Non
     base = await run_row(me, against)
     if base["project_id"] != run["project_id"]:
         raise HTTPException(422, "les deux analyses doivent porter sur le même projet")
+    keys = ("id", "branch", "commit_sha", "finished_at", "score", "coverage", "catalog_version")
     return {
-        "before": {k: base[k] for k in ("id", "branch", "commit_sha", "finished_at", "score", "coverage")},
-        "after": {k: run[k] for k in ("id", "branch", "commit_sha", "finished_at", "score", "coverage")},
+        "before": {k: base[k] for k in keys},
+        "after": {k: run[k] for k in keys},
+        # Two scores on different check catalogues: the gap may come from the catalogue, not from the project. Unknown is not comparable.
+        "comparable": base["catalog_version"] is not None and base["catalog_version"] == run["catalog_version"],
         **diff(base["results"] or {}, run["results"] or {}),
     }
 

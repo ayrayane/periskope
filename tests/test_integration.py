@@ -75,6 +75,8 @@ async def test_run_lifecycle_and_reuse(db, tmp_path):
     state = await db.fetchrow("SELECT score, coverage, last_run_id, last_error FROM project_state WHERE project_id = $1", project_id)
     assert state["last_run_id"] == first and state["score"] == 100 and state["last_error"] is None
     assert await db.fetchval("SELECT count(*) FROM run_evidence WHERE run_id = $1", first) == 1
+    from periskope_core.catalog import CATALOG_VERSION
+    assert await db.fetchval("SELECT catalog_version FROM runs WHERE id = $1", first) == CATALOG_VERSION
 
     second = await runs.create(db, project_id, "main", "nightly", None)
     calls = ctx.gl.calls
@@ -154,6 +156,112 @@ def client(db, database_url, monkeypatch):
         c.who = who
         yield c
     api.app.dependency_overrides.clear()
+
+
+def test_reused_run_shows_the_evidence_of_its_source(client, database_url):
+    import asyncio
+
+    from periskope_db import connect
+
+    async def seed():
+        pool = await connect(database_url)
+        await pool.execute("SELECT periskope_partitions(current_date - 3, 3)")
+        project_id = await pool.fetchval("SELECT id FROM projects WHERE gitlab_id = 7")
+
+        async def run(days_ago, reused_from=None, status="succeeded"):
+            return await pool.fetchval(
+                "INSERT INTO runs (project_id, branch, trigger, status, created_at, reused_from, referential_version)"
+                " VALUES ($1, 'main', 'nightly', $2, now() - make_interval(days => $3), $4, '5.0.2') RETURNING id",
+                project_id, status, days_ago, reused_from)
+        source, purged = await run(3), await run(30)
+        await pool.execute("INSERT INTO run_evidence (run_id, created_at, evidence) VALUES ($1, now() - interval '3 days', '{\"k\": 1}')", source)
+        ids = source, await run(0, source), await run(0, purged), await run(0, status="failed")
+        await pool.close()
+        return ids
+    source, reused, reuses_purged, failed = asyncio.run(seed())
+
+    client.who["v"] = Viewer(f"s-{uuid.uuid4().hex}", "root", admin=True)
+    # Seen on 1.10.0: a run reusing an analysis of more than a day showed no evidence at all.
+    assert client.get(f"/api/v1/runs/{reused}/evidence").json() == {"evidence": {"k": 1}, "source_run_id": source, "purged": False}
+    assert client.get(f"/api/v1/runs/{source}/evidence").json()["evidence"] == {"k": 1}
+    # Past the retention the evidence is gone, and the answer says so; a failed run simply never had one.
+    assert client.get(f"/api/v1/runs/{reuses_purged}/evidence").json()["purged"] is True
+    assert client.get(f"/api/v1/runs/{failed}/evidence").json() == {"evidence": None, "source_run_id": failed, "purged": False}
+
+
+def test_malformed_input_is_a_client_error(client):
+    import base64
+
+    client.who["v"] = Viewer(f"s-{uuid.uuid4().hex}", "root", admin=True)
+    by_name = base64.urlsafe_b64encode(json.dumps(["app", 1]).encode()).decode()
+    # Seen on 1.10.0: each of these was a 500 in text/plain.
+    for url in ("/api/v1/admin/audit?action=%00", "/api/v1/projects?instance=%00", "/api/v1/projects?namespace=%00", "/api/v1/projects?q=%00",
+                "/api/v1/vulnerabilities?q=%00", "/api/v1/projects/gl/%00", "/api/v1/cves/CVE-2022-1471%00/context",
+                f"/api/v1/projects?sort=score&cursor={by_name}", "/api/v1/vulnerabilities/by-project?offset=9223372036854775808",
+                "/api/v1/runs/999999999999999999999"):
+        answer = client.get(url)
+        assert answer.status_code in (400, 404, 422) and answer.headers["content-type"] == "application/problem+json", url
+    # What already worked keeps working; and personal data is never cached nor sniffed.
+    assert all(client.get(f"/api/v1/projects?q={c}").status_code == 200 for c in ("%01", "%1f", "%7f", "%C3%A9"))
+    # A misspelt filter is refused, not ignored: ignored, it widened the answer without a word.
+    for url in ("/api/v1/projects?environment=test", "/api/v1/groups?instance=gl", "/api/v1/runs/1/diff?base=2", "/api/v1/projects/export.csv?sort=score",
+                "/api/v1/cert/queue?status=nope", "/api/v1/admin/audit?offset=3"):
+        refused = client.get(url)
+        assert refused.status_code == 422 and "paramètre inconnu" in refused.json()["detail"], url
+    headers = client.get("/api/v1/projects").headers
+    assert headers["cache-control"] == "no-store" and headers["x-content-type-options"] == "nosniff"
+    assert client.get(f"/api/v1/projects?sort=name&cursor={by_name}").status_code == 200
+    assert client.get("/api/v1/vulnerabilities/by-project?offset=9223372036854775807").status_code == 200
+
+
+def test_measured_means_last_analysis_succeeded(client, database_url):
+    import asyncio
+
+    from periskope_db import connect
+
+    async def seed():
+        pool = await connect(database_url)
+        for gitlab_id, score, error in ((7, 80, None), (8, 40, "boom")):
+            project_id = await pool.fetchval("SELECT id FROM projects WHERE gitlab_id = $1", gitlab_id)
+            run = await pool.fetchval("INSERT INTO runs (project_id, branch, trigger, status, referential_version) VALUES ($1, 'main', 'nightly',"
+                                      " $2, '5.0.2') RETURNING id", project_id, "failed" if error else "succeeded")
+            await pool.execute("INSERT INTO project_state (project_id, score, coverage, last_run_id, last_error) VALUES ($1, $2, 100, $3, $4)"
+                               " ON CONFLICT (project_id) DO UPDATE SET score = $2, last_run_id = $3, last_error = $4", project_id, score, run, error)
+        await pool.close()
+    asyncio.run(seed())
+
+    client.who["v"] = Viewer(f"s-{uuid.uuid4().hex}", "alice", namespaces=frozenset({("gl", "team-a")}))
+    summary = client.get("/api/v1/projects/summary").json()
+    # Seen on 1.10.0: « 238 analysés sur 238 » next to « 114 non mesurés ». A failed last analysis keeps its old score, but measures nothing.
+    assert (summary["total"], summary["analysed"], summary["measured"], summary["unmeasured"], summary["score"]) == (2, 2, 1, 1, 80)
+    assert summary["measured"] + summary["unmeasured"] == summary["total"] and summary["low"] == 0
+    groups = {g["path"]: g for g in client.get("/api/v1/groups").json()}
+    assert (groups["team-a"]["measured"], groups["team-a"]["score_sum"]) == (1, 80) and groups["team-a/sub"]["measured"] == 0
+
+
+def test_scores_of_two_catalogues_are_not_comparable(client, database_url):
+    import asyncio
+
+    from periskope_core.catalog import CATALOG_VERSION
+    from periskope_db import connect
+
+    async def seed():
+        pool = await connect(database_url)
+        project_id = await pool.fetchval("SELECT id FROM projects WHERE gitlab_id = 7")
+        ids = []
+        for catalog in (None, CATALOG_VERSION, CATALOG_VERSION):   # None: a run from before the catalogue was recorded
+            ids.append(await pool.fetchval(
+                "INSERT INTO runs (project_id, branch, trigger, status, referential_version, results, score, catalog_version, finished_at)"
+                " VALUES ($1, 'main', 'nightly', 'succeeded', '5.0.2', '{}', 50, $2, now()) RETURNING id", project_id, catalog))
+        await pool.close()
+        return ids
+    old, new, newer = asyncio.run(seed())
+    client.who["v"] = Viewer(f"s-{uuid.uuid4().hex}", "root", admin=True)
+    # Seen on 1.10.0: 54 then 74 checks under one referential version, and the diff said nothing.
+    assert client.get(f"/api/v1/runs/{new}/diff?against={old}").json()["comparable"] is False
+    same = client.get(f"/api/v1/runs/{newer}/diff?against={new}").json()
+    assert same["comparable"] is True and same["after"]["catalog_version"] == CATALOG_VERSION
+    assert client.get(f"/api/v1/runs/{old}").json()["catalog_version"] is None
 
 
 def test_api_scope_and_launch_rules(client):
@@ -438,6 +546,12 @@ def test_scope_api(client, db, tmp_path):
     assert flat[0].startswith("instance;groupe;projet;environnement") and {tuple(line.split(";")[2:4]) for line in flat[1:]} == {
         ("team-a/app", "prod"), ("team-a/sub/lib", "dev")}
     assert client.get("/api/v1/projects/export.csv?instance=gl&env=dev").text.count("\n") == 2
+    # Seen on 1.10.0: the list's filters were ignored and the whole scope came out. The export holds what the list shows.
+    for f in ("q=lib", "failed=true", "q=nothing", "below_target=true"):
+        listed = {p["path"] for p in client.get(f"/api/v1/projects?instance=gl&{f}").json()["items"]}
+        exported = {line.split(";")[2] for line in client.get(f"/api/v1/projects/export.csv?instance=gl&{f}").text.lstrip("\ufeff").splitlines()[1:]}
+        assert exported == listed, f
+    assert client.get("/api/v1/projects/export.csv?instance=gl&q=lib&detail=true").text.count("team-a/app") == 0
     detail = client.get("/api/v1/projects/export.csv?instance=gl&detail=true")
     # Dimensions and practices under the names the screens use.
     assert "attachment" in detail.headers["content-disposition"] and "Gestion de versions" in detail.text and "Version control" not in detail.text

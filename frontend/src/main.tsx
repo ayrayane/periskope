@@ -76,7 +76,7 @@ function Shell() {
     <>
       <a className="skip" href="#main">Aller au contenu</a>
       <header className="top">
-        <Link to="/" className="brand"><img src="/favicon.svg" alt="" width="24" height="24" /> Periskope</Link>
+        <Link to="/" className="brand"><img src={`${import.meta.env.BASE_URL}logo.png`} alt="" width="44" height="44" /> Periskope</Link>
         <nav aria-label="Navigation principale" className="pill-nav">
           <Link to="/" aria-current={pathname === "/" || pathname === "/rapport" || pathname.startsWith("/p/") || pathname.startsWith("/r/") ? "page" : undefined}>Tableau de bord</Link>
           <NavLink to="/vulnerabilites">Vulnérabilités</NavLink>

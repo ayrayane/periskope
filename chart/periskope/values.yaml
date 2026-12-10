@@ -156,6 +156,9 @@ postgres:
 
 api:
   replicas: 2
+  # Serves the OpenAPI schema on /api/v1/openapi.json and its page on /api/v1/docs, for whoever scripts against the API.
+  # Off by default: the route map tells an attacker where to knock.
+  docs: false
   resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 512Mi } }
 collector:
   concurrency: 20

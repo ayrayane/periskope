@@ -66,7 +66,8 @@ export function TrendCard({ instance, namespace, env }: Scope) {
             <li key={`${d.instance}/${d.path}`}>
               <Link to={`/p/${d.instance}/${d.path}`}>{d.path.split("/").at(-1)}</Link>
               <span className="muted small" title={d.path}>{d.path}</span>
-              <span className="decl-delta">{Math.round(d.before)} → {Math.round(d.score)} <b>▼ {Math.round(d.before - d.score)}</b></span>
+              <span className="decl-delta">{Math.round(d.before)} → {Math.round(d.score)} <b>▼ {Math.round(d.before - d.score)}</b>
+                {!d.comparable && <span className="muted small" title="Les deux scores n'ont pas été calculés sur le même catalogue de preuves"> · catalogue changé</span>}</span>
             </li>
           ))}
         </ul>
@@ -114,13 +115,21 @@ export function HeatmapCard({ instance, namespace, env, instances }: Scope & { i
   );
 }
 
+// The list's filters on top of the scope: the CSV holds what the list shows, no more.
+const EXPORT_FILTERS = ["q", "below_target", "failed", "stale", "never", "unmeasured", "foundation_missing", "trend", "vuln_coverage"];
+
 export function ExportBar({ instance, namespace, env }: Scope) {
+  const [params] = useSearchParams();
   const qs = scopeQuery(instance, namespace, env);
+  const filtered = new URLSearchParams(qs);
+  for (const k of EXPORT_FILTERS) if (params.get(k)) filtered.set(k, params.get(k)!);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const get = (detail: boolean) => {
     setBusy(detail ? "detail" : "projets"); setError(null);
-    download(`/projects/export.csv?${qs}${detail ? `${qs ? "&" : ""}detail=true` : ""}`).catch((e) => setError((e as Error).message)).finally(() => setBusy(null));
+    const url = new URLSearchParams(filtered);
+    if (detail) url.set("detail", "true");
+    download(`/projects/export.csv?${url}`).catch((e) => setError((e as Error).message)).finally(() => setBusy(null));
   };
   return (
     <div className="export-bar" role="group" aria-label="Exports">

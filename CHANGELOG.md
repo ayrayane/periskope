@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.11.0 — 2026-12-10
+
+Ten defects confirmed on 1.10.0 in real use, and two build alignments.
+
+- A run reusing an analysis of more than a day showed no evidence: the time bound followed the run, not the analysis it reuses. It now follows the source; the answer names it (`source_run_id`) and says when the retention dropped it (`purged`).
+- `POST /profiles/preview`: exactly `{id, values}` or `{assignment}` (422 otherwise), an unknown profile is a 404, ids are bounded; the profiles screen applies nothing when the estimate fails, and says so.
+- A value PostgreSQL refuses (a NUL byte, an integer past 64 bits, a cursor of another sort) is a 422 or 400 in `application/problem+json`, never a 500.
+- Headers: HSTS on the shell; `Cache-Control: no-store` and `X-Content-Type-Options: nosniff` on every API answer; `WWW-Authenticate: Bearer` on a 401. `Vary: Accept-Encoding` on compressed files; `theme.js`, `logo.png`, `favicon.png` are revalidated at each visit.
+- An unknown query parameter is refused (422) and names the accepted ones; the dashboard sends only the list's own filters. The OpenAPI schema is served with the chart value `api.docs: true`. A wrong method still answers 404, not 405 (it would tell a reserved route exists).
+- The CSV export holds what the list shows: the list's filters (`q`, `failed`, `unmeasured`, …) apply to it, and the export button sends them.
+- « Mesurés » replaces « analysés » on the dashboard and the report: projects whose last analysis succeeded, the complement of « Non mesurés ». The average score, coverage and score bands are theirs; `/groups` counts `measured` (was `analysed`) and sums their scores only; « Socle niveau 1 à compléter » is the count of its filter.
+- Each run records the fingerprint of the check catalogue its score was computed on (`catalog_version`, migration 0020; older runs stay unknown). A diff and the declining projects say when two scores are not comparable.
+- Screens stop at 1600 px, centred, header included: on a large screen the table's columns no longer drift apart. Introductions read in lines of 75 characters at most; a date and its column title stay on one line.
+- Tables, checked on every screen at 1920, 1440 and 1280 px: no overlapping cells, nothing out of its card, no page scroll. A column's sort button and a row's checkbox are targets of at least 24 px (WCAG 2.2).
+- The header shows the Periskope badge at 44 px (`logo.png`), the tab its `favicon.png`; `favicon.svg` is gone.
+- The final image's virtual environment belongs to the runtime user (`--chown=10001:10001`).
+- Python 3.14 at runtime, in CI and in `.python-version` (uv 0.9.18 in the build and CI images); 3.12 stays the minimum supported. The full suite passes on both.
+
 ## 1.10.0 — 2026-12-09
 
 - A workspace manager reads their workspace: the Keycloak group `<slug>.manager` makes every project of instance `<slug>` visible, and nothing of the others; it administers, launches and decides nothing (`Viewer.read_instances`, `/me` › `manages`). Needs a group membership mapper on the client, which the chart cannot declare (README, `docs/prerequis.md` § 10).

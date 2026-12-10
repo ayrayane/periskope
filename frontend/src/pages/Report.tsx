@@ -52,13 +52,13 @@ export default function Report() {
       </header>
 
       <p className="report-summary">
-        {s.score == null ? "Aucun projet n'a encore été analysé." : <>Score moyen de <b>{Math.round(s.score)}/100</b> sur {s.analysed} projet{s.analysed > 1 ? "s" : ""} analysé{s.analysed > 1 ? "s" : ""}, {s.below_target} sous leur niveau cible.</>}
+        {s.score == null ? "Aucun projet n'a encore été analysé." : <>Score moyen de <b>{Math.round(s.score)}/100</b> sur {s.measured} projet{s.measured > 1 ? "s" : ""} mesuré{s.measured > 1 ? "s" : ""}, {s.below_target} sous leur niveau cible.</>}
         {weakest && <> Dimension la plus faible : <b>{dimension(weakest[0])}</b> ({Math.round(weakest[1])}/100).</>}
         {s.gaps[0] && <> Pratique la plus souvent manquante : <b>{practice(s.gaps[0].activity)}</b>, absente ou partielle dans {s.gaps[0].missing} projet{s.gaps[0].missing > 1 ? "s" : ""} sur {s.gaps[0].measured}.</>}
       </p>
       <section className="report-kpis" aria-label="Chiffres clés">
         <div><b className={s.score == null ? "" : `t-${s.score >= 75 ? "pass" : s.score >= 50 ? "amber" : "fail"}`}>{s.score == null ? "—" : Math.round(s.score)}</b><span>score moyen sur 100</span></div>
-        <div><b>{s.total}</b><span>projets, dont {s.analysed} analysés</span></div>
+        <div><b>{s.total}</b><span>projets, dont {s.measured} mesurés</span></div>
         <div><b>{s.coverage == null ? "—" : `${Math.round(s.coverage)} %`}</b><span>couverture moyenne</span></div>
         <div><b className="t-amber">{s.below_target}</b><span>sous leur niveau cible</span></div>
         <div><b>{s.failed}</b><span>analyses impossibles (source injoignable)</span></div>

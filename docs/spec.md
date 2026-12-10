@@ -164,7 +164,7 @@ Ajouter une instance GitLab = une entrée dans les values du chart Helm. Le char
 
 **Les choix et leur raison :**
 
-- **Python 3.12, sans Django.** Sans écrans d'administration et avec Keycloak pour l'identité, l'admin et l'authentification de Django ne servent pas. Le travail est dominé par l'attente réseau : 600 000 réponses à \~2 ms de CPU chacune, c'est 20 minutes de calcul cumulées sur une nuit.
+- **Python 3.14 (3.12 au minimum), sans Django.** Sans écrans d'administration et avec Keycloak pour l'identité, l'admin et l'authentification de Django ne servent pas. Le travail est dominé par l'attente réseau : 600 000 réponses à \~2 ms de CPU chacune, c'est 20 minutes de calcul cumulées sur une nuit.
 - **FastAPI + Pydantic v2** pour l'API : async de bout en bout, schéma OpenAPI natif, entrées et sorties validées par les mêmes modèles.
 - **asyncio + httpx** dans le collecteur : 200 à 500 appels en vol dans un seul process. Règle absolue : aucune bibliothèque bloquante dans le chemin d'une analyse (ni `requests`, ni `python-gitlab` synchrone) — un seul appel bloquant fait chuter le débit de tout le process.
 - **ARQ sur Valkey** pour la file : async-natif, reprises, priorités par file, tâches planifiées intégrées. Celery est écarté : son pool prefork veut un process par appel simultané. Valkey est le fork open source (BSD) de Redis porté par la Linux Foundation : même protocole, mêmes clients.
@@ -429,7 +429,7 @@ La politique automatique traite la masse ; la cellule cyber (rôle Keycloak `cer
 
 ## API REST
 
-FastAPI, préfixe `/api/v1`, JSON uniquement, authentification Bearer Keycloak sur tout sauf `/api/v1/health` et la réception des webhooks. Schéma OpenAPI généré depuis les modèles Pydantic et servi sur `/api/v1/openapi.json`. Les listes lisent `project_state`, jamais `runs` : le portefeuille de 30 000 projets se pagine sur un index, il ne se calcule pas.
+FastAPI, préfixe `/api/v1`, JSON uniquement, authentification Bearer Keycloak sur tout sauf `/api/v1/health` et la réception des webhooks. Schéma OpenAPI généré depuis les modèles Pydantic, servi sur `/api/v1/openapi.json` (et sa page sur `/api/v1/docs`) seulement si la valeur `api.docs` du chart est vraie : la carte des routes n'est pas publique par défaut. Un paramètre de requête que la route ne déclare pas est refusé (422) : un filtre mal orthographié n'élargit jamais la réponse en silence. Une valeur que PostgreSQL refuse (octet nul, entier au-delà de 64 bits, curseur d'un autre tri) est une erreur du client (422 ou 400), jamais un 500. Les listes lisent `project_state`, jamais `runs` : le portefeuille de 30 000 projets se pagine sur un index, il ne se calcule pas.
 
 | Méthode et route | Rôle | Ce qu'elle fait |
 | --- | --- | --- |

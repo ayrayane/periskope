@@ -36,6 +36,7 @@ export default function Profiles() {
   const [filter, setFilter] = useState("");
   const [instance, setInstance] = useState("");
   const [project, setProject] = useState({ path: "", profile: "" });
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const refresh = () => { for (const k of ["profiles", "vulns", "cve-context", "cve-sheet", "profile-history"]) client.invalidateQueries({ queryKey: [k] }); };
   const assign = useMutation({
     mutationFn: (body: { instance: string; path: string; kind: "group" | "project"; profile_id: number | null }) =>
@@ -52,9 +53,16 @@ export default function Profiles() {
 
   const change = async (instance: string, path: string, kind: "group" | "project", value: string) => {
     const body = { instance, path, kind, profile_id: value ? Number(value) : null };
-    // Before saving, what it would do: a profile touches every CVE of the projects under it.
-    const impact = await api<Impact>("/profiles/preview", { method: "POST", body: JSON.stringify({ assignment: body }) }).catch(() => null);
-    if (impact && (impact.lower || impact.higher) && !confirm(`${path} : ${impactText(impact)} Appliquer ?`)) return;
+    // Before saving, what it would do: a profile touches every CVE of the projects under it. No estimate, no change.
+    setPreviewError(null);
+    let impact: Impact;
+    try {
+      impact = await api<Impact>("/profiles/preview", { method: "POST", body: JSON.stringify({ assignment: body }) });
+    } catch (e) {
+      setPreviewError(`${path} : rien n'a été appliqué, l'effet du profil n'a pas pu être estimé (${(e as Error).message}).`);
+      return;
+    }
+    if ((impact.lower || impact.higher) && !confirm(`${path} : ${impactText(impact)} Appliquer ?`)) return;
     assign.mutate(body);
   };
   const instances = [...new Set(data.groups.map((g) => g.instance))];
@@ -132,6 +140,7 @@ export default function Profiles() {
                 options={[["", "Choisir un profil"] as const, ...data.profiles.map((p) => [String(p.id), `${p.name}${p.is_default ? " (par défaut)" : ""}`] as const)]} />
               <button type="submit" className="secondary" disabled={!project.path || !project.profile}>Donner un profil propre</button>
             </form>}
+            {previewError && <p className="error" role="alert">{previewError}</p>}
             {assign.isError && <p className="error" role="alert">{(assign.error as Error).message}</p>}
           </section>
         </div>

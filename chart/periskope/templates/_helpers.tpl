@@ -24,6 +24,7 @@ env:
   - { name: PERISKOPE_SECRETS_DIR, value: /var/run/secrets/periskope }
   - { name: PERISKOPE_TIMEZONE, value: {{ .Values.timezone | quote }} }
   - { name: PERISKOPE_NIGHTLY_TRIES, value: {{ .Values.scheduler.nightlyTries | default 3 | quote }} }
+  - { name: PERISKOPE_API_DOCS, value: {{ .Values.api.docs | default false | quote }} }
   - { name: PERISKOPE_PUBLIC_URL, value: {{ printf "https://%s" .Values.host | quote }} }
   - { name: PERISKOPE_OIDC_ISSUER, value: {{ .Values.oidc.issuer | quote }} }
   - { name: PERISKOPE_OIDC_CLIENT_ID, value: {{ .Values.oidc.clientId | quote }} }

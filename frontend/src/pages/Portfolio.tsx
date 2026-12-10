@@ -26,11 +26,14 @@ const FILTERS = [
 const TABS = [["inventaire", "Inventaire"], ["mesure", "Mesure"], ["analyse", "Analyse"]] as const;
 type Tab = (typeof TABS)[number][0];
 
+const LIST_PARAMS = new Set(["instance", "namespace", "env", "q", "below_target", "failed", "stale", "never", "unmeasured",
+  "foundation_missing", "trend", "vuln_coverage", "sort", "dir"]);
+
 export default function Portfolio() {
   const [params, setParams] = useSearchParams();
   const sort = (params.get("sort") as Sort) ?? "name";
-  const query = new URLSearchParams(params);
-  query.delete("onglet");
+  // Only the list's own filters: the page's address also carries tabs and comparisons, which the API refuses.
+  const query = new URLSearchParams([...params].filter(([k]) => LIST_PARAMS.has(k)));
   query.set("limit", "50");
   const projects = useInfiniteQuery({
     queryKey: ["projects", query.toString()],
@@ -126,12 +129,12 @@ export default function Portfolio() {
       <div className="kpis" aria-label="Chiffres clés" role="group">
         <div className="kpi kpi-score">
           <Score score={s?.score ?? null} coverage={s?.coverage ?? null} size="lg" />
-          <span className="kpi-label">Score moyen <Help term="score" label="le score" /><br />{s ? `${s.analysed} projet${s.analysed > 1 ? "s" : ""} analysé${s.analysed > 1 ? "s" : ""} sur ${s.total}` : "…"}</span>
+          <span className="kpi-label">Score moyen <Help term="score" label="le score" /><br />{s ? `${s.measured} projet${s.measured > 1 ? "s" : ""} mesuré${s.measured > 1 ? "s" : ""} sur ${s.total}` : "…"}</span>
         </div>
-        {/* Green only when every analysed project has its foundation: a green 0 would read as good news. */}
-        {tile(tabUrl("inventaire", { foundation_missing: "true" }), !s?.analysed ? "unknown" : s.foundation_ok === s.analysed ? "pass" : s.foundation_ok === 0 ? "fail" : "amber",
+        {/* Green only when no evaluated project misses its foundation: a green 0 would read as good news. The count to complete is the filter's. */}
+        {tile(tabUrl("inventaire", { foundation_missing: "true" }), !s?.measured ? "unknown" : s.foundation_missing === 0 ? "pass" : s.foundation_ok === 0 ? "fail" : "amber",
           s ? `${s.foundation_ok}` : "—", "Socle niveau 1 en place",
-          s ? `sur ${s.analysed} analysés · ${s.analysed - s.foundation_ok} à compléter` : "")}
+          s ? `${s.foundation_missing} à compléter` : "")}
         {tile(tabUrl("inventaire", { trend: "up" }), "accent", s?.compared ? `${s.improving}` : "—", "En progrès sur 30 jours",
           s?.compared ? `${s.declining} en recul · ${s.compared} comparables` : "historique de moins de 30 jours")}
         {tile(tabUrl("analyse"), "fail", s?.practices ? `${Math.round(s.practices.missing)}` : "—", "Pratiques absentes par projet",
@@ -183,7 +186,7 @@ export default function Portfolio() {
     [dt?.by_tag?.length ?? 0, "Déployées par tag", "Briques déployées par tag et non par digest : l'image peut changer sans que le SBOM suive", "/vulnerabilites?vue=versions"],
     [dt?.expired_exceptions ?? 0, "Exceptions expirées", "Risques acceptés dont l'échéance est passée : à revoir avec le référent et le RSSI", `/vulnerabilites?vue=exceptions&${scopeQs}`],
     [dt?.stale_sources?.length ?? 0, "Sources de CVE pas à jour", `Plus de 2 jours sans mise à jour (${dt?.stale_sources?.map((x) => x.name).join(", ")}) : les nouvelles CVE ne sont plus signalées`, `/vulnerabilites?${scopeQs}`],
-    [s.analysed - s.foundation_ok, "Socle niveau 1 incomplet", "Projets où une pratique de base manque encore : à traiter en premier", tabUrl("inventaire", { foundation_missing: "true" })],
+    [s.foundation_missing, "Socle niveau 1 incomplet", "Projets où une pratique de base manque encore : à traiter en premier", tabUrl("inventaire", { foundation_missing: "true" })],
     [s.declining, "En recul sur 30 jours", "Projets dont le score a baissé depuis un mois", tabUrl("inventaire", { trend: "down" })],
     [s.unmeasured, "Non mesurés", "Projets jamais analysés ou dont la dernière analyse a échoué : leur maturité est inconnue", tabUrl("inventaire", { unmeasured: "true" })],
     [dt?.no_purl?.length ?? 0, "Composants sans purl", "Briques dont des composants n'ont pas de purl : Dependency-Track ne les rapproche d'aucune CVE (souvent internes, à vérifier)", "/vulnerabilites?vue=versions"],

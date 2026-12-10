@@ -42,7 +42,7 @@ def token(**over):
 def test_refused_tokens(bad):
     with pytest.raises(HTTPException) as e:
         asyncio.run(verifier().claims(bad))
-    assert e.value.status_code == 401
+    assert e.value.status_code == 401 and e.value.headers == {"WWW-Authenticate": 'Bearer realm="periskope"'}
 
 
 def test_accepted_token_and_role():
