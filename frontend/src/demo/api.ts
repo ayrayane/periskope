@@ -188,12 +188,6 @@ const RESP = ["immediate", "out_of_cycle", "scheduled", "deferred"];
 // Demo exploitation data: Log4Shell, Text4Shell and xz-utils are in KEV; EPSS made up per CVE.
 const KEV = new Set(["CVE-2021-44228", "CVE-2022-42889", "CVE-2024-3094", "CVE-2023-44487"]);
 const epssOf = (key: string) => (KEV.has(key) ? 0.94 : key.startsWith("CVE-") ? [0.94, 0.002, 0.31, 0.05, 0.0004, 0.12][[...key].reduce((a, c) => a + c.charCodeAt(0), 0) % 6] : null);
-const priorityOf = (f: { key: string; severity: string }) => {
-  const e = epssOf(f.key);
-  if (KEV.has(f.key)) return "critical";
-  if (e != null && e >= 0.1) return f.severity === "medium" ? "high" : f.severity === "low" ? "medium" : "critical";
-  return e != null && f.severity === "critical" ? "high" : f.severity;
-};
 type Finding = { key: string; severity: string; detected_at: string; type?: string };
 // The SQL's SSVC, on the demo: exploitation (KEV, EPSS), exposure (prod or no environment), automatable (the RCE-like CVEs) or critical.
 const AUTOMATABLE = new Set(["CVE-2021-44228", "CVE-2022-22965", "CVE-2022-42889", "CVE-2023-44487"]);
@@ -209,7 +203,6 @@ const late = (f: Finding, topics: string[]) => {
   const h = SLA[responseOf(f, topics)];
   return !!h && Date.parse(f.detected_at) + h * 3_600_000 < Date.now();
 };
-const PRIO = ["critical", "high", "medium", "low"];
 function vulnSummary(items: Demo[]) {
   const measured = items.filter((x) => x.vulns);
   if (!measured.length) return null;
@@ -220,9 +213,8 @@ function vulnSummary(items: Demo[]) {
   const found = measured.flatMap((x) => (x.findings ?? []).map((f) => ({ f, t: x.topics })));
   const overdue = Object.fromEntries(Object.keys(SLA).map((k) => [k, found.filter(({ f, t }) => responseOf(f, t) === k && late(f, t)).length]));
   const byResponse = Object.fromEntries(RESP.map((k) => [k, found.filter(({ f, t }) => responseOf(f, t) === k).length]));
-  const byPriority = Object.fromEntries(PRIO.map((k) => [k, found.filter(({ f }) => priorityOf(f) === k).length]));
   return { ...sums, total: SEV.reduce((s, k) => s + sums[k], 0), projects: measured.length, exposed, sla_hours: SLA, overdue, dated: found.length,
-    by_response: byResponse, by_priority: byPriority, kev: found.filter(({ f }) => KEV.has(f.key)).length };
+    by_response: byResponse, kev: found.filter(({ f }) => KEV.has(f.key)).length };
 }
 
 class DemoError extends Error {
@@ -340,8 +332,8 @@ function dtRoute(p: string, q: URLSearchParams): unknown {
       else if (places.some((pl) => pl.brick === brickName(x)) || BRICKS.some((y) => y === x && (y.findings ?? []).some((v) => v.key === key))) fixed.push(row);
     }
     for (const x of PROJECTS) for (const f of x.findings ?? []) if (f.key === key) ledger.push({ instance: x.instance, path: x.path, opened_at: f.detected_at, closed_at: null,
-      priority: priorityOf(f), response: responseOf(f, x.topics), deadline_at: SLA[responseOf(f, x.topics)] ? iso(Date.parse(f.detected_at) + SLA[responseOf(f, x.topics)] * 3_600_000) : null });
-    if (key === "CVE-2022-22965") ledger.push({ instance: BRICKS[0].instance, path: BRICKS[0].path, opened_at: iso(NOW - 300 * DAY), closed_at: iso(NOW - 250 * DAY), priority: "critical", response: "immediate", deadline_at: iso(NOW - 293 * DAY) });
+      response: responseOf(f, x.topics), deadline_at: SLA[responseOf(f, x.topics)] ? iso(Date.parse(f.detected_at) + SLA[responseOf(f, x.topics)] * 3_600_000) : null });
+    if (key === "CVE-2022-22965") ledger.push({ instance: BRICKS[0].instance, path: BRICKS[0].path, opened_at: iso(NOW - 300 * DAY), closed_at: iso(NOW - 250 * DAY), response: "immediate", deadline_at: iso(NOW - 293 * DAY) });
     if (!places.length && !ledger.length) throw new DemoError(404, "CVE introuvable.");
     return { key, places, fixed_in: fixed, ledger, issues: ISSUES.filter((x) => x.key === key), issue_instances: [...new Set(ledger.map((l) => l.instance))] };
   }
@@ -364,7 +356,7 @@ function dtRoute(p: string, q: URLSearchParams): unknown {
     const months = Array.from({ length: 6 }, (_, k) => {
       const d = new Date(NOW); d.setDate(1); d.setMonth(d.getMonth() - 5 + k);
       const fixed = [9, 12, 7, 14, 11, 8][k], on = [5, 8, 6, 12, 10, 8][k];
-      return { month: d.toISOString().slice(0, 10), critical_fixed: fixed, critical_on_time: on, days: { critical: [14, 11, 9, 7, 6, 5][k], high: [40, 35, 33, 28, 26, 22][k], medium: [80, 76, 70, 66, 61, 58][k], low: null },
+      return { month: d.toISOString().slice(0, 10), immediate_fixed: fixed, immediate_on_time: on, days: { immediate: [14, 11, 9, 7, 6, 5][k], out_of_cycle: [40, 35, 33, 28, 26, 22][k], scheduled: [80, 76, 70, 66, 61, 58][k], deferred: null },
         overdue_stock: [64, 58, 51, 47, 40, 33][k] };
     });
     return { months, sbom: { bricks: BRICKS.length, with_sbom: BRICKS.filter(sbom).length }, exceptions: { active: 1, expired: 2 } };
@@ -474,29 +466,27 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
       if (late(f, t)) g.overdue++;
       const r = CERT.final(x, f).response;
       if (RESP.indexOf(r) < RESP.indexOf(g.response)) g.response = r;
-      Object.assign(g, { priority: priorityOf(f), kev: KEV.has(f.key), epss: epssOf(f.key), percentile: null });
+      Object.assign(g, { kev: KEV.has(f.key), epss: epssOf(f.key), percentile: null });
       if (f.detected_at < g.detected_at) g.detected_at = f.detected_at;
       groups.set(f.key, g);
     }
     const rank = (s: string) => SEV.indexOf(s as (typeof SEV)[number]);
     for (const g of groups.values()) Object.assign(g, CERT.flags(g.key, measured.filter((x) => x.findings!.some((f) => f.key === g.key))));
     if (q.get("contested")) for (const [k, g] of groups) if (!(g as { contested?: boolean }).contested) groups.delete(k);
-    return { measured: measured.length, sla_hours: SLA, items: [...groups.values()].filter((g) => !q.get("severity") || g.severity === q.get("severity")).sort((a, b) => RESP.indexOf(a.response) - RESP.indexOf(b.response) || rank(priorityOf(a)) - rank(priorityOf(b)) || rank(a.severity) - rank(b.severity) || b.projects - a.projects || a.key.localeCompare(b.key)) };
+    return { measured: measured.length, sla_hours: SLA, items: [...groups.values()].filter((g) => !q.get("severity") || g.severity === q.get("severity")).sort((a, b) => RESP.indexOf(a.response) - RESP.indexOf(b.response) || rank(a.severity) - rank(b.severity) || b.projects - a.projects || a.key.localeCompare(b.key)) };
   }
   if (p === "/vulnerabilities/projects") {
-    return inScope(q).flatMap((x) => (x.findings ?? []).filter((f) => f.key === q.get("key")).map((f) => ({ instance: x.instance, path: x.path, score: x.score, coverage: x.coverage, severity: f.severity, type: DT_TYPES.has(f.type) && dtTrees(x) ? "dependency_track" : f.type, detected_at: f.detected_at, overdue: late(f, x.topics), priority: priorityOf(f),
+    return inScope(q).flatMap((x) => (x.findings ?? []).filter((f) => f.key === q.get("key")).map((f) => ({ instance: x.instance, path: x.path, score: x.score, coverage: x.coverage, severity: f.severity, type: DT_TYPES.has(f.type) && dtTrees(x) ? "dependency_track" : f.type, detected_at: f.detected_at, overdue: late(f, x.topics),
       ...CERT.final(x, f), kev: KEV.has(f.key), epss: epssOf(f.key), ...(DT_TYPES.has(f.type) && dtTrees(x) ? { trees: dtTrees(x), components: [] } : {}) })))
       .sort((a, b) => SEV.indexOf(a.severity) - SEV.indexOf(b.severity) || a.instance.localeCompare(b.instance) || a.path.localeCompare(b.path));
   }
   if (p === "/vulnerabilities/by-project") {
     const needle = q.get("q")?.toLowerCase(), offset = Number(q.get("offset") ?? 0), limit = Number(q.get("limit") ?? 50);
     const rows = inScope(q).filter((x) => x.findings?.length && (!needle || x.path.toLowerCase().includes(needle))).map((x) => {
-      const f = x.findings!, by = Object.fromEntries(PRIO.map((k) => [k, f.filter((v) => priorityOf(v) === k).length]));
-      const resp = Object.fromEntries(["immediate", "out_of_cycle"].map((k) => [k, f.filter((v) => responseOf(v, x.topics) === k).length]));
+      const f = x.findings!, resp = Object.fromEntries(RESP.map((k) => [k, f.filter((v) => responseOf(v, x.topics) === k).length]));
       return { instance: x.instance, path: x.path, score: x.score, coverage: x.coverage, total: f.length, overdue: f.filter((v) => late(v, x.topics)).length,
-        kev: f.filter((v) => KEV.has(v.key)).length, by_priority: by, by_response: resp };
-    }).sort((a, b) => b.by_priority.critical - a.by_priority.critical || b.by_priority.high - a.by_priority.high || b.by_priority.medium - a.by_priority.medium
-      || b.by_priority.low - a.by_priority.low || b.overdue - a.overdue || b.total - a.total || a.path.localeCompare(b.path));
+        kev: f.filter((v) => KEV.has(v.key)).length, by_response: resp };
+    }).sort((a, b) => RESP.reduce((d, k) => d || b.by_response[k] - a.by_response[k], 0) || b.overdue - a.overdue || b.total - a.total || a.path.localeCompare(b.path));
     return { items: rows.slice(offset, offset + limit), next_offset: offset + limit < rows.length ? offset + limit : null };
   }
   if (p === "/projects/trend") {

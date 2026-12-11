@@ -269,8 +269,9 @@ def test_ledger_indicators_and_alerts(dt_env, database_url, monkeypatch, tmp_pat
     api.who["v"] = Viewer(f"s-{uuid.uuid4().hex}", "root", admin=True)
     ind = api.get("/api/v1/indicators?months=3").json()
     this = ind["months"][-1]
-    # Detected 400 days ago, fixed today: a critical fixed late, open 400 days.
-    assert (this["critical_fixed"], this["critical_on_time"]) == (1, 0) and this["days"]["critical"] == pytest.approx(400, abs=1)
+    # Detected 400 days ago, fixed today: a CVE to fix « Immédiat » (Log4Shell, exploited, in prod) fixed late, open 400 days.
+    assert [(r["key"], r["response"]) for r in rows if r["key"] == "CVE-2021-44228"] == [("CVE-2021-44228", "immediate")]
+    assert (this["immediate_fixed"], this["immediate_on_time"]) == (1, 0) and this["days"]["immediate"] == pytest.approx(400, abs=1)
     assert ind["sbom"] == {"bricks": 5, "with_sbom": 4} and ind["exceptions"] == {"active": 0, "expired": 1}   # every delivered brick; lib has none
 
     # Alerts: each new critical (here the DT critical of « mystery » has no project) once, the stale NVD mirror once a day.

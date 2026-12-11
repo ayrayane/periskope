@@ -86,8 +86,8 @@ def good() -> dict[str, Any]:
                              "signatures": [{"image": "registry.test/team/app", "digest": "sha256:" + "c" * 64, "verified": True, "key_id": "cosign.pub",
                                              "detail": "signature cosign valide (clé cosign.pub)"}]}],
             "storage": [{"kind": "harbor", "host": "registry.test", "name": "team", "immutable": True, "audit": True, "detail": "toutes les versions immuables"}],
-            "ledger": [{"priority": "high", "opened_at": datetime(2026, 10, 1, tzinfo=UTC), "closed_at": datetime(2026, 10, 20, tzinfo=UTC), "deadline_at": datetime(2026, 10, 31, tzinfo=UTC)},
-                       {"priority": "low", "opened_at": datetime(2026, 10, 1, tzinfo=UTC), "closed_at": None, "deadline_at": datetime(2026, 12, 30, tzinfo=UTC)}]},
+            "ledger": [{"response": "out_of_cycle", "opened_at": datetime(2026, 10, 1, tzinfo=UTC), "closed_at": datetime(2026, 10, 20, tzinfo=UTC), "deadline_at": datetime(2026, 10, 31, tzinfo=UTC)},
+                       {"response": "scheduled", "opened_at": datetime(2026, 10, 1, tzinfo=UTC), "closed_at": None, "deadline_at": datetime(2026, 12, 30, tzinfo=UTC)}]},
         "tree": [{"path": p, "type": "blob"} for p in (
             ".gitignore", ".pre-commit-config.yaml", "SECURITY.md", "CODEOWNERS", "Dockerfile", "pyproject.toml", "uv.lock",
             "tests/test_auth.py", "tests/integration/test_access_control.py", "src/app.py")],

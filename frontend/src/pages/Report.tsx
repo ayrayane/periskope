@@ -153,23 +153,23 @@ export default function Report() {
 const MONTH = new Intl.DateTimeFormat("fr-FR", { month: "long", year: "numeric" });
 const days = (d: number | null | undefined) => (d == null ? "—" : `${Math.round(d)} j`);
 
-/** The five indicators for management (D11): the commitment kept on critical CVEs, real speed, the debt, SBOM trust, accepted risks. */
+/** The five indicators for management (D11): the commitment kept on what is to fix « Immédiat », real speed, the debt, SBOM trust, accepted risks. */
 function Kpis({ i }: { i: Indicators }) {
   // The cyber cell's decisions in force on the reader's projects: the policy overruled in context, counted so they can be audited.
   const cert = useQuery({ queryKey: ["cert-summary"], queryFn: () => api<{ active: Partial<Record<"lower" | "raise" | "not_affected" | "confirm" | "source", number>> }>("/cert/summary") });
   const decided = cert.data?.active ?? {};
   const last = i.months.at(-1)!;
-  const onTime = (m: Indicators["months"][number]) => (m.critical_fixed ? `${Math.round((100 * m.critical_on_time) / m.critical_fixed)} %` : "—");
+  const onTime = (m: Indicators["months"][number]) => (m.immediate_fixed ? `${Math.round((100 * m.immediate_on_time) / m.immediate_fixed)} %` : "—");
   const trend = i.months.length > 1 ? last.overdue_stock - i.months.at(-2)!.overdue_stock : 0;
   return (
     <section className="report-block">
       <h2>Indicateurs de suivi des vulnérabilités</h2>
-      <p>Cibles proposées : 90 % des CVE critiques corrigées dans les délais, critiques corrigées en 7 jours en moyenne, stock hors délai en baisse chaque mois,
+      <p>Cibles proposées : 90 % des CVE à traiter en Immédiat corrigées dans les délais, en 7 jours en moyenne, stock hors délai en baisse chaque mois,
         100 % des briques en prod avec un SBOM, aucune exception expirée. Une CVE est corrigée quand elle ne reste dans aucune version en service.</p>
       <section className="report-kpis" aria-label="Indicateurs du mois">
-        <div><b className={last.critical_fixed && last.critical_on_time / last.critical_fixed >= 0.9 ? "t-pass" : last.critical_fixed ? "t-fail" : ""}>{onTime(last)}</b>
-          <span>critiques corrigées dans les délais ce mois-ci ({last.critical_on_time} sur {last.critical_fixed})</span></div>
-        <div><b className={last.days.critical != null && last.days.critical > 7 ? "t-fail" : ""}>{days(last.days.critical)}</b><span>délai moyen de correction d'une critique</span></div>
+        <div><b className={last.immediate_fixed && last.immediate_on_time / last.immediate_fixed >= 0.9 ? "t-pass" : last.immediate_fixed ? "t-fail" : ""}>{onTime(last)}</b>
+          <span>CVE Immédiat corrigées dans les délais ce mois-ci ({last.immediate_on_time} sur {last.immediate_fixed})</span></div>
+        <div><b className={last.days.immediate != null && last.days.immediate > 7 ? "t-fail" : ""}>{days(last.days.immediate)}</b><span>délai moyen de correction d'une CVE Immédiat</span></div>
         <div><b className={trend > 0 ? "t-fail" : "t-pass"}>{last.overdue_stock}</b><span>CVE ouvertes hors délai ({trend > 0 ? `+${trend}` : trend} sur un mois)</span></div>
         <div><b className={i.sbom && i.sbom.bricks && i.sbom.with_sbom < i.sbom.bricks ? "t-fail" : "t-pass"}>{i.sbom?.bricks ? `${Math.round((100 * i.sbom.with_sbom) / i.sbom.bricks)} %` : "—"}</b>
           <span>briques en prod avec un SBOM{i.sbom ? ` (${i.sbom.with_sbom} sur ${i.sbom.bricks})` : " (Dependency-Track non configuré)"}</span></div>
@@ -183,11 +183,11 @@ function Kpis({ i }: { i: Indicators }) {
         })()}
       </section>
       <table aria-label="Indicateurs de suivi par mois" className="report-table">
-        <thead><tr><th scope="col">Mois</th><th scope="col">Critiques corrigées dans les délais</th><th scope="col">Délai moyen (critique / élevée / moyenne)</th><th scope="col">Stock hors délai en fin de mois</th></tr></thead>
+        <thead><tr><th scope="col">Mois</th><th scope="col">Immédiat corrigées dans les délais</th><th scope="col">Délai moyen (Immédiat / Hors cycle / Planifié)</th><th scope="col">Stock hors délai en fin de mois</th></tr></thead>
         <tbody>
           {i.months.map((m) => (
-            <tr key={m.month}><td>{MONTH.format(new Date(m.month))}</td><td>{onTime(m)}{m.critical_fixed ? ` (${m.critical_on_time}/${m.critical_fixed})` : ""}</td>
-              <td>{days(m.days.critical)} / {days(m.days.high)} / {days(m.days.medium)}</td><td>{m.overdue_stock}</td></tr>
+            <tr key={m.month}><td>{MONTH.format(new Date(m.month))}</td><td>{onTime(m)}{m.immediate_fixed ? ` (${m.immediate_on_time}/${m.immediate_fixed})` : ""}</td>
+              <td>{days(m.days.immediate)} / {days(m.days.out_of_cycle)} / {days(m.days.scheduled)}</td><td>{m.overdue_stock}</td></tr>
           ))}
         </tbody>
       </table>

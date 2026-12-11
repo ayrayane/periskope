@@ -93,12 +93,12 @@ A project's environment is the GitLab topic it carries: `prod`, `test` or `dev` 
 
 A project is **measured** when its last analysis succeeded; « Non mesurés » are the others (never analysed, or last analysis failed: their old score is kept on the project page, but left out of the averages). The CSV export holds what the list shows: same scope, same filters (`q`, `failed`, `unmeasured`, …). An unknown query parameter is refused (422). The OpenAPI schema is served only with `api.docs: true` (`/api/v1/openapi.json`, `/api/v1/docs`).
 
-## Vulnerability priority (KEV and EPSS)
+## Vulnerability response (KEV, EPSS, SSVC)
 
-Each open CVE gets a priority (shown) and an SSVC response, which sets its correction deadline (Immédiat 7 days, Hors cycle 30,
-Planifié 90, Différé none; admin settings, counted from the first detection). The priority:
-listed in CISA's KEV catalogue → critical; EPSS at or above the threshold (10 % by default) → severity raised one level;
-EPSS below it → a critical comes down to high; no EPSS → the severity. The SSVC response (CISA's deployer tree, reduced to what
+Each open CVE shows its severity (CVSS in the project's environment) and an SSVC response, which sets its correction deadline
+(Immédiat 7 days, Hors cycle 30, Planifié 90, Différé none; admin settings, counted from the first detection), with the KEV and EPSS
+badges that explain it. There is one scale of urgency, the response: lists sort by it, the indicators, the « Immédiat » alert and the
+DSOMM evidence `ledger.*` count by it (the P1–P4 priority of 1.10 is gone; the ledger keeps its column for history). The SSVC response (CISA's deployer tree, reduced to what
 Periskope knows): exploitation from KEV and EPSS, exposure from the environment (a `prod` tree in Dependency-Track, else the `prod`
 topic; a project without environment counts as prod), automatable from the CVSS vector (network, no privilege, no user) or a
 critical severity. Exploited in prod → Immédiat; exploited elsewhere, likely exploited in prod, or automatable/critical in prod →
@@ -123,7 +123,7 @@ vulnFeeds:
 ```
 
 A feed that fails keeps the previous day's data; the Vulnerabilities tab shows each feed's date and last error. Empty URLs:
-priority is the severity.
+nothing counts as exploited, the response follows severity and exposure alone.
 
 ## Dependency-Track
 
@@ -174,7 +174,7 @@ VIEW_VULNERABILITY and SYSTEM_CONFIGURATION_READ, the last one to read when the 
 Every open finding is also kept in a ledger (opened, deadline, closed), refreshed every 5 minutes: it gives the follow-up sheet
 of a CVE and the five indicators of the report. A CVE is closed when it is in no running version any more (D15).
 
-Alerts (`alerts.secret`, Mattermost incoming webhook): a score drop, a new vulnerability of critical priority (once per CVE and
+Alerts (`alerts.secret`, Mattermost incoming webhook): a score drop, a new vulnerability to fix « Immédiat » (once per CVE and
 project, naming the security referents of CODEOWNERS), a stale CVE source (once a day).
 
 Pages: Vulnérabilités › « Par version livrée » (each tree, two side by side), « Exceptions et VEX », the « Fiche de suivi »
@@ -198,6 +198,6 @@ Periskope itself calls only GitLab, Keycloak and the two feed URLs: no CDN, no w
    and only if enabled KEDA (`keda`), Crossplane (`crossplane`) and the Prometheus operator (`monitoring`).
 4. **Private CA** of Keycloak, GitLab and Nexus: a ConfigMap with `ca.crt`, named in `oidc.caConfigMap`.
 5. **Dependency-Track**: its own mirrors of NVD, GitHub and OSV (daily copy in Nexus); Periskope only needs DT's URL.
-6. **KEV and EPSS**: the daily Nexus copy above (`{date}` URLs, filled by a scheduled job on a runner that has Internet). Without it, Periskope works and priority is GitLab's severity alone.
+6. **KEV and EPSS**: the daily Nexus copy above (`{date}` URLs, filled by a scheduled job on a runner that has Internet). Without it, Periskope works and the response ignores exploitation.
 
 The only link out is « Fiche NVD » on a CVE (nvd.nist.gov, opened in the user's browser): dead without Internet, nothing else depends on it.

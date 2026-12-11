@@ -286,7 +286,7 @@ REFERENTS = ("(SELECT r.results->'repo.security_champion'->>'message' FROM runs 
 
 async def alerts() -> None:
     """Posted once each to the alert webhook (Mattermost reads `text`, other tools `props`): a score drop on a default branch,
-    a new vulnerability of critical priority (once per CVE and project, naming its referent), a CVE source older than 2 days, and
+    a new vulnerability to fix « Immédiat » (once per CVE and project, naming its referent), a CVE source older than 2 days, and
     tonight's analyses still failed after every retry (once per instance and night, not once per run), and an instance token the
     source refuses (once, said again only after the token was accepted in between)."""
     url_file = secret("periskope-alerts") / "url"
@@ -305,7 +305,7 @@ async def alerts() -> None:
     # Opened in the last week only: switching alerts on never floods the channel with the old stock.
     critical = await db.fetch(
         f"SELECT p.id, p.instance, p.path, l.key, l.response, l.deadline_at, {REFERENTS} AS owners FROM vuln_ledger l JOIN projects p ON p.id = l.project_id"
-        " WHERE l.closed_at IS NULL AND l.priority = 'critical' AND l.opened_at > now() - interval '7 days' ORDER BY l.opened_at")
+        " WHERE l.closed_at IS NULL AND l.response = 'immediate' AND l.opened_at > now() - interval '7 days' ORDER BY l.opened_at")
     stale = [r for r in await db.fetch("SELECT name, completed_at FROM vuln_sources") if r["completed_at"] is None or r["completed_at"] < datetime.now(TZ) - STALE] \
         if dtrack.configured() or env("KEV_URL", "") or env("EPSS_URL", "") or env("CERTFR_URL", "") else []
     tries = int(env("NIGHTLY_TRIES", "3"))
@@ -340,7 +340,7 @@ async def alerts() -> None:
             link = f" {base}/vulnerabilites?cve={r['key']}" if base else ""
             due = f", à corriger avant le {r['deadline_at'].astimezone(TZ):%d/%m/%Y}" if r["deadline_at"] else ""
             await post(client, url, "critical", f"{r['id']}:{r['key']}",
-                       f"Periskope : {r['key']} (priorité critique) est ouverte sur {r['path']} ({r['instance']}){due}. Référent : {owners}.{link}",
+                       f"Periskope : {r['key']} (réponse Immédiat) est ouverte sur {r['path']} ({r['instance']}){due}. Référent : {owners}.{link}",
                        {"instance": r["instance"], "project": r["path"], "cve": r["key"], "response": r["response"]})
         for r in stale:
             # Once a day per source while it stays stale.

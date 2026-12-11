@@ -120,21 +120,21 @@ async def annual_review(ctx: Context) -> Outcome:
     return Outcome.ok(f"revue du {signed:%d/%m/%Y}, {len(zones)} zone(s) à risque : un indice, le rapport approuvé fait foi", **evidence)
 
 
-@check("ledger.kpi_targets", Depends.LIVE, f"Corriger dans les délais au moins {int(ON_TIME * 100)} % des CVE critiques et élevées, et les critiques en {CRITICAL_DAYS} jours en moyenne.")
+@check("ledger.kpi_targets", Depends.LIVE, f"Corriger dans les délais au moins {int(ON_TIME * 100)} % des CVE à traiter en Immédiat ou Hors cycle, et les Immédiat en {CRITICAL_DAYS} jours en moyenne.")
 async def kpi_targets(ctx: Context) -> Outcome:
     t = ctx.tracking or {}
     if not t.get("followed"):
         return Outcome.unknown("vulnérabilités du projet non suivies")
     since = ctx.now - timedelta(days=KPI_DAYS)
-    fixed = [x for x in t.get("ledger") or [] if x["closed_at"] and x["closed_at"] >= since and x["priority"] in ("critical", "high")]
+    fixed = [x for x in t.get("ledger") or [] if x["closed_at"] and x["closed_at"] >= since and x["response"] in ("immediate", "out_of_cycle")]
     if not fixed:
-        return Outcome.not_applicable(f"aucune CVE critique ou élevée corrigée sur {KPI_DAYS} jours")
+        return Outcome.not_applicable(f"aucune CVE Immédiat ou Hors cycle corrigée sur {KPI_DAYS} jours")
     on_time = sum(1 for x in fixed if x["deadline_at"] and x["closed_at"] <= x["deadline_at"])
-    critical = [(x["closed_at"] - x["opened_at"]).days for x in fixed if x["priority"] == "critical"]
+    critical = [(x["closed_at"] - x["opened_at"]).days for x in fixed if x["response"] == "immediate"]
     mean = sum(critical) / len(critical) if critical else None
-    evidence = {"corrigees": len(fixed), "dans_les_delais": on_time, "moyenne_critiques_jours": round(mean, 1) if mean is not None else None}
+    evidence = {"corrigees": len(fixed), "dans_les_delais": on_time, "moyenne_immediat_jours": round(mean, 1) if mean is not None else None}
     if on_time / len(fixed) < ON_TIME:
         return Outcome.fail(f"{on_time} sur {len(fixed)} corrigées dans les délais ({round(100 * on_time / len(fixed))} %, cible {int(ON_TIME * 100)} %)", **evidence)
     if mean is not None and mean > CRITICAL_DAYS:
-        return Outcome.fail(f"critiques corrigées en {mean:.1f} jours en moyenne (cible {CRITICAL_DAYS})", **evidence)
+        return Outcome.fail(f"Immédiat corrigées en {mean:.1f} jours en moyenne (cible {CRITICAL_DAYS})", **evidence)
     return Outcome.ok(f"{on_time} sur {len(fixed)} corrigées dans les délais sur {KPI_DAYS} jours", **evidence)

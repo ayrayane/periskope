@@ -12,6 +12,7 @@ from periskope_core.versions import below, fixed_in, package
 from periskope_db import Viewer
 from periskope_db import settings as hot
 from periskope_db.dt import OUTSIDE
+from periskope_db.vulns import RESPONSES
 
 # Status of a DT finding: open, not concerned (VEX: not affected, false positive), an accepted exception, or resolved.
 STATUS = ("CASE WHEN f.state = 'RESOLVED' THEN 'resolved' WHEN f.state IN ('NOT_AFFECTED', 'FALSE_POSITIVE') THEN 'not_concerned'"
@@ -156,7 +157,7 @@ def router(state: dict[str, Any], current, scoped) -> APIRouter:
         where, lparams = scoped(me, None, None)
         lparams = [*lparams, key]
         ledger = await db.fetch(
-            f"SELECT p.instance, p.path, l.opened_at, l.closed_at, l.priority, l.response, l.deadline_at FROM vuln_ledger l JOIN projects p ON p.id = l.project_id"
+            f"SELECT p.instance, p.path, l.opened_at, l.closed_at, l.response, l.deadline_at FROM vuln_ledger l JOIN projects p ON p.id = l.project_id"
             f" WHERE l.key = ${len(lparams)} AND {where} ORDER BY l.opened_at", *lparams)
         if not places and not ledger:
             raise HTTPException(404, "CVE introuvable")
@@ -219,17 +220,17 @@ def router(state: dict[str, Any], current, scoped) -> APIRouter:
     @r.get("/indicators")
     async def indicators(me: Me, instance: str | None = None, namespace: str | None = None, environment: Env = None,
                          months: int = Query(6, ge=1, le=24)) -> dict:
-        """The five indicators for management (D11), month by month from the ledger: critical CVEs fixed on time, mean time to fix
-        by priority, stock past its deadline at each month's end; SBOM coverage of what runs in prod and exceptions, today."""
+        """The five indicators for management (D11), month by month from the ledger: CVEs to fix « Immédiat » fixed on time, mean time to
+        fix by SSVC response, stock past its deadline at each month's end; SBOM coverage of what runs in prod and exceptions, today."""
         where, params = scoped(me, instance, namespace, environment)
         db = state["db"]
         n = len(params) + 1
         monthly = await db.fetch(
-            "SELECT m.month, count(*) FILTER (WHERE l.priority = 'critical' AND l.closed_at >= m.month AND l.closed_at < m.month + interval '1 month') AS critical_fixed,"
-            " count(*) FILTER (WHERE l.priority = 'critical' AND l.closed_at >= m.month AND l.closed_at < m.month + interval '1 month'"
-            "   AND (l.deadline_at IS NULL OR l.closed_at <= l.deadline_at)) AS critical_on_time,"
-            + ", ".join(f" avg(extract(epoch FROM l.closed_at - l.opened_at) / 86400) FILTER (WHERE l.priority = '{k}' AND l.closed_at >= m.month"
-                        f" AND l.closed_at < m.month + interval '1 month') AS days_{k}" for k in ("critical", "high", "medium", "low")) +
+            "SELECT m.month, count(*) FILTER (WHERE l.response = 'immediate' AND l.closed_at >= m.month AND l.closed_at < m.month + interval '1 month') AS immediate_fixed,"
+            " count(*) FILTER (WHERE l.response = 'immediate' AND l.closed_at >= m.month AND l.closed_at < m.month + interval '1 month'"
+            "   AND (l.deadline_at IS NULL OR l.closed_at <= l.deadline_at)) AS immediate_on_time,"
+            + ", ".join(f" avg(extract(epoch FROM l.closed_at - l.opened_at) / 86400) FILTER (WHERE l.response = '{k}' AND l.closed_at >= m.month"
+                        f" AND l.closed_at < m.month + interval '1 month') AS days_{k}" for k in RESPONSES) +
             f", count(*) FILTER (WHERE l.opened_at < least(m.month + interval '1 month', now()) AND (l.closed_at IS NULL OR l.closed_at >= least(m.month + interval '1 month', now()))"
             f"   AND l.deadline_at < least(m.month + interval '1 month', now())) AS overdue_stock"
             f" FROM generate_series(date_trunc('month', now()) - make_interval(months => ${n} - 1), date_trunc('month', now()), interval '1 month') AS m(month)"
@@ -241,8 +242,8 @@ def router(state: dict[str, Any], current, scoped) -> APIRouter:
         exc = await db.fetchrow(
             f"SELECT count(*) FILTER (WHERE f.expires_on >= current_date) AS active, count(*) FILTER (WHERE f.expires_on < current_date) AS expired"
             f" FROM {IN_FORCE[0]} WHERE {IN_FORCE[1]} AND {STATUS} = 'exception' AND {cond}", *bparams)
-        return {"months": [{"month": x["month"].date().isoformat(), "critical_fixed": x["critical_fixed"], "critical_on_time": x["critical_on_time"],
-                            "days": {k: None if x[f"days_{k}"] is None else round(float(x[f"days_{k}"]), 1) for k in ("critical", "high", "medium", "low")}, "overdue_stock": x["overdue_stock"]} for x in monthly],
+        return {"months": [{"month": x["month"].date().isoformat(), "immediate_fixed": x["immediate_fixed"], "immediate_on_time": x["immediate_on_time"],
+                            "days": {k: None if x[f"days_{k}"] is None else round(float(x[f"days_{k}"]), 1) for k in RESPONSES}, "overdue_stock": x["overdue_stock"]} for x in monthly],
                 "sbom": dict(sbom) if env("DT_URL", "") else None, "exceptions": dict(exc) if env("DT_URL", "") else None}
 
     return r

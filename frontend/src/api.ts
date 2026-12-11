@@ -1,5 +1,5 @@
 // Client of the Periskope API: same origin, Bearer token from Keycloak, RFC 7807 errors turned into messages.
-import { userManager } from "./auth";
+import { SIGNED_OUT, userManager } from "./auth";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public body?: unknown) {
@@ -18,11 +18,13 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     ...init,
     headers: { "Content-Type": "application/json", ...(user ? { Authorization: `Bearer ${user.access_token}` } : {}), ...init.headers },
   });
-  if (res.status === 401) {
-    await (await userManager()).signinRedirect({ state: location.pathname + location.search });
-  }
   if (!res.ok) {
     const body = await res.json().catch(() => null);
+    // Refused token: the sign-in page takes over with the API's reason, never an automatic redirect that could loop on Keycloak.
+    if (res.status === 401) {
+      await (await userManager()).removeUser();
+      window.dispatchEvent(new CustomEvent(SIGNED_OUT, { detail: body?.detail }));
+    }
     throw new ApiError(res.status, body?.detail ?? `Erreur ${res.status}`, body);
   }
   return res.status === 204 ? (undefined as T) : res.json();
@@ -62,13 +64,13 @@ export interface Vulns { critical: number; high: number; medium: number; low: nu
 
 /** SSVC response (D14): it sets the correction deadline (Immédiat, Hors cycle, Planifié; Différé has none). */
 export type Response = "immediate" | "out_of_cycle" | "scheduled" | "deferred";
-export interface VulnItem { key: string; cve: boolean; title: string; severity: keyof Vulns; projects: number; detected_at: string | null; overdue: number; priority: keyof Vulns; response: Response; kev: boolean; epss: number | null; percentile: number | null;
+export interface VulnItem { key: string; cve: boolean; title: string; severity: keyof Vulns; projects: number; detected_at: string | null; overdue: number; response: Response; kev: boolean; epss: number | null; percentile: number | null;
   // A CERT-FR alert, sources that disagree on the CVSS score, a CERT decision in force. Older APIs do not send them.
   certfr?: boolean; contested?: boolean; decided?: boolean }
 // envs, trees, components: where Dependency-Track finds it (type dependency_track).
-export interface VulnProject { instance: string; path: string; score: number | null; coverage: number | null; severity: keyof Vulns; type: string; detected_at: string | null; overdue: boolean; priority: keyof Vulns; response: Response; kev: boolean; epss: number | null; envs?: string[] | null; trees?: string[] | null; components?: string[] | null }
-/** A project's open vulnerabilities, counted by priority, past their deadline and exploited (KEV). */
-export interface VulnByProject { instance: string; path: string; score: number | null; coverage: number | null; total: number; overdue: number; kev: number; by_priority: Partial<Record<keyof Vulns, number>>; by_response: Partial<Record<Response, number>> }
+export interface VulnProject { instance: string; path: string; score: number | null; coverage: number | null; severity: keyof Vulns; type: string; detected_at: string | null; overdue: boolean; response: Response; kev: boolean; epss: number | null; envs?: string[] | null; trees?: string[] | null; components?: string[] | null }
+/** A project's open vulnerabilities, counted by SSVC response, past their deadline and exploited (KEV). */
+export interface VulnByProject { instance: string; path: string; score: number | null; coverage: number | null; total: number; overdue: number; kev: number; by_response: Record<Response, number> }
 /** Correction deadlines in hours by SSVC response (Différé has none). */
 export type Sla = Partial<Record<Response, number>>;
 /** One analysed branch of a project: its latest run and its latest successful score. */
@@ -89,7 +91,7 @@ export interface Summary { total: number; analysed: number; measured: number; fo
   vuln_coverage: Record<VulnCoverage, number>;
   // null: no project of the scope measured (GitLab without Ultimate).
   vulns: (Vulns & { total: number; projects: number; exposed: { instance: string; path: string; vulns: Vulns }[]; sla_hours: Sla; overdue: Sla;
-    by_response: Record<Response, number>; by_priority: Partial<Record<keyof Vulns, number>>; dated: number; kev: number }) | null;
+    by_response: Record<Response, number>; dated: number; kev: number }) | null;
   feeds: Record<"kev" | "epss", Feed> & { certfr?: Feed };
   // Every CVE source and its last completed update: KEV and EPSS (Periskope), NVD, GitHub, OSV (Dependency-Track).
   sources: Source[];
@@ -109,7 +111,7 @@ export interface DtPlace { tree_uuid: string; tree: string; env: string | null; 
   state: string | null; analysis_response: string | null; justification: string | null; detail: string | null; analysed_at: string | null; expires_on: string | null; attributed_at: string | null;
   status: "open" | "not_concerned" | "exception" | "resolved"; response: Response }
 export interface CveSheet { key: string; places: DtPlace[]; fixed_in: { tree: string; env: string | null; tree_active: boolean; brick: string; version: string | null; active: boolean }[];
-  ledger: { instance: string; path: string; opened_at: string; closed_at: string | null; priority: string | null; response: Response | null; deadline_at: string | null }[];
+  ledger: { instance: string; path: string; opened_at: string; closed_at: string | null; response: Response | null; deadline_at: string | null }[];
   // GitLab issues opened from Periskope to fix it, and the instances where one can be opened with one's own GitLab account.
   issues?: { instance: string; path: string; iid: number; url: string }[]; issue_instances?: string[] }
 export interface DtException { key: string; title: string | null; severity: keyof Vulns; kind: "exception" | "not_concerned"; state: string | null; justification: string | null; response: string | null;
@@ -123,7 +125,7 @@ type DtBrickRef = { uuid: string; name: string; version: string | null; componen
 /** What Dependency-Track says needs doing in the scope (null fields when DT is not configured). */
 export interface DtWork { configured: boolean; synced_at?: string | null; no_sbom?: DtBrickRef[]; by_tag?: DtBrickRef[]; no_purl?: DtBrickRef[]; expired_exceptions?: number; stale_sources?: { name: string; completed_at: string | null; via: string }[] }
 /** The five indicators for management (D11), month by month from the ledger, and today's SBOM coverage and exceptions. */
-export interface Indicators { months: { month: string; critical_fixed: number; critical_on_time: number; days: Partial<Record<keyof Vulns, number | null>>; overdue_stock: number }[];
+export interface Indicators { months: { month: string; immediate_fixed: number; immediate_on_time: number; days: Partial<Record<Response, number | null>>; overdue_stock: number }[];
   sbom: { bricks: number; with_sbom: number } | null; exceptions: { active: number; expired: number } | null }
 /** An exploitation feed read from the internal mirror: configured or not, last good read, last error. */
 export interface Feed { configured: boolean; fetched_at?: string | null; rows?: number | null; published?: string | null; error?: string | null }
@@ -291,7 +293,7 @@ export interface Decision {
 }
 export interface CveProject {
   instance: string; path: string; severity: keyof Vulns; env_severity: keyof Vulns; base_score: number | null; env_score: number | null; env_vector: string | null;
-  profile: string | null; priority: keyof Vulns; policy: Response; response: Response; decision: number | null; dev_only: boolean; exposed: boolean; deadline_at: string | null;
+  profile: string | null; policy: Response; response: Response; decision: number | null; dev_only: boolean; exposed: boolean; deadline_at: string | null;
 }
 export interface CveContext {
   key: string;

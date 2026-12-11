@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.12.0 — 2026-12-11
+
+- One scale of urgency: the P1–P4 priority is gone. A CVE shows its severity and its SSVC response (which sets the deadline), with the KEV and EPSS badges that explain it; lists sort by response then severity, « Par projet » counts by response, the report's indicators follow « Immédiat » (fixed on time, mean days by response), the alert fires on a new « Immédiat » finding, and the DSOMM evidence `ledger.sla` and `ledger.kpi_targets` count by response. The ledger keeps its priority column for history. API: `priority` and `by_priority` leave the vulnerability answers; indicators carry `immediate_fixed`, `immediate_on_time` and `days` by response.
+- A sign-in page: the badge, one sentence and a « Se connecter » button; nothing leaves for Keycloak before the click. A failure stays on the page and says what happened and what to do: Keycloak unreachable (with its address), access refused, a request expired or opened in another tab, a client misconfigured, a token the API refuses (with the API's reason), a session that expired; the raw message is folded under « Détail technique », and « Réessayer la connexion » starts again.
+- An API 401 no longer redirects to Keycloak on its own: when Keycloak signs someone in but the API refuses the token, that redirect looped; the sign-in page now shows the API's reason.
+- Vulnérabilités: the analysis coverage and the open vulnerabilities by severity come first, on every view.
+- « Par CVE » fits its card at every width, no sideways scroll: fixed columns, a description cut at two lines (whole in its tooltip), long tokens (package coordinates, URLs) broken anywhere; the list and its detail sit side by side from 1400 px only.
+
 ## 1.11.1 — 2026-12-11
 
 - Periskope opens on « Mesure »; « Inventaire » is the second tab (`?onglet=inventaire`), and every figure that lists projects still leads to it.

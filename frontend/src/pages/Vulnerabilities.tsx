@@ -7,7 +7,7 @@ import { Exceptions, QuickWins, Versions } from "../components/Dtrack";
 import { useScopeData } from "../components/GroupNav";
 import { EnvFilter, scopeQuery } from "../components/Pilot";
 import { Score, Skeleton } from "../components/status";
-import { Age, CveLink, NOT_MEASURED, Priority, PRIORITY_RANK, Response, RESPONSES, Severity, SevTag, span, urgent, VulnBar } from "../components/Vulns";
+import { Age, CveLink, Exploitation, NOT_MEASURED, Response, RESPONSES, Severity, SevTag, span, urgent, VulnBar } from "../components/Vulns";
 import Select from "../components/Select";
 
 const SCANNER: Record<string, string> = {
@@ -88,91 +88,10 @@ export default function Vulnerabilities() {
       <EnvFilter counts={summary.data?.envs} />
       </div>
 
-      {view === "versions" && <Versions />}
-      {view === "gains" && <QuickWins qs={scope} />}
-      {view === "exceptions" && <Exceptions qs={scope} />}
-      {(byCve || byProject) && <form className="filters" role="search" onSubmit={(e) => e.preventDefault()}>
-        <label className="search">
-          <span className="sr-only">{byProject ? "Rechercher un projet" : "Rechercher une CVE ou un titre"}</span>
-          <input type="search" placeholder={byProject ? "Nom du projet" : "CVE ou titre"} value={search} onChange={(e) => setSearch(e.target.value)} />
-        </label>
-        <Select label="Instance GitLab" hideLabel value={instance ?? ""} onChange={(v) => set({ instance: v || null, namespace: null, cve: null })}
-          options={[["", "Toutes les instances"], ...instances.map((i) => [i.slug, i.name] as const)]} />
-        {namespace && <button type="button" className="chip" onClick={() => set({ namespace: null, cve: null })} aria-label={`Retirer le filtre groupe ${namespace}`}>Groupe {namespace} ✕</button>}
-        {!byProject && <Select label="Sévérité" hideLabel value={severity} onChange={(v) => set({ severite: v || null })} options={LEVELS} />}
-        {!byProject && <button type="button" className="chip" aria-pressed={contested} onClick={() => set({ conteste: contested ? null : "1" })}
-          title="Les sources (NVD, GitHub, OSV) s'écartent de 2 points ou plus sur le score CVSS">Scores contestés{contested ? " ✕" : ""}</button>}
-      </form>}
-
-      {byProject && <ByProject qs={listQs} sla={summary.data?.vulns?.sla_hours} name={name} />}
-      {byCve && list.isError && <p className="error" role="alert">{(list.error as Error).message}</p>}
-      {byCve && list.isLoading && <Skeleton lines={8} label="Chargement des vulnérabilités…" />}
-      {byCve && list.data && list.data.measured === 0 && <p className="empty">{NOT_MEASURED}</p>}
-      {byCve && list.data && list.data.measured > 0 && (
-        <div className="vulns-split">
-          <section className="card" aria-labelledby="vuln-list-title">
-            <h2 id="vuln-list-title">{items.length}{items.length === 1000 ? "+" : ""} vulnérabilité{items.length > 1 ? "s" : ""}</h2>
-            {items.length === 0 ? <p className="muted">Aucune vulnérabilité ouverte ne correspond.</p> : (
-              <table aria-labelledby="vuln-list-title" className="vuln-table">
-                <thead><tr><th scope="col">Identifiant</th><th scope="col">Sévérité</th><th scope="col">Priorité et réponse</th><th scope="col">Ouverte depuis</th><th scope="col" className="num">Projets</th></tr></thead>
-                <tbody>
-                  {items.map((v) => (
-                    <tr key={v.key} aria-selected={v.key === key} className={v.key === key ? "selected" : undefined}>
-                      <td>
-                        <button type="button" className={`link vuln-key${v.cve ? " vuln-id" : ""}`} onClick={() => set({ cve: v.key })}>{v.cve ? v.key : v.title}</button>
-                        {v.cve && <span className="muted small vuln-title">{v.title}</span>}
-                      </td>
-                      <td><SevTag s={v.severity} /></td>
-                      <td><Priority p={v.priority} kev={v.kev} epss={v.epss} /> <Response r={v.response} /> <CertTags v={v} /></td>
-                      <td><Age since={v.detected_at} overdue={v.overdue > 0} deadline={list.data!.sla_hours[v.response]} />
-                        {v.overdue > 0 && v.overdue < v.projects && <span className="muted small vuln-title">{v.overdue} projet{v.overdue > 1 ? "s" : ""} sur {v.projects}</span>}</td>
-                      <td className="num">{v.projects}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </section>
-
-          <section className="card vuln-detail" aria-labelledby="vuln-detail-title" aria-live="polite">
-            {!key ? <p className="muted">Choisissez une vulnérabilité pour voir les projets touchés.</p> : (
-              <>
-                <h2 id="vuln-detail-title">{selected?.cve || !selected ? key : selected.title}</h2>
-                {/* Hidden from the list by a search, the chosen CVE keeps its severity: the worst of its projects, which come first. */}
-                {(selected || projects.data?.[0]) && <p className="vuln-meta"><span className="muted small">Sévérité</span> <SevTag s={selected?.severity ?? projects.data![0].severity} />
-                  {selected && <><span className="muted small">Priorité</span> <Priority p={selected.priority} kev={selected.kev} epss={selected.epss} />
-                    <span className="muted small">Réponse</span> <Response r={selected.response} /></>}{selected?.cve && <span>{selected.title}</span>}
-                  <Link to={`/vulnerabilites/cve/${encodeURIComponent(key)}`}>Fiche de suivi</Link>
-                  <CveLink k={key} /></p>}
-                {projects.isLoading && <Skeleton lines={4} label="Chargement des projets…" />}
-                {projects.isError && <p className="error" role="alert">{(projects.error as Error).message}</p>}
-                {projects.data && (
-                  <>
-                    <h3 className="vulns-sub">{projects.data.length} projet{projects.data.length > 1 ? "s" : ""} touché{projects.data.length > 1 ? "s" : ""}</h3>
-                    <table aria-label="Projets touchés" className="vuln-table">
-                      <thead><tr><th scope="col">Projet</th><th scope="col">Détectée par</th><th scope="col">Réponse et ancienneté</th><th scope="col">Score</th></tr></thead>
-                      <tbody>
-                        {projects.data.map((p) => (
-                          <tr key={`${p.instance}/${p.path}`}>
-                            <td><Link to={`/p/${p.instance}/${p.path}`} title={p.path}>{p.path.split("/").at(-1)}</Link><span className="muted small vuln-title">{name(p.instance)} · {group(p.path)}</span></td>
-                            <td>{SCANNER[p.type] ?? p.type}{p.trees && <span className="muted small vuln-title">{p.trees.join(", ")}{p.components?.length ? ` · ${p.components.join(", ")}` : ""}</span>}</td>
-                            <td><Response r={p.response} /><span className="vuln-title"><Age since={p.detected_at} overdue={p.overdue} deadline={list.data?.sla_hours[p.response]} /></span></td>
-                            <td><Score score={p.score} coverage={p.coverage} /></td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </>
-                )}
-              </>
-            )}
-          </section>
-        </div>
-      )}
-      {/* The list first: the synthesis (coverage, severities, deadlines) reads after it, the same on both views. */}
-      {(byCve || byProject) && summary.data && summary.data.total > 0 && <Coverage s={summary.data} bucket={bucket} onBucket={(b) => set({ couverture: b === bucket ? null : b })}
+      {/* The synthesis first, on every view: how much of the estate is measured, and what is open by severity. */}
+      {summary.data && summary.data.total > 0 && <Coverage s={summary.data} bucket={bucket} onBucket={(b) => set({ couverture: b === bucket ? null : b })}
         projects={inBucket.data} loading={inBucket.isLoading} name={name} />}
-      {(byCve || byProject) && summary.data?.vulns && (
+      {summary.data?.vulns && (
         <section className="card vulns vulns-overview" aria-labelledby="overview-title">
           <h2 id="overview-title">Vulnérabilités ouvertes par sévérité</h2>
           <p className="card-sub">{dt.data?.configured ? "Dépendances et images d'après Dependency-Track, code, secrets et application (SAST, DAST) d'après GitLab, non corrigées ni écartées"
@@ -200,6 +119,89 @@ export default function Vulnerabilities() {
         </section>
       )}
 
+      {view === "versions" && <Versions />}
+      {view === "gains" && <QuickWins qs={scope} />}
+      {view === "exceptions" && <Exceptions qs={scope} />}
+      {(byCve || byProject) && <form className="filters" role="search" onSubmit={(e) => e.preventDefault()}>
+        <label className="search">
+          <span className="sr-only">{byProject ? "Rechercher un projet" : "Rechercher une CVE ou un titre"}</span>
+          <input type="search" placeholder={byProject ? "Nom du projet" : "CVE ou titre"} value={search} onChange={(e) => setSearch(e.target.value)} />
+        </label>
+        <Select label="Instance GitLab" hideLabel value={instance ?? ""} onChange={(v) => set({ instance: v || null, namespace: null, cve: null })}
+          options={[["", "Toutes les instances"], ...instances.map((i) => [i.slug, i.name] as const)]} />
+        {namespace && <button type="button" className="chip" onClick={() => set({ namespace: null, cve: null })} aria-label={`Retirer le filtre groupe ${namespace}`}>Groupe {namespace} ✕</button>}
+        {!byProject && <Select label="Sévérité" hideLabel value={severity} onChange={(v) => set({ severite: v || null })} options={LEVELS} />}
+        {!byProject && <button type="button" className="chip" aria-pressed={contested} onClick={() => set({ conteste: contested ? null : "1" })}
+          title="Les sources (NVD, GitHub, OSV) s'écartent de 2 points ou plus sur le score CVSS">Scores contestés{contested ? " ✕" : ""}</button>}
+      </form>}
+
+      {byProject && <ByProject qs={listQs} sla={summary.data?.vulns?.sla_hours} name={name} />}
+      {byCve && list.isError && <p className="error" role="alert">{(list.error as Error).message}</p>}
+      {byCve && list.isLoading && <Skeleton lines={8} label="Chargement des vulnérabilités…" />}
+      {byCve && list.data && list.data.measured === 0 && <p className="empty">{NOT_MEASURED}</p>}
+      {byCve && list.data && list.data.measured > 0 && (
+        <div className="vulns-split">
+          <section className="card" aria-labelledby="vuln-list-title">
+            <h2 id="vuln-list-title">{items.length}{items.length === 1000 ? "+" : ""} vulnérabilité{items.length > 1 ? "s" : ""}</h2>
+            {items.length === 0 ? <p className="muted">Aucune vulnérabilité ouverte ne correspond.</p> : (
+              <table aria-labelledby="vuln-list-title" className="vuln-table cve-list">
+                {/* Fixed widths: the table never grows past its card, whatever a description holds; the identifier takes the rest. */}
+                <colgroup><col /><col className="w-sev" /><col className="w-prio" /><col className="w-age" /><col className="w-num" /></colgroup>
+                <thead><tr><th scope="col">Identifiant</th><th scope="col">Sévérité</th><th scope="col">Réponse et exploitation</th><th scope="col">Ouverte depuis</th><th scope="col" className="num">Projets</th></tr></thead>
+                <tbody>
+                  {items.map((v) => (
+                    <tr key={v.key} aria-selected={v.key === key} className={v.key === key ? "selected" : undefined}>
+                      <td>
+                        <button type="button" className={`link vuln-key${v.cve ? " vuln-id" : ""}`} onClick={() => set({ cve: v.key })}>{v.cve ? v.key : v.title}</button>
+                        {v.cve && <span className="muted small vuln-title" title={v.title}>{v.title}</span>}
+                      </td>
+                      <td><SevTag s={v.severity} /></td>
+                      <td><Response r={v.response} /> <Exploitation kev={v.kev} epss={v.epss} /> <CertTags v={v} /></td>
+                      <td><Age since={v.detected_at} overdue={v.overdue > 0} deadline={list.data!.sla_hours[v.response]} />
+                        {v.overdue > 0 && v.overdue < v.projects && <span className="muted small vuln-title">{v.overdue} projet{v.overdue > 1 ? "s" : ""} sur {v.projects}</span>}</td>
+                      <td className="num">{v.projects}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </section>
+
+          <section className="card vuln-detail" aria-labelledby="vuln-detail-title" aria-live="polite">
+            {!key ? <p className="muted">Choisissez une vulnérabilité pour voir les projets touchés.</p> : (
+              <>
+                <h2 id="vuln-detail-title">{selected?.cve || !selected ? key : selected.title}</h2>
+                {/* Hidden from the list by a search, the chosen CVE keeps its severity: the worst of its projects, which come first. */}
+                {(selected || projects.data?.[0]) && <p className="vuln-meta"><span className="muted small">Sévérité</span> <SevTag s={selected?.severity ?? projects.data![0].severity} />
+                  {selected && <><span className="muted small">Réponse</span> <Response r={selected.response} /> <Exploitation kev={selected.kev} epss={selected.epss} /></>}{selected?.cve && <span>{selected.title}</span>}
+                  <Link to={`/vulnerabilites/cve/${encodeURIComponent(key)}`}>Fiche de suivi</Link>
+                  <CveLink k={key} /></p>}
+                {projects.isLoading && <Skeleton lines={4} label="Chargement des projets…" />}
+                {projects.isError && <p className="error" role="alert">{(projects.error as Error).message}</p>}
+                {projects.data && (
+                  <>
+                    <h3 className="vulns-sub">{projects.data.length} projet{projects.data.length > 1 ? "s" : ""} touché{projects.data.length > 1 ? "s" : ""}</h3>
+                    <table aria-label="Projets touchés" className="vuln-table">
+                      <thead><tr><th scope="col">Projet</th><th scope="col">Détectée par</th><th scope="col">Réponse et ancienneté</th><th scope="col">Score</th></tr></thead>
+                      <tbody>
+                        {projects.data.map((p) => (
+                          <tr key={`${p.instance}/${p.path}`}>
+                            <td><Link to={`/p/${p.instance}/${p.path}`} title={p.path}>{p.path.split("/").at(-1)}</Link><span className="muted small vuln-title">{name(p.instance)} · {group(p.path)}</span></td>
+                            <td>{SCANNER[p.type] ?? p.type}{p.trees && <span className="muted small vuln-title">{p.trees.join(", ")}{p.components?.length ? ` · ${p.components.join(", ")}` : ""}</span>}</td>
+                            <td><Response r={p.response} /><span className="vuln-title"><Age since={p.detected_at} overdue={p.overdue} deadline={list.data?.sla_hours[p.response]} /></span></td>
+                            <td><Score score={p.score} coverage={p.coverage} /></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </>
+                )}
+              </>
+            )}
+          </section>
+        </div>
+      )}
+
     </article>
   );
 }
@@ -218,9 +220,7 @@ function group(path: string) {
   return path.split("/").slice(0, -1).map((seg, i) => <Fragment key={i}>{i > 0 && <>/<wbr /></>}{seg}</Fragment>);
 }
 
-const PRIORITY_COLS: [keyof VulnByProject["by_priority"], string][] = [["critical", "Critique"], ["high", "Élevée"], ["medium", "Moyenne"], ["low", "Faible"]];
-
-/** Projects with open vulnerabilities, most impacted first (by priority, then past deadline); more load while scrolling. */
+/** Projects with open vulnerabilities, most urgent first (by SSVC response, then past deadline); more load while scrolling. */
 function ByProject({ qs, sla, name }: { qs: URLSearchParams; sla?: Sla; name: (slug: string) => string }) {
   const pages = useInfiniteQuery({
     queryKey: ["vulns-by-project", qs.toString()],
@@ -243,18 +243,18 @@ function ByProject({ qs, sla, name }: { qs: URLSearchParams; sla?: Sla; name: (s
   return (
     <section className="card" aria-labelledby="by-project-title">
       <h2 id="by-project-title">Projets touchés, les plus impactés d'abord</h2>
-      <p className="card-sub">Vulnérabilités ouvertes par priorité (sévérité corrigée par KEV et EPSS) et à traiter en réponse Immédiat ;
-        hors délai selon la réponse SSVC{sla ? ` (${RESPONSES.filter(([k]) => sla[k]).map(([k, l]) => `${l.toLowerCase()} ${span(sla[k]!)}`).join(", ")})` : ""}</p>
+      <p className="card-sub">Vulnérabilités ouvertes par réponse SSVC, qui fixe le délai de correction ;
+        hors délai selon cette réponse{sla ? ` (${RESPONSES.filter(([k]) => sla[k]).map(([k, l]) => `${l.toLowerCase()} ${span(sla[k]!)}`).join(", ")})` : ""}</p>
       {rows.length === 0 ? <p className="muted">Aucun projet avec une vulnérabilité ouverte.</p> : (
         <table aria-labelledby="by-project-title" className="vuln-table">
-          <thead><tr><th scope="col">Projet</th>{PRIORITY_COLS.map(([k, l]) => <th key={k} scope="col" className="num" title={`Priorité ${l.toLowerCase()}`}>{PRIORITY_RANK[k]} {l}</th>)}
-            <th scope="col" className="num">Immédiat</th><th scope="col" className="num">Hors délai</th><th scope="col" className="num">Exploitées (KEV)</th><th scope="col" className="num">Total</th><th scope="col">Score</th></tr></thead>
+          <thead><tr><th scope="col">Projet</th>{RESPONSES.map(([k, l, why]) => <th key={k} scope="col" className="num" title={why}>{l}</th>)}
+            <th scope="col" className="num">Hors délai</th><th scope="col" className="num">Exploitées (KEV)</th><th scope="col" className="num">Total</th><th scope="col">Score</th></tr></thead>
           <tbody>
             {rows.map((r) => (
               <tr key={`${r.instance}/${r.path}`}>
                 <td><Link to={`/p/${r.instance}/${r.path}?vue=vulnerabilites`} title={r.path}>{r.path.split("/").at(-1)}</Link><span className="muted small vuln-title">{name(r.instance)} · {group(r.path)}</span></td>
-                {PRIORITY_COLS.map(([k]) => <td key={k} className="num">{r.by_priority[k] ? <strong>{r.by_priority[k]}</strong> : <span className="muted">0</span>}</td>)}
-                <td className="num">{r.by_response?.immediate ? <span className="badge tone-fail">{r.by_response.immediate}</span> : 0}</td>
+                {RESPONSES.map(([k, , , tone]) => <td key={k} className="num">{r.by_response[k] ? (k === "immediate" ? <span className={`badge ${tone}`}>{r.by_response[k]}</span>
+                  : <strong>{r.by_response[k]}</strong>) : <span className="muted">0</span>}</td>)}
                 <td className="num">{r.overdue ? <span className="badge tone-fail">{r.overdue}</span> : 0}</td>
                 <td className="num">{r.kev || 0}</td>
                 <td className="num">{r.total}</td>

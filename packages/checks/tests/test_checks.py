@@ -459,11 +459,11 @@ async def test_ledger_measures(tmp_path):
     assert outcomes["ledger.fix_rate"].message == "taux de correction mesuré : 1 corrigée(s) en 90 jours, 1 ouverte(s) (50 %)"
     # Late rows are counted by priority; a closed one, or one without deadline (deferred), is never late.
     late = datetime(2026, 10, 1, tzinfo=UTC)
-    track(ledger=[{"priority": "critical", "opened_at": late, "closed_at": None, "deadline_at": late},
-                  {"priority": "critical", "opened_at": late, "closed_at": late, "deadline_at": late},
-                  {"priority": "low", "opened_at": late, "closed_at": None, "deadline_at": None}])(data)
+    track(ledger=[{"response": "immediate", "opened_at": late, "closed_at": None, "deadline_at": late},
+                  {"response": "immediate", "opened_at": late, "closed_at": late, "deadline_at": late},
+                  {"response": "scheduled", "opened_at": late, "closed_at": None, "deadline_at": None}])(data)
     outcome = (await run_all(context(data, tmp_path), ["ledger.sla"]))["ledger.sla"]
-    assert outcome.status == CheckStatus.FAIL and outcome.evidence == {"by_priority": {"critical": 1}}
+    assert outcome.status == CheckStatus.FAIL and outcome.evidence == {"by_response": {"immediate": 1}}
     track(ledger=[])(data)
     outcomes = await run_all(context(data, tmp_path), ["ledger.sla", "ledger.fix_rate"])
     assert (outcomes["ledger.sla"].status, outcomes["ledger.fix_rate"].status) == (CheckStatus.PASS, CheckStatus.NOT_APPLICABLE)

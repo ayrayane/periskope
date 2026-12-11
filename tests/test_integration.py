@@ -797,8 +797,8 @@ def test_other_team_reaches_nothing(client, db, tmp_path):
     assert summary["vulns"]["overdue"] == {"immediate": 0, "out_of_cycle": 1, "scheduled": 0} and summary["vulns"]["dated"] == 2
     assert client.get("/api/v1/vulnerabilities/projects?key=CVE-2021-44228").json()[0]["overdue"] is True
     by_project = client.get("/api/v1/vulnerabilities/by-project").json()
-    assert by_project["next_offset"] is None and [(r["path"], r["total"], r["overdue"], r["by_priority"]) for r in by_project["items"]] == [
-        ("team-ab/other", 2, 1, {"critical": 1, "high": 0, "medium": 0, "low": 1})]
+    assert by_project["next_offset"] is None and [(r["path"], r["total"], r["overdue"], r["by_response"]) for r in by_project["items"]] == [
+        ("team-ab/other", 2, 1, {"immediate": 0, "out_of_cycle": 1, "scheduled": 1, "deferred": 0})]
     assert client.get("/api/v1/vulnerabilities/by-project?q=nope").json()["items"] == []
     assert [(b["branch"], b["last_status"]) for b in client.get("/api/v1/projects/gl/team-ab/other/branch-scores").json()] == [("main", "succeeded")]
     assert client.get("/api/v1/projects/gl/team-a/app/branch-scores").status_code == 404
@@ -934,8 +934,8 @@ def test_member_events_drop_cached_rights(tmp_path, monkeypatch):
     asyncio.run(scenario())
 
 
-def test_exploitation_feeds_set_priority_and_deadline(client, database_url, monkeypatch):
-    """KEV and EPSS read from the mirror decide the priority: exploited is critical, unlikely brings a critical down to high."""
+def test_exploitation_feeds_set_response_and_deadline(client, database_url, monkeypatch):
+    """KEV and EPSS read from the mirror decide the SSVC response, hence the deadline: exploited is Immédiat, an unlikely critical is not."""
     import asyncio
     import gzip
     import json as js
@@ -979,12 +979,12 @@ def test_exploitation_feeds_set_priority_and_deadline(client, database_url, monk
     asyncio.run(scenario())
     client.who["v"] = Viewer(f"s-{uuid.uuid4().hex}", "root", admin=True)
     items = {v["key"]: v for v in client.get("/api/v1/vulnerabilities?instance=gl&namespace=feeds").json()["items"]}
-    assert (items["CVE-2023-0001"]["priority"], items["CVE-2023-0001"]["kev"]) == ("critical", True)   # exploited
-    assert items["CVE-2023-0002"]["priority"] == "high" and items["CVE-2023-0002"]["overdue"] == 0      # critical but EPSS 0.1 %: 7 days
-    assert items["CVE-2023-0003"]["priority"] == "medium" and items["CVE-2023-0003"]["epss"] == pytest.approx(0.4)  # low, EPSS 40 %: one up
-    assert list(items) == ["CVE-2023-0001", "CVE-2023-0002", "CVE-2023-0003"]  # by priority
+    assert items["CVE-2023-0001"]["kev"] is True and "priority" not in items["CVE-2023-0001"]          # exploited; no P1–P4 any more
+    assert items["CVE-2023-0002"]["overdue"] == 0                                                       # critical but EPSS 0.1 %
+    assert items["CVE-2023-0003"]["epss"] == pytest.approx(0.4)                                          # low, EPSS 40 %
+    assert list(items) == ["CVE-2023-0001", "CVE-2023-0002", "CVE-2023-0003"]  # by response, then severity
     summary = client.get("/api/v1/projects/summary?instance=gl&namespace=feeds").json()
-    assert summary["vulns"]["kev"] == 1 and summary["vulns"]["by_priority"] == {"critical": 1, "high": 1, "medium": 1, "low": 0}
+    assert summary["vulns"]["kev"] == 1 and summary["vulns"]["by_response"] == {"immediate": 1, "out_of_cycle": 2, "scheduled": 0, "deferred": 0}
     # SSVC in a project counted as prod: exploited → Immédiat (7 days, long past); critical unlikely → Hors cycle (30 days, 8 days old);
     # low but EPSS 40 % → Hors cycle, open since January.
     assert [items[k]["response"] for k in items] == ["immediate", "out_of_cycle", "out_of_cycle"]

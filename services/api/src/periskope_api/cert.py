@@ -253,7 +253,7 @@ def router(state: dict[str, Any], current, audit, scoped) -> APIRouter:
         rl = await rules(db)
         projects = await db.fetch(
             f"SELECT p.instance, p.path, f->>'severity' AS severity, {SEVERITY} AS env_severity, ve.base_score, ve.env_score, ve.vector AS env_vector,"
-            f" pr.name AS profile, {rl.priority} AS priority, {rl.policy} AS policy, {rl.response} AS response, cd.id AS decision,"
+            f" pr.name AS profile, {rl.policy} AS policy, {rl.response} AS response, cd.id AS decision,"
             f" coalesce((f->>'dev_only')::boolean, false) AS dev_only, exposed(f, p.topics) AS exposed, {KEV} AS kev,"
             f" {rl.start} + make_interval(hours => {rl.deadline}) AS deadline_at, f->'scores' AS scores, coalesce((f->>'contested')::boolean, false) AS contested,"
             f" {EPSS} AS epss_seen"

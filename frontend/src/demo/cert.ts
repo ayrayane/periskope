@@ -157,7 +157,7 @@ export function certDemo({ projects, kev, epssOf, responseOf, now }: Deps) {
       const policy = f.key in CERTFR ? (exposedOf(x) ? "immediate" : "out_of_cycle") : responseOf(f, x.topics);
       const sla = { immediate: 7, out_of_cycle: 30, scheduled: 90 }[response];
       return { instance: x.instance, path: x.path, severity: f.severity, env_severity: env ? severity(env.score) : f.severity, base_score: vector ? base(vector) : null,
-        env_score: env?.score ?? null, env_vector: env?.vector ?? null, profile: p.name, priority: f.severity, policy, response, decision, dev_only: false, exposed: exposedOf(x),
+        env_score: env?.score ?? null, env_vector: env?.vector ?? null, profile: p.name, policy, response, decision, dev_only: false, exposed: exposedOf(x),
         deadline_at: sla ? iso(Date.parse(f.detected_at) + sla * DAY) : null };
     }).sort((a, b) => RESP.indexOf(a.response) - RESP.indexOf(b.response) || a.path.localeCompare(b.path));
     const e = epssOf(key);

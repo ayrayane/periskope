@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { api } from "./api";
 import { RequireRights } from "./rights";
 
-vi.mock("./auth", () => ({ userManager: async () => ({ getUser: async () => ({ access_token: "t" }) }) }));
+vi.mock("./auth", () => ({ SIGNED_OUT: "periskope:signed-out", userManager: async () => ({ getUser: async () => ({ access_token: "t" }) }) }));
 
 // What the API answers, path by path: each list is served in order and its last entry is repeated.
 function serve(answers: Record<string, unknown[]>) {

@@ -47,17 +47,11 @@ export function SevTag({ s }: { s: Severity }) {
   return <span className="sev-tag" title={CVSS[k === "info" ? "other" : k]}><span className={`swatch sev-${k}`} aria-hidden="true" />{ONE[s]}</span>;
 }
 
-const PRIORITY: Record<string, string> = { critical: "Critique", high: "Élevée", medium: "Moyenne", low: "Faible" };
-/** Priority ranks: a label of its own, never a severity's colour, so the two scales are not read as one. */
-export const PRIORITY_RANK: Record<string, string> = { critical: "P1", high: "P2", medium: "P3", low: "P4" };
-
-/** The priority that sets the deadline: severity corrected by exploitation (KEV, EPSS). Colour of the matching CVSS level. */
-export function Priority({ p, kev, epss }: { p: Severity; kev?: boolean; epss?: number | null }) {
-  const label = PRIORITY[p];
+/** What says the flaw is used or about to be: exploited in the wild (KEV), its chance of exploitation within 30 days (EPSS). The SSVC
+    response next to it already counts them; this says why. */
+export function Exploitation({ kev, epss }: { kev?: boolean; epss?: number | null }) {
   return (
-    <span className="priority">
-      {label ? <span className={`prio-chip prio-${p}`} title={`Priorité ${label.toLowerCase()} : la sévérité corrigée par KEV et EPSS`}>{PRIORITY_RANK[p]} · {label}</span>
-        : <span className="muted small">—</span>}
+    <span className="exploitation">
       {kev && <span className="badge tone-fail kev" title="Au catalogue KEV de la CISA : exploitée dans la nature">Exploitée (KEV)</span>}
       {epss != null && <span className="muted small epss" title="Probabilité d'exploitation dans les 30 jours (EPSS)">EPSS {epss < 0.001 ? "< 0,1" : (epss * 100).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} %</span>}
     </span>

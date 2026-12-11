@@ -67,9 +67,9 @@ async def sla(ctx: Context) -> Outcome:
     rows, skip = ledger(ctx)
     if skip:
         return skip
-    late = Counter(r["priority"] or "?" for r in rows if r["closed_at"] is None and r["deadline_at"] and r["deadline_at"] < ctx.now)
+    late = Counter(r["response"] or "?" for r in rows if r["closed_at"] is None and r["deadline_at"] and r["deadline_at"] < ctx.now)
     if late:
-        return Outcome.fail(f"{late.total()} vulnérabilité(s) ouverte(s) hors délai", by_priority=dict(late))
+        return Outcome.fail(f"{late.total()} vulnérabilité(s) ouverte(s) hors délai", by_response=dict(late))
     return Outcome.ok("aucune vulnérabilité ouverte hors délai", open=sum(r["closed_at"] is None for r in rows))
 
 

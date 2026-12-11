@@ -419,9 +419,9 @@ async def projects_summary(me: Me, instance: str | None = None, namespace: str |
         f" FROM (SELECT {practices(n)} AS x FROM projects p JOIN project_state s ON s.project_id = p.id WHERE {where}) t", *params, NAMES, LEVELS)
     r = await rules(state["db"])
     late = await state["db"].fetch(
-        f"SELECT {r.priority} AS priority, {r.response} AS response, count(*) AS n, count(*) FILTER (WHERE {overdue(r)}) AS overdue,"
+        f"SELECT {r.response} AS response, count(*) AS n, count(*) FILTER (WHERE {overdue(r)}) AS overdue,"
         f" count(f->>'detected_at') AS dated, count(*) FILTER (WHERE {KEV}) AS kev"
-        f" FROM projects p JOIN project_status s ON s.project_id = p.id, {FINDINGS} WHERE {where} GROUP BY 1, 2", *params)
+        f" FROM projects p JOIN project_status s ON s.project_id = p.id, {FINDINGS} WHERE {where} GROUP BY 1", *params)
     feeds = {r_["name"]: dict(r_) for r_ in await state["db"].fetch("SELECT name, fetched_at, rows, published, error FROM vuln_feeds")}
     sources = [dict(x) for x in await state["db"].fetch("SELECT name, completed_at, error, via FROM vuln_sources ORDER BY via DESC, name")]
     cover = await state["db"].fetch(
@@ -438,10 +438,9 @@ async def projects_summary(me: Me, instance: str | None = None, namespace: str |
             # None when no project of the scope is measured (GitLab without Ultimate): unknown, not zero.
             "vulns": {**vulns, "total": sum(vulns.values()), "projects": measured, "exposed": [dict(e) for e in exposed],
                       # Findings (one CVE in one project) past their correction deadline, and how many carry a detection date at all.
-                      # By SSVC response (its deadline) and by priority; « deferred » has no deadline.
+                      # By SSVC response, which sets the deadline; « deferred » has none.
                       "sla_hours": r.hours, "overdue": {k: sum(x["overdue"] for x in late if x["response"] == k) for k in r.hours},
                       "by_response": {k: sum(x["n"] for x in late if x["response"] == k) for k in RESPONSES},
-                      "by_priority": {k: sum(x["n"] for x in late if x["priority"] == k) for k in ("critical", "high", "medium", "low")},
                       "dated": sum(x["dated"] for x in late if x["response"] in r.hours), "kev": sum(x["kev"] for x in late)} if measured else None,
             # KEV and EPSS: configured or not, and when last read from the mirror.
             "feeds": {n: {"configured": bool(env(v, "")), **feeds.get(n, {})} for n, v in (("kev", "KEV_URL"), ("epss", "EPSS_URL"), ("certfr", "CERTFR_URL"))},
@@ -482,14 +481,14 @@ async def list_vulnerabilities(me: Me, instance: str | None = None, namespace: s
     r = await rules(state["db"])
     rows = await state["db"].fetch(
         f"SELECT f->>'key' AS key, bool_or((f->>'cve')::boolean) AS cve, min(f->>'title') AS title, min({RANK}) AS rank, count(*) AS projects,"
-        f" min({rank(r.priority)}) AS prank, min({respond_rank(r.response)}) AS rrank, bool_or({KEV}) AS kev, max({EPSS}) AS epss, max(e.percentile) AS percentile,"
+        f" min({respond_rank(r.response)}) AS rrank, bool_or({KEV}) AS kev, max({EPSS}) AS epss, max(e.percentile) AS percentile,"
         f" bool_or(cf.cve IS NOT NULL) AS certfr, bool_or(coalesce((f->>'contested')::boolean, false)) AS contested, bool_or(cd.id IS NOT NULL) AS decided,"
         f" min((f->>'detected_at')::timestamptz) AS detected_at, count(*) FILTER (WHERE {overdue(r)}) AS overdue"
         f" FROM projects p JOIN project_status s ON s.project_id = p.id, {FINDINGS} WHERE {where}"
-        f" GROUP BY 1{having} ORDER BY rrank, prank, overdue DESC, rank, projects DESC, key LIMIT 1000", *params)
+        f" GROUP BY 1{having} ORDER BY rrank, rank, overdue DESC, projects DESC, key LIMIT 1000", *params)
     return {"measured": measured, "sla_hours": r.hours,
             "items": [{**{k: x[k] for k in ("key", "cve", "title", "projects", "detected_at", "overdue", "kev", "certfr", "contested", "decided", "epss", "percentile")},
-                       "severity": SEVERITIES[x["rank"] - 1], "priority": SEVERITIES[x["prank"] - 1], "response": RESPONSES[x["rrank"] - 1]} for x in rows]}
+                       "severity": SEVERITIES[x["rank"] - 1], "response": RESPONSES[x["rrank"] - 1]} for x in rows]}
 
 
 @api.get("/vulnerabilities/projects")
@@ -500,7 +499,7 @@ async def vulnerability_projects(me: Me, key: str = Query(..., max_length=300), 
     r = await rules(state["db"])
     rows = await state["db"].fetch(
         f"SELECT p.instance, p.path, s.score, s.coverage, f->>'severity' AS severity, f->>'type' AS type, (f->>'detected_at')::timestamptz AS detected_at,"
-        f" {r.priority} AS priority, {r.response} AS response, {KEV} AS kev, cf.cve IS NOT NULL AS certfr, {EPSS} AS epss, f->'envs' AS envs, f->'trees' AS trees, f->'components' AS components,"
+        f" {r.response} AS response, {KEV} AS kev, cf.cve IS NOT NULL AS certfr, {EPSS} AS epss, f->'envs' AS envs, f->'trees' AS trees, f->'components' AS components,"
         f" {SEVERITY} AS env_severity, ve.base_score, ve.env_score, ve.vector AS env_vector, cd.id AS decision, coalesce((f->>'dev_only')::boolean, false) AS dev_only,"
         f" {r.start} + make_interval(hours => {r.deadline}) AS deadline_at, coalesce({overdue(r)}, false) AS overdue FROM projects p JOIN project_status s ON s.project_id = p.id,"
         f" {FINDINGS} WHERE {where} AND f->>'key' = ${len(params)} ORDER BY {RANK}, detected_at, p.instance, p.path LIMIT 1000", *params)
@@ -510,23 +509,20 @@ async def vulnerability_projects(me: Me, key: str = Query(..., max_length=300), 
 @api.get("/vulnerabilities/by-project")
 async def vulnerabilities_by_project(me: Me, instance: str | None = None, namespace: str | None = None, environment: Env = None, q: str | None = Query(None, max_length=100),
                                      offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200)) -> dict:
-    """The scope's projects with open vulnerabilities, most impacted first: counts by priority, past their deadline, exploited (KEV)."""
+    """The scope's projects with open vulnerabilities, most urgent first: counts by SSVC response, past their deadline, exploited (KEV)."""
     where, params = scoped(me, instance, namespace, environment)
     if q:
         params.append(q)
         where += f" AND strpos(lower(p.path), lower(${len(params)})) > 0"
     r = await rules(state["db"])
-    priority, hours = r.priority, {k: 0 for k in ("critical", "high", "medium", "low")}
-    by = lambda k: f"count(*) FILTER (WHERE {priority} = '{k}')"
+    by = lambda k: f"count(*) FILTER (WHERE {r.response} = '{k}')"
     rows = await state["db"].fetch(
-        f"SELECT p.instance, p.path, s.score, s.coverage, count(*) AS total, {', '.join(f'{by(k)} AS {k}' for k in hours)},"
-        f" count(*) FILTER (WHERE {overdue(r)}) AS overdue, count(*) FILTER (WHERE {KEV}) AS kev,"
-        f" count(*) FILTER (WHERE {r.response} = 'immediate') AS immediate, count(*) FILTER (WHERE {r.response} = 'out_of_cycle') AS out_of_cycle"
+        f"SELECT p.instance, p.path, s.score, s.coverage, count(*) AS total, {', '.join(f'{by(k)} AS {k}' for k in RESPONSES)},"
+        f" count(*) FILTER (WHERE {overdue(r)}) AS overdue, count(*) FILTER (WHERE {KEV}) AS kev"
         f" FROM projects p JOIN project_status s ON s.project_id = p.id, {FINDINGS} WHERE {where} GROUP BY p.id, s.score, s.coverage"
-        f" ORDER BY {', '.join(f'{k} DESC' for k in hours)}, overdue DESC, total DESC, p.instance, p.path OFFSET {offset} LIMIT {limit + 1}", *params)
+        f" ORDER BY {', '.join(f'{k} DESC' for k in RESPONSES)}, overdue DESC, total DESC, p.instance, p.path OFFSET {offset} LIMIT {limit + 1}", *params)
     items = [{"instance": r["instance"], "path": r["path"], "score": r["score"], "coverage": r["coverage"], "total": r["total"],
-              "overdue": r["overdue"], "kev": r["kev"], "by_priority": {k: r[k] for k in hours},
-              "by_response": {k: r[k] for k in ("immediate", "out_of_cycle")}} for r in rows[:limit]]
+              "overdue": r["overdue"], "kev": r["kev"], "by_response": {k: r[k] for k in RESPONSES}} for r in rows[:limit]]
     return {"items": items, "next_offset": offset + limit if len(rows) > limit else None}
 
 
