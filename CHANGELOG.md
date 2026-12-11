@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.11.1 — 2026-12-11
+
+- Periskope opens on « Mesure »; « Inventaire » is the second tab (`?onglet=inventaire`), and every figure that lists projects still leads to it.
+- The theme switch is a switch: a sun on a day sky, a moon and stars on a night sky, the knob sliding with a little overshoot; the new theme spreads from it as a circle where the browser has View Transitions. Without animation when the system asks for less motion.
+- The project list's column titles stand over their cells at every width: each row is its own grid (the list is virtualised), so the tracks now come from fixed minimums, never from a row's content; the head carries the rows' 4 px band and reserves the body's scrollbar, themed in both modes.
+- A failed analysis reads « En échec » in the list, its error cut under it and whole in the tooltip (it overflowed the column).
+- Checked on 21 screens at 1920, 1440 and 1280 px: no overlapping tables or cards, no cell hidden by another element, no column off its title.
+
 ## 1.11.0 — 2026-12-10
 
 Ten defects confirmed on 1.10.0 in real use, and two build alignments.

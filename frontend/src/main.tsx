@@ -29,18 +29,42 @@ const queries = new QueryClient({
 /** Light or dark, kept in this browser; public/theme.js applies it before the first paint and follows the system until a pick. */
 function ThemeToggle() {
   const [dark, setDark] = useState(() => document.documentElement.dataset.theme === "dark");
-  // theme.js follows the system until a pick: the label follows the page.
+  // theme.js follows the system until a pick: the switch follows the page.
   useEffect(() => {
     const seen = new MutationObserver(() => setDark(document.documentElement.dataset.theme === "dark"));
     seen.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     return () => seen.disconnect();
   }, []);
-  const flip = () => {
+  const flip = (e: React.MouseEvent<HTMLButtonElement>) => {
     const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-    document.documentElement.dataset.theme = t;
-    try { localStorage.setItem("periskope-theme", t); } catch { /* storage blocked: this page only */ }
+    const apply = () => {
+      document.documentElement.dataset.theme = t;
+      try { localStorage.setItem("periskope-theme", t); } catch { /* storage blocked: this page only */ }
+    };
+    if (!document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) { apply(); return; }
+    // The new theme spreads from the switch as a widening circle.
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    const end = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+    document.startViewTransition(apply).ready.then(() => document.documentElement.animate(
+      { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${end}px at ${x}px ${y}px)`] },
+      { duration: 600, easing: "cubic-bezier(0.22, 1, 0.36, 1)", pseudoElement: "::view-transition-new(root)" },
+    ), () => {});
   };
-  return <button type="button" className="link" onClick={flip}>{dark ? "Mode clair" : "Mode sombre"}</button>;
+  return (
+    <button type="button" role="switch" aria-checked={dark} className="theme-switch" onClick={flip} title={dark ? "Passer en mode clair" : "Passer en mode sombre"}>
+      <span className="sr-only">Mode sombre</span>
+      <span className="theme-knob" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="16" height="16">
+          <mask id="theme-bite"><rect width="24" height="24" fill="#fff" /><circle className="theme-bite" cx="25" cy="3" r="6" fill="#000" /></mask>
+          <circle className="theme-body" cx="12" cy="12" r="5" fill="currentColor" mask="url(#theme-bite)" />
+          <g className="theme-rays" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            {[0, 45, 90, 135, 180, 225, 270, 315].map((a) => <line key={a} x1="12" y1="2.5" x2="12" y2="4.5" transform={`rotate(${a} 12 12)`} />)}
+          </g>
+        </svg>
+      </span>
+    </button>
+  );
 }
 
 /** The cyber cell's queue in the menu, with how many subjects wait: new exploitations, proposals, lifted or ending decisions, contested scores. */

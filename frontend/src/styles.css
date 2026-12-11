@@ -53,9 +53,14 @@ button.link { background: none; border: 0; color: var(--accent); padding: 0; tex
 .chip { display: inline-flex; gap: 6px; align-items: center; padding: 5px 10px; border: 1px solid var(--field-line); border-radius: 999px; background: var(--surface); font-size: 0.9rem; }
 
 .table { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
-.row { display: grid; grid-template-columns: minmax(0, 2.2fr) 1fr 1.2fr 1.2fr minmax(max-content, 1fr) 0.9fr; gap: 12px; align-items: center; padding: 8px 14px; border-bottom: 1px solid var(--line); min-height: 56px; }
+/* Each row is its own grid (the list is virtualised): tracks sized from fixed minimums, never from a row's content, so every row and
+   the head share the same columns; rem, not em, since the head's font is smaller. */
+.row { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(8.5rem, 1fr) minmax(9rem, 1.2fr) minmax(8.5rem, 1.2fr) minmax(10.5rem, 1fr) minmax(7rem, 0.9fr); gap: 12px; align-items: center; padding: 8px 14px; border-bottom: 1px solid var(--line); min-height: 56px; }
 .row.head { min-height: 0; font-size: 0.85rem; color: var(--muted); font-weight: 600; }
 .row .name { display: flex; flex-direction: column; min-width: 0; }
+/* A cell never grows past its column; a long error is cut, whole in its tooltip. */
+.row > [role="cell"] { min-width: 0; }
+.cell-note { display: block; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row .name a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scroller { max-height: min(70vh, 900px); overflow: auto; }
 button.sort { background: none; border: 0; padding: 0; color: inherit; font-weight: 600; }
@@ -209,7 +214,10 @@ button.kpi[aria-pressed="true"], button.kpi[aria-checked="true"] { background: v
 @media (max-width: 480px) { .kpi { padding: 12px 12px 12px 16px; } .kpi-value { font-size: 1.8rem; } }
 
 /* Project rows: score band on the left edge, an initial as avatar */
-.row:not(.head) { border-left: 4px solid transparent; }
+/* Every row carries the 4 px band, the head's transparent, and the head reserves the body's scrollbar: column titles stand over their cells. */
+.row { border-left: 4px solid transparent; }
+.scroller, .head-group { scrollbar-gutter: stable; scrollbar-color: var(--line) transparent; }
+.head-group { overflow-y: hidden; }
 .row.band-high { border-left-color: var(--pass); } .row.band-mid { border-left-color: var(--amber); } .row.band-low { border-left-color: var(--fail); } .row.band-none { border-left-color: var(--line); }
 .row .name a { color: var(--ink); font-weight: 650; text-decoration: none; }
 .row .name a:hover { color: var(--accent); text-decoration: underline; }
@@ -356,6 +364,28 @@ body { background: var(--page) fixed; }
 .top .pill-nav a[aria-current="page"] { background: var(--ink-pill); color: var(--ink-pill-text); box-shadow: none; }
 .user { justify-self: end; display: flex; white-space: nowrap; align-items: center; gap: 12px; padding: 6px 8px 6px 16px; border-radius: 999px; background: var(--card); box-shadow: 0 2px 12px rgb(20 20 40 / 0.06); }
 .user .link { color: var(--muted); }
+/* The theme switch: a day sky with a sun, a night sky with a moon and stars; the knob slides with a little overshoot. */
+.theme-switch { position: relative; flex-shrink: 0; width: 56px; height: 30px; padding: 0; border: 0; border-radius: 999px; cursor: pointer; overflow: hidden;
+  background: linear-gradient(135deg, #cfd9ff 0%, #ead8fb 55%, #fbdbe8 100%); box-shadow: inset 0 1px 3px rgb(20 20 40 / 0.18); transition: background 0.5s ease; }
+.theme-switch::before { content: ""; position: absolute; inset: 0; opacity: 0; transform: translateY(6px); transition: opacity 0.5s ease, transform 0.5s ease;
+  background: radial-gradient(1.4px 1.4px at 10px 9px, #fff 99%, transparent), radial-gradient(1px 1px at 18px 20px, #fff 99%, transparent),
+    radial-gradient(1.2px 1.2px at 24px 7px, #fff 99%, transparent), radial-gradient(1px 1px at 7px 21px, #fff 99%, transparent); }
+.theme-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.theme-knob { position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
+  background: #fff; color: #f59e0b; box-shadow: 0 2px 6px rgb(20 20 40 / 0.25); transition: transform 0.55s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.4s, color 0.4s; }
+.theme-knob svg { overflow: visible; }
+.theme-body, .theme-bite, .theme-rays { transform-box: fill-box; transform-origin: center; transition: transform 0.55s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.3s; }
+:root[data-theme="dark"] .theme-switch { background: linear-gradient(135deg, #14112e 0%, #2a2060 60%, #3b2a78 100%); }
+:root[data-theme="dark"] .theme-switch::before { opacity: 1; transform: none; }
+:root[data-theme="dark"] .theme-knob { transform: translateX(26px) rotate(-30deg); background: #2b2640; color: #d9d2ff; }
+:root[data-theme="dark"] .theme-body { transform: scale(1.5); }
+:root[data-theme="dark"] .theme-bite { transform: translate(-9px, 4px); }
+:root[data-theme="dark"] .theme-rays { opacity: 0; transform: scale(0.4) rotate(90deg); }
+:root[data-theme="dark"] .theme-switch:hover .theme-knob { box-shadow: 0 0 10px rgb(217 210 255 / 0.55); }
+.theme-switch:hover .theme-rays { transform: rotate(45deg); }
+/* The theme change is drawn by the circle that grows from the switch, not by the default cross-fade. */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+@media (prefers-reduced-motion: reduce) { .theme-switch, .theme-switch::before, .theme-knob, .theme-body, .theme-bite, .theme-rays { transition: none; } }
 main { max-width: 1280px; padding-top: 28px; }
 /* One title size on every page: the dashboard's, a project's and the lists' own. The printed report keeps its own. */
 main h1, .hero h1, .project-head h1 { font-size: clamp(1.6rem, 2.4vw, 2rem); font-weight: 650; letter-spacing: -0.025em; }

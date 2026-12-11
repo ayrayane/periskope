@@ -23,7 +23,8 @@ const FILTERS = [
   ["trend", "down", "En recul sur 30 jours"],
   ["unmeasured", "true", "Non mesurés"],
 ] as const;
-const TABS = [["inventaire", "Inventaire"], ["mesure", "Mesure"], ["analyse", "Analyse"]] as const;
+// The first tab is the one Periskope opens on, with no `onglet` in the address: the figures first, the list a click away.
+const TABS = [["mesure", "Mesure"], ["inventaire", "Inventaire"], ["analyse", "Analyse"]] as const;
 type Tab = (typeof TABS)[number][0];
 
 const LIST_PARAMS = new Set(["instance", "namespace", "env", "q", "below_target", "failed", "stale", "never", "unmeasured",
@@ -101,11 +102,11 @@ export default function Portfolio() {
   const gitlabUrl = inst && `${inst.url.replace(/\/$/, "")}/${namespace ?? ""}`;
   const s = summary.data;
   const on = (key: string, value: string) => params.get(key) === value;
-  const tab: Tab = TABS.find(([k]) => k === params.get("onglet"))?.[0] ?? "inventaire";
+  const tab: Tab = TABS.find(([k]) => k === params.get("onglet"))?.[0] ?? TABS[0][0];
   // A tab's URL; from a figure, with the one filter that lists the projects behind it.
   const tabUrl = (key: Tab, filter?: Record<string, string>) => {
     const next = new URLSearchParams(params);
-    if (key === "inventaire") next.delete("onglet"); else next.set("onglet", key);
+    if (key === TABS[0][0]) next.delete("onglet"); else next.set("onglet", key);
     if (filter) {
       for (const [k] of FILTERS) next.delete(k);
       for (const [k, v] of Object.entries(filter)) next.set(k, v);
@@ -249,7 +250,7 @@ export default function Portfolio() {
       )}
 
       {rows.length > 0 && <div className="table" role="table" aria-label="Projets" aria-rowcount={rows.length + 1}>
-        <div role="rowgroup">
+        <div role="rowgroup" className="head-group">
           <div role="row" className="row head">
             {sortHeader("name", "Projet")}
             <div role="columnheader">Environnement</div>
@@ -275,7 +276,8 @@ export default function Portfolio() {
                   <div role="cell"><Score score={p.score} coverage={p.coverage} /></div>
                   <div role="cell"><PracticeCell p={p.practices} /></div>
                   <div role="cell" className="num-cell">{when(p.last_success_at)}</div>
-                  <div role="cell">{p.last_error ? <span className="badge tone-not_applicable" title="L'analyse n'a pas pu lire ses sources ; le score affiché est celui de la dernière analyse réussie.">Analyse impossible : {p.last_error}</span> : p.last_status === "running" || p.last_status === "queued" ? <span className="badge tone-running">En cours</span> : p.score == null ? <span className="muted small">Jamais analysé</span> : <span className="muted small">À jour</span>}</div>
+                  <div role="cell">{p.last_error ? <><span className="badge tone-not_applicable" title="L'analyse n'a pas pu lire ses sources ; le score affiché est celui de la dernière analyse réussie.">En échec</span>
+                    <span className="small muted cell-note" title={p.last_error}>{p.last_error}</span></> : p.last_status === "running" || p.last_status === "queued" ? <span className="badge tone-running">En cours</span> : p.score == null ? <span className="muted small">Jamais analysé</span> : <span className="muted small">À jour</span>}</div>
                 </div>
               );
             })}
@@ -307,7 +309,7 @@ export default function Portfolio() {
         <div role="tablist" aria-label="Vues du tableau de bord" className="tabs">
           {TABS.map(([key, label], i) => (
             <button key={key} role="tab" id={`tab-${key}`} aria-selected={tab === key} aria-controls={`panel-${key}`} tabIndex={tab === key ? 0 : -1}
-              onClick={() => set("onglet", key === "inventaire" ? null : key)}
+              onClick={() => set("onglet", key === TABS[0][0] ? null : key)}
               onKeyDown={(e) => {
                 const next = { ArrowRight: (i + 1) % TABS.length, ArrowLeft: (i + TABS.length - 1) % TABS.length, Home: 0, End: TABS.length - 1 }[e.key];
                 if (next === undefined) return;
