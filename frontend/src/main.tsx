@@ -1,10 +1,12 @@
+import "./branding";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { lazy, StrictMode, Suspense, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import "@fontsource-variable/plus-jakarta-sans";
 import { BrowserRouter, Link, MemoryRouter, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { api, ApiError, meQuery } from "./api";
 import { Callback, RequireAuth, useUser, userManager } from "./auth";
+import { Brand } from "./components/Brand";
+import { branding } from "./lib/branding";
 import Portfolio from "./pages/Portfolio";
 import Project from "./pages/Project";
 import Run from "./pages/Run";
@@ -20,7 +22,7 @@ const CertQueue = lazy(() => import("./pages/CertQueue"));
 const Profiles = lazy(() => import("./pages/Profiles"));
 const Journal = lazy(() => import("./pages/Admin").then((m) => ({ default: () => <article><h1 tabIndex={-1}>Journal</h1>
   <p className="muted">Qui a fait quoi dans Periskope : décisions sur les CVE, profils, cadrage, lancements, réglages. Lecture seule.</p><m.Audit /></article> })));
-import "./styles.css";
+import "./styles/globals.css";
 
 const queries = new QueryClient({
   defaultOptions: { queries: { retry: (n, e) => n < 2 && !(e instanceof ApiError && e.status < 500), refetchOnWindowFocus: false } },
@@ -28,17 +30,19 @@ const queries = new QueryClient({
 
 /** Light or dark, kept in this browser; public/theme.js applies it before the first paint and follows the system until a pick. */
 function ThemeToggle() {
-  const [dark, setDark] = useState(() => document.documentElement.dataset.theme === "dark");
+  const isDark = () => document.documentElement.classList.contains("dark");
+  const [dark, setDark] = useState(isDark);
   // theme.js follows the system until a pick: the switch follows the page.
   useEffect(() => {
-    const seen = new MutationObserver(() => setDark(document.documentElement.dataset.theme === "dark"));
-    seen.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    const seen = new MutationObserver(() => setDark(isDark()));
+    seen.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
     return () => seen.disconnect();
   }, []);
   const flip = (e: React.MouseEvent<HTMLButtonElement>) => {
-    const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    const t = isDark() ? "light" : "dark";
     const apply = () => {
-      document.documentElement.dataset.theme = t;
+      document.documentElement.classList.toggle("dark", t === "dark");
+      document.documentElement.style.colorScheme = t;
       try { localStorage.setItem("periskope-theme", t); } catch { /* storage blocked: this page only */ }
     };
     if (!document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) { apply(); return; }
@@ -89,7 +93,7 @@ function Shell() {
       if ((!h1 || (h1 === titled.current.h1 && h1.textContent === titled.current.text)) && ++tries < 30) return;
       clearInterval(id);
       titled.current = { h1, text: h1?.textContent ?? null };
-      document.title = h1?.textContent ? `${h1.textContent} · Periskope` : "Periskope";
+      document.title = h1?.textContent ? `${h1.textContent} · ${branding().name}` : branding().name;
       // Not on the first page: keyboard users start from the skip link, the menu and the GitLab panel.
       if (!firstPage.current && h1 && document.activeElement !== h1 && !document.activeElement?.closest("main")) h1.focus();
       firstPage.current = false;
@@ -100,7 +104,7 @@ function Shell() {
     <>
       <a className="skip" href="#main">Aller au contenu</a>
       <header className="top">
-        <Link to="/" className="brand"><img src={`${import.meta.env.BASE_URL}logo.png`} alt="" width="44" height="44" /> Periskope</Link>
+        <Link to="/" className="brand"><Brand /></Link>
         <nav aria-label="Navigation principale" className="pill-nav">
           <Link to="/" aria-current={pathname === "/" || pathname === "/rapport" || pathname.startsWith("/p/") || pathname.startsWith("/r/") ? "page" : undefined}>Tableau de bord</Link>
           <NavLink to="/vulnerabilites">Vulnérabilités</NavLink>

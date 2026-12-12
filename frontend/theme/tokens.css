@@ -1,0 +1,234 @@
+/* Periskope's theme: every style value of the interface. A fork redefines these variables in its own file
+   (theme.demo.css is an example) and never edits a component. Dark mode: theme.dark.css. Rules: docs/theming.md.
+   Tailwind v4 reads @theme: each token in a namespace generates its utilities (bg-surface-card, text-ink-muted…). */
+
+/* Only Periskope's tokens generate utilities: Tailwind's own palette, radii and shadows are switched off, so a component cannot
+   reach for a hue or a size the theme does not define. */
+@theme {
+  --color-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+  --font-weight-*: initial;
+  --tracking-*: initial;
+  --leading-*: initial;
+  --text-*: initial;
+  --container-*: initial;
+  --ease-*: initial;
+}
+
+/* ── Colour roles: what a colour is for. A theme or .dark redefines these; components use them. "static" keeps every role in the
+   output, used or not, so that a theme can always redefine it. ── */
+@theme static {
+  /* Text */
+  --color-ink: #1d1d1f;
+  --color-ink-muted: #5f5f66;
+
+  /* Primary action: the ink pill (buttons, the selected tab or filter, the current menu entry). on-primary is readable on it. */
+  --color-primary: #111114;
+  --color-on-primary: #ffffff;
+
+  /* Accent: links, selection, keyboard focus outlines, the default tone of a figure. */
+  --color-accent: #0066cc;
+  --color-accent-hover: #0058b0;
+  --color-on-accent: #ffffff;
+  --color-accent-soft: #e8f1fc;
+  /* The focus ring, and the colour of a data series next to it. */
+  --color-focus: #0a84ff;
+
+  /* Surfaces: the page behind everything, cards on it, raised controls (fields, popovers), insets (wells, grey badges). */
+  --color-surface-page: #f5f5f7;
+  --color-surface-card: #ffffff;
+  --color-surface-raised: #ffffff;
+  --color-surface-inset: #f0f0f3;
+
+  /* The page's soft gradient, four stops. */
+  --color-page-1: #eceefe;
+  --color-page-2: #f5f0fb;
+  --color-page-3: #fbeff4;
+  --color-page-4: #ebf3ff;
+
+  /* Borders: lines inside and around cards; strong where a field must show (3:1). */
+  --color-line: #e3e3e8;
+  --color-line-strong: #8e8e96;
+
+  /* Status. The bare name is the vivid fill (rings, bars, segments); -ink the text readable on the page and on -soft; -soft a
+     background. Unknown is never a failure: its own hue. Neutral fills what has no value. */
+  --color-success: #34c759;
+  --color-success-ink: #1f7a35;
+  --color-success-soft: #e3f6e8;
+  --color-warning: #ff9500;
+  --color-warning-ink: #b25000;
+  --color-warning-soft: #fff2e0;
+  --color-danger: #ff3b30;
+  --color-danger-ink: #c4001a;
+  --color-danger-soft: #ffe7ea;
+  --color-unknown: #8034a8;
+  --color-unknown-soft: #f4e9fa;
+  --color-neutral: #c7c7cc;
+
+  /* Data: the main series of a chart (profile, trend). */
+  --color-chart: #8b7cf6;
+
+  /* Severities, as GitLab's vulnerability report draws them (GitLab UI red-800, red-600, orange-400, orange-300, blue-400,
+     neutral-400): a severity reads the same in Periskope and in GitLab. */
+  --color-sev-critical: #891c2f;
+  --color-sev-high: #c52042;
+  --color-sev-medium: #e95f21;
+  --color-sev-low: #e9b10a;
+  --color-sev-info: #3f8edd;
+  --color-sev-unknown: #8a8888;
+
+  /* The five DSOMM families: a validated categorical palette, fixed order, always with the family's icon and name. */
+  --color-family-1: #2a78d6;
+  --color-family-2: #eb6834;
+  --color-family-3: #1baf7a;
+  --color-family-4: #eda100;
+  --color-family-5: #e87ba4;
+
+  /* The theme switch: a day sky with its sun, a night sky with its moon and stars. */
+  --color-sky-day-1: #cfd9ff;
+  --color-sky-day-2: #ead8fb;
+  --color-sky-day-3: #fbdbe8;
+  --color-sky-night-1: #14112e;
+  --color-sky-night-2: #2a2060;
+  --color-sky-night-3: #3b2a78;
+  --color-star: #ffffff;
+  --color-sun: #f59e0b;
+  --color-knob: #ffffff;
+  --color-moon: #d9d2ff;
+  --color-knob-night: #2b2640;
+
+  /* Paper: a printed report, always black on white. */
+  --color-paper: #ffffff;
+  --color-paper-ink: #000000;
+  --color-paper-line: #cccccc;
+}
+
+/* static: every token is in the output, used or not, so that a theme or a component's var() can always read it. */
+@theme static {
+  /* ── Typography ── */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Plus Jakarta Sans Variable", system-ui, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, monospace;
+
+  /* Font sizes, named by role. The root size is the browser's (100 %), so they follow the user's setting.
+       micro      column headers, small counters
+       tiny       metadata under a name, chart axes in a list
+       caption    badges, hints, secondary lines
+       label      table headers in sentence case, field hints
+       small      dense lists, menus, buttons
+       cell       table cells
+       body       running text
+       lead       a summary in a report
+       subtitle   card titles
+       title      section titles
+       figure-sm, figure, figure-lg, display, hero: figures and page titles */
+  --text-micro: 0.72rem;
+  --text-tiny: 0.78rem;
+  --text-caption: 0.82rem;
+  --text-label: 0.85rem;
+  --text-small: 0.9rem;
+  --text-cell: 0.94rem;
+  --text-body: 1rem;
+  --text-lead: 1.05rem;
+  --text-subtitle: 1.1rem;
+  --text-title: 1.15rem;
+  --text-figure-sm: 1.35rem;
+  --text-figure: 1.7rem;
+  --text-figure-lg: 1.9rem;
+  --text-display: 2rem;
+  --text-hero: 2.3rem;
+
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-book: 550;
+  --font-weight-semibold: 600;
+  --font-weight-strong: 650;
+  --font-weight-bold: 700;
+  --font-weight-heavy: 750;
+  --font-weight-extrabold: 800;
+
+  --tracking-tighter: -0.03em;
+  --tracking-tight: -0.02em;
+  --tracking-snug: -0.01em;
+  --tracking-wide: 0.06em;
+
+  --leading-none: 1;
+  --leading-tight: 1.1;
+  --leading-snug: 1.3;
+  --leading-normal: 1.45;
+  --leading-relaxed: 1.5;
+  --leading-body: 1.55;
+  --leading-loose: 1.6;
+
+  /* ── Spacing: every padding, margin, gap and size is a multiple of this unit (p-4 = 4 units = 8 px; --spacing(7) = 14 px). ── */
+  --spacing: 2px;
+
+  /* ── Radii: rounded-sm… rounded-card, and full for pills. ── */
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-card: 24px;
+  --radius-dialog: 28px;
+  --radius-full: 9999px;
+
+  /* ── Border widths ── */
+  --border-width-hair: 1px;
+  --border-width-thick: 2px;
+  --border-width-band: 4px;
+  --border-width-tile: 6px;
+
+  /* ── Shadows by use. A theme that sets them to none flattens the interface; dark mode turns cards into a hairline. ── */
+  --shadow-card: 0 2px 16px rgb(20 20 40 / 0.05);
+  /* A panel beside the cards (group menu, report figures): the same shadow, kept soft in dark mode. */
+  --shadow-panel: 0 2px 16px rgb(20 20 40 / 0.05);
+  --shadow-bar: 0 2px 12px rgb(20 20 40 / 0.06);
+  --shadow-field: 0 1px 2px rgb(15 30 61 / 0.05);
+  --shadow-lift: 0 8px 22px rgb(15 30 61 / 0.12);
+  --shadow-button: 0 4px 14px rgb(20 20 40 / 0.12);
+  --shadow-button-lg: 0 8px 20px rgb(20 20 40 / 0.18);
+  --shadow-tooltip: 0 2px 8px rgb(0 0 0 / 0.12);
+  --shadow-popover: 0 10px 30px rgb(0 0 0 / 0.25);
+  --shadow-menu: 0 0 0 1px var(--color-line), 0 14px 36px rgb(20 20 40 / 0.18);
+  --shadow-float: 0 24px 60px rgb(40 30 90 / 0.12), 0 2px 8px rgb(20 20 40 / 0.06);
+  --shadow-knob: 0 2px 6px rgb(20 20 40 / 0.25);
+  --shadow-moon: 0 0 10px rgb(217 210 255 / 0.55);
+  --inset-shadow-switch: inset 0 1px 3px rgb(20 20 40 / 0.18);
+  /* An open dropdown's field. */
+  --shadow-ring: 0 0 0 3px var(--color-accent-soft);
+
+  /* ── Layout sizes that recur ── */
+  --container-page: 1600px;
+  --container-nav: 280px;
+  --container-report: 1000px;
+  --container-login: 440px;
+  --container-measure: 75ch;
+  /* A touch target on a small screen or a coarse pointer, and the WCAG 2.2 minimum elsewhere. */
+  --min-height-touch: 44px;
+  --min-height-target: 24px;
+
+  /* ── Stacking order, low to high ── */
+  --z-index-sticky: 1;
+  --z-index-skip: 10;
+  --z-index-dropdown: 20;
+  --z-index-popover: 50;
+
+  /* ── Motion ── */
+  --ease-standard: ease;
+  --ease-emphasized: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --transition-duration-fast: 120ms;
+  --transition-duration-base: 150ms;
+  --transition-duration-quick: 160ms;
+  --transition-duration-medium: 180ms;
+  --transition-duration-slow: 200ms;
+  --transition-duration-slower: 300ms;
+  --transition-duration-switch: 400ms;
+  --transition-duration-sky: 500ms;
+  --transition-duration-spring: 550ms;
+  /* Animations: a loading line, the floating badge of the sign-in page, a dropdown opening. Keyframes in src/styles/components.css. */
+  --animate-shimmer: shimmer 1.4s ease-in-out infinite;
+  --animate-float: login-float 6s ease-in-out infinite;
+  --animate-select-in: select-in var(--transition-duration-quick) var(--ease-emphasized);
+}

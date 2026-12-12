@@ -1,0 +1,58 @@
+/* Element defaults of the theme: the page, its text, links, focus, headings. Periskope keeps the browser's own element styles
+   (no Tailwind preflight): its CSS was written on them, and a reset would move every paragraph and list. */
+@layer base {
+  :root {
+    color-scheme: light;
+  }
+  * {
+    box-sizing: border-box;
+  }
+  ::placeholder {
+    color: var(--color-ink-muted);
+    opacity: 1;
+  }
+  body {
+    margin: 0;
+    background: linear-gradient(135deg, var(--color-page-1) 0%, var(--color-page-2) 38%, var(--color-page-3) 68%, var(--color-page-4) 100%) fixed;
+    color: var(--color-ink);
+    font: var(--text-body) / var(--leading-body) var(--font-sans);
+    -webkit-text-size-adjust: 100%;
+  }
+  a {
+    color: var(--color-accent);
+  }
+  :focus-visible {
+    outline: var(--border-width-thick) solid var(--color-focus);
+    outline-offset: 2px;
+  }
+  code {
+    font-family: var(--font-mono);
+    font-size: 0.9em;
+  }
+  h1 {
+    font-size: 1.5rem;
+    margin: 0 0 --spacing(2);
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+    font-weight: var(--font-weight-extrabold);
+    letter-spacing: var(--tracking-tight);
+  }
+  h1:focus {
+    outline: none;
+  }
+  h2 {
+    font-size: var(--text-subtitle);
+    margin: 0 0 --spacing(4);
+    text-wrap: balance;
+    font-weight: var(--font-weight-heavy);
+    letter-spacing: var(--tracking-snug);
+  }
+  button {
+    font: inherit;
+    cursor: pointer;
+  }
+  /* The sticky bulk bar never hides the control that has the keyboard focus. */
+  html {
+    scroll-padding-top: 72px;
+  }
+}

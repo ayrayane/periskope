@@ -2,6 +2,7 @@
 import { User, UserManager, WebStorageStateStore } from "oidc-client-ts";
 import { createContext, ReactNode, useContext, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { branding } from "./lib/branding";
 
 let manager: Promise<UserManager> | null = null;
 
@@ -73,8 +74,8 @@ export function Login({ error, expired }: { error?: Problem | null; expired?: bo
   return (
     <main className="login" id="main">
       <section className="login-card" aria-labelledby="login-title">
-        <img src={`${import.meta.env.BASE_URL}logo.png`} alt="" width="96" height="96" className="login-logo" />
-        <h1 id="login-title">Periskope</h1>
+        <img data-slot="brand-logo" src={branding().logoSrc} alt="" width="96" height="96" className="login-logo" />
+        <h1 id="login-title">{branding().name}</h1>
         <p className="login-tagline">La maturité DevSecOps de vos projets GitLab, mesurée sur le référentiel OWASP DSOMM.</p>
         {expired && !shown && <p className="login-note" role="status">Votre session a expiré : reconnectez-vous pour reprendre où vous en étiez.</p>}
         {shown && (

@@ -1,21 +1,17 @@
 // Shared visual vocabulary: score with its coverage, and statuses that never show "unknown" as a failure.
 import type { ActivityStatus, CheckStatus, Practices } from "../api";
 import type { CSSProperties } from "react";
+import { brandIcon } from "../lib/branding";
 
 type IconName = "check" | "cross" | "question" | "dash" | "half";
-// One stroke icon set (24-unit grid, 2.5 stroke) instead of text glyphs, decorative next to the visible label.
-const PATHS: Record<IconName, string> = {
-  check: "M5 12.5l4.5 4.5L19 7.5",
-  cross: "M6.5 6.5l11 11M17.5 6.5l-11 11",
-  question: "M9.2 9.3a3 3 0 1 1 4.3 2.7c-.9.5-1.5 1.1-1.5 2.1v.4M12 18.2h.01",
-  dash: "M6.5 12h11",
-  half: "M12 4a8 8 0 1 0 0 16zM12 4a8 8 0 1 1 0 16",
-};
 
+/** A status mark (lib/icons.ts, a fork may redraw it): one stroke icon set, decorative next to the visible label. */
 export function Icon({ name }: { name: IconName }) {
   return (
     <svg className="icon" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false">
-      <path d={PATHS[name]} fill={name === "half" ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+      {brandIcon(`status.${name}`).map((d) => (
+        <path key={d} d={d} fill={name === "half" ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+      ))}
     </svg>
   );
 }

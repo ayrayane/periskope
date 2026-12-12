@@ -1,4 +1,5 @@
-// Before the first paint: the theme picked in the header (light or dark) wins, else the system's, followed live. Prints are always light.
+// Before the first paint: the mode picked in the header (light or dark) wins, else the system's, followed live. Prints are always light.
+// Dark mode is the `dark` class on <html>; data-theme stays free for a fork's theme (frontend/theme).
 (function () {
   var root = document.documentElement, mq = matchMedia("(prefers-color-scheme: dark)");
   function stored() {
@@ -11,7 +12,7 @@
   function apply(print) {
     var t = stored();
     t = print === true ? "light" : t === "light" || t === "dark" ? t : mq.matches ? "dark" : "light";
-    root.dataset.theme = t;
+    root.classList.toggle("dark", t === "dark");
     root.style.colorScheme = t;
   }
   apply();

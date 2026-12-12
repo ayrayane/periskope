@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased (feature/skinless-ui-v1)
+
+- Skinless interface, on the model of pupitre's: every style value is a token of `frontend/theme` (colours by role, the 2 px
+  spacing unit, named scales of radii, sizes, weights, shadows, durations), on Tailwind v4 (4.3.3, no preflight). Dark mode is
+  the `dark` class on `<html>`; a fork restyles Periskope with one file of variables selected by `data-theme` (`theme.demo.css`
+  is an example), and renames it, changes its logo or redraws its icons with `configureBranding()` (`src/branding.ts`).
+  Rules in `docs/theming.md`, guarded by `src/theme.test.ts`. The screens look the same, within a pixel of rounding.
+
 ## 1.12.0 — 2026-12-11
 
 - One scale of urgency: the P1–P4 priority is gone. A CVE shows its severity and its SSVC response (which sets the deadline), with the KEV and EPSS badges that explain it; lists sort by response then severity, « Par projet » counts by response, the report's indicators follow « Immédiat » (fixed on time, mean days by response), the alert fires on a new « Immédiat » finding, and the DSOMM evidence `ledger.sla` and `ledger.kpi_targets` count by response. The ledger keeps its priority column for history. API: `priority` and `by_priority` leave the vulnerability answers; indicators carry `immediate_fixed`, `immediate_on_time` and `days` by response.

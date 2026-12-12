@@ -1,0 +1,21 @@
+/* Periskope's styles: Tailwind v4 on the theme of frontend/theme. Order matters: the theme's tokens, the element defaults, the
+   components, then dark mode and the fork themes, unlayered so they redefine the tokens of every layer. Rules: docs/theming.md. */
+@layer theme, base, components, utilities;
+/* Tailwind's theme and utilities, without its preflight: Periskope's CSS is written on the browser's own element styles. */
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "@fontsource-variable/plus-jakarta-sans";
+
+@import "../../theme/tokens.css";
+@import "../../theme/base.css";
+@import "./components.css";
+@import "../../theme/theme.dark.css";
+@import "../../theme/theme.demo.css";
+
+/* dark: utilities follow the class that public/theme.js and the header switch set on <html>. */
+@custom-variant dark (&:is(.dark *));
+/* Classes are scanned in the application's sources. */
+@source "..";
+/* Component class names that are also Tailwind utilities: never generated, or .table would also be display: table and .ring a
+   box-shadow. src/theme.test.ts fails on a new collision. */
+@source not inline("grid ring sr-only table");
