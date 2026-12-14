@@ -857,3 +857,39 @@ a.button-link { display: inline-flex; align-items: center; min-height: 44px; pad
 .login-help { margin: 0; font-size: 0.85rem; color: var(--muted); line-height: 1.5; max-width: 36ch; }
 @keyframes login-float { 50% { transform: translateY(-6px); } }
 @media (prefers-reduced-motion: reduce) { .login-logo { animation: none; } .login-button { transition: none; } }
+
+/* Quick find in the header: any project, from any page, with « / ». */
+.top-start { display: flex; align-items: center; gap: 20px; min-width: 0; }
+.quickfind { position: relative; flex: 0 1 17rem; min-width: 10rem; }
+.quickfind input { width: 100%; box-sizing: border-box; min-height: 40px; padding: 8px 36px 8px 16px; border: 1px solid var(--field-line); border-radius: 999px; background: var(--card); color: var(--ink); font: inherit; font-size: 0.9rem; box-shadow: 0 2px 12px rgb(20 20 40 / 0.06); }
+.quickfind input::placeholder { color: var(--muted); opacity: 1; }
+.quickfind input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.quickfind-key { position: absolute; right: 12px; top: 50%; translate: 0 -50%; min-width: 1.3em; padding: 1px 5px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); font: 600 0.75rem/1.3 inherit; text-align: center; pointer-events: none; }
+.quickfind input:focus ~ .quickfind-key { display: none; }
+.quickfind-list { position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; width: max(100%, 26rem); margin: 0; padding: 6px; list-style: none; background: var(--card); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 12px 32px rgb(20 20 40 / 0.16); }
+.quickfind-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; padding: 8px 12px; border-radius: 10px; cursor: pointer; }
+.quickfind-list li[aria-selected="true"] { background: var(--na-bg); }
+.quickfind-name { font-weight: 650; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quickfind-path { grid-column: 1; font-size: 0.8rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quickfind-score { grid-column: 2; grid-row: 1 / 3; align-self: center; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ink); }
+.quickfind-list .quickfind-none { display: block; cursor: default; color: var(--muted); font-size: 0.88rem; }
+@media print { .quickfind { display: none; } }
+.vuln-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.vuln-detail-head h2 { margin: 0; }
+.vuln-detail-head button { flex: none; min-height: 32px; border-radius: 999px; }
+.todo-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin: 0 0 18px; }
+.todo-tools button.secondary { min-height: 36px; border-radius: 999px; padding: 6px 16px; }
+/* The CVE list alone on its row: the other columns take their share, so a row reads without a gap after the description. */
+.cve-list-wide col.w-sev { width: 12%; } .cve-list-wide col.w-prio { width: 22%; } .cve-list-wide col.w-age { width: 14%; } .cve-list-wide col.w-num { width: 8%; }
+
+/* Activités: each evidence of a practice with its result, its fix one click away. */
+.act-checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.act-checks li { padding-left: 24px; text-indent: -24px; }
+.act-checks .fix { text-indent: 0; margin-top: 4px; }
+.check-mark { display: inline-grid; place-items: center; width: 18px; height: 18px; margin-right: 6px; border-radius: 50%; vertical-align: -4px; text-indent: 0; }
+.check-mark .icon { width: 11px; height: 11px; }
+.quickfind-list[data-caption]::before { content: attr(data-caption) / ""; display: block; padding: 4px 12px 6px; font-size: 0.78rem; font-weight: 650; color: var(--muted); }
+.since { margin: 6px 0 0; }
+/* The scheduler's keys: the check button and its answer side by side, under the table. */
+.sources-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 14px; }
+.sources-actions p { margin: 0; }

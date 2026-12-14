@@ -8,3 +8,7 @@ dist/
 .coverage
 frontend/dist-demo/
 *.tsbuildinfo
+frontend/dist-e2e/
+frontend/test-results/
+frontend/playwright-report/
+frontend/dist-shots/

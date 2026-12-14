@@ -208,10 +208,10 @@ Env = Annotated[Literal["prod", "test", "dev", "none"] | None, Query(alias="env"
 NO_ENV = "NOT (p.topics && ARRAY[" + ", ".join(f"'{e}'" for e in ENVS) + "])"
 
 
-def scoped(me: Viewer, instance: str | None, namespace: str | None, environment: str | None = None) -> tuple[str, list]:
-    """The viewer's enabled projects, narrowed to one GitLab instance, one group with its subgroups, and one environment."""
+def scoped(me: Viewer, instance: str | None, namespace: str | None, environment: str | None = None, disabled: bool = False) -> tuple[str, list]:
+    """The viewer's enabled projects (`disabled` adds the others), narrowed to one GitLab instance, one group with its subgroups, and one environment."""
     where, params = me.where("p", 1)
-    conds = [where, "p.enabled"]
+    conds = [where] if disabled else [where, "p.enabled"]
     if environment == "none":
         conds.append(NO_ENV)
     elif environment:
@@ -461,9 +461,17 @@ RANK = rank("f->>'severity'")
 
 @api.get("/vulnerabilities")
 async def list_vulnerabilities(me: Me, instance: str | None = None, namespace: str | None = None, environment: Env = None, q: str | None = Query(None, max_length=100),
-                               severity: Literal["critical", "high", "medium", "low", "info", "unknown"] | None = None, contested: bool = False) -> dict:
-    """Open vulnerabilities of the scope grouped by CVE (by title without one): worst severity and how many projects each touches."""
-    where, params = scoped(me, instance, namespace, environment)
+                               severity: Literal["critical", "high", "medium", "low", "info", "unknown"] | None = None, contested: bool = False,
+                               project: str | None = Query(None, max_length=500)) -> dict:
+    """Open vulnerabilities of the scope grouped by CVE (by title without one): worst severity and how many projects each touches.
+    `project` (a path, with `instance`) narrows it to one project, for its own page."""
+    if project and not instance:
+        raise HTTPException(422, "project se donne avec instance : un même chemin peut exister sur deux instances")
+    # As on the project's own page (project_row): an admin also sees a project no longer tracked.
+    where, params = scoped(me, instance, namespace, environment, disabled=bool(project) and me.admin)
+    if project:
+        params.append(project)
+        where += f" AND p.path = ${len(params)}"
     measured = await state["db"].fetchval(
         f"SELECT count(s.vuln_findings) FROM projects p JOIN project_status s ON s.project_id = p.id WHERE {where}", *params)
     if q:

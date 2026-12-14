@@ -2,6 +2,7 @@
 
 No `from __future__ import annotations` here: FastAPI resolves the closure-local dependencies from real annotations."""
 
+import json
 import re
 import time
 from datetime import datetime
@@ -14,6 +15,9 @@ from periskope_db import Viewer
 from periskope_db import runs as runs_db
 from periskope_db import settings as hot
 from pydantic import BaseModel, Field
+
+# Written by the scheduler (periskope_scheduler.tokens.KEY); « :asked » is an admin's request for a check now.
+SOURCES = "scheduler:tokens"
 
 
 def router(state: dict[str, Any], current, audit) -> APIRouter:
@@ -63,7 +67,10 @@ def router(state: dict[str, Any], current, audit) -> APIRouter:
         # Tonight's failed analyses: retried an hour after they failed while under PERISKOPE_NIGHTLY_TRIES, then given up.
         tries = int(env("NIGHTLY_TRIES", "3"))
         night = await runs_db.nightly_failures(db, ZoneInfo(env("TIMEZONE", "Europe/Paris")))
-        return {"instances": instances, "runs_24h": [dict(x) for x in runs], "active": [dict(x) for x in active],
+        # The scheduler's own keys (DT, Argo CD, Harbor, Nexus) as it last tried them; its lock says whether it runs at all.
+        sources = await arq.get(SOURCES)
+        return {"instances": instances, "sources": json.loads(sources) if sources else None, "scheduler": bool(await arq.exists("scheduler:lock")),
+                "runs_24h": [dict(x) for x in runs], "active": [dict(x) for x in active],
                 "failures_24h": [dict(x) for x in failures],
                 "nightly": {"tries": tries, "retrying": [f"{x['instance']}:{x['path']}" for x in night if x["failed"] < tries],
                             "given_up": [f"{x['instance']}:{x['path']}" for x in night if x["failed"] >= tries]}}
@@ -75,6 +82,22 @@ def router(state: dict[str, Any], current, audit) -> APIRouter:
         job = await state["arq"].enqueue_job("run_sync", _queue_name=queue(instance), _job_id=f"sync:{instance}")
         await audit(me, "instance.sync", instance)
         return {"queued": job is not None}
+
+    @r.post("/instances/{instance}/tokens", status_code=202)
+    async def check_tokens(instance: str, me: Admin) -> dict:
+        """Ask the instance's collector to try its tokens now; the overview shows the answer once it has checked."""
+        if not await state["db"].fetchval("SELECT 1 FROM gitlab_instances WHERE slug = $1 AND enabled", instance):
+            raise HTTPException(404, "instance inconnue")
+        job = await state["arq"].enqueue_job("check_tokens", _queue_name=queue(instance), _job_id=f"tokens:{instance}")
+        await audit(me, "instance.tokens", instance)
+        return {"queued": job is not None}
+
+    @r.post("/sources/check", status_code=202)
+    async def check_sources(me: Admin) -> dict:
+        """Ask the scheduler to try its keys now: its next loop, within 20 s, takes the request."""
+        await state["arq"].set(f"{SOURCES}:asked", 1, ex=300)
+        await audit(me, "sources.check", "scheduler")
+        return {"queued": True}
 
     @r.post("/instances/{instance}/analyse", status_code=202)
     async def analyse_all(instance: str, me: Admin) -> dict:

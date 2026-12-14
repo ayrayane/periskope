@@ -5,6 +5,7 @@ import "@fontsource-variable/plus-jakarta-sans";
 import { BrowserRouter, Link, MemoryRouter, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { api, ApiError, meQuery } from "./api";
 import { Callback, RequireAuth, useUser, userManager } from "./auth";
+import QuickFind from "./components/QuickFind";
 import Portfolio from "./pages/Portfolio";
 import Project from "./pages/Project";
 import Run from "./pages/Run";
@@ -100,7 +101,10 @@ function Shell() {
     <>
       <a className="skip" href="#main">Aller au contenu</a>
       <header className="top">
-        <Link to="/" className="brand"><img src={`${import.meta.env.BASE_URL}logo.png`} alt="" width="44" height="44" /> Periskope</Link>
+        <div className="top-start">
+          <Link to="/" className="brand"><img src={`${import.meta.env.BASE_URL}logo.png`} alt="" width="44" height="44" /> Periskope</Link>
+          <QuickFind />
+        </div>
         <nav aria-label="Navigation principale" className="pill-nav">
           <Link to="/" aria-current={pathname === "/" || pathname === "/rapport" || pathname.startsWith("/p/") || pathname.startsWith("/r/") ? "page" : undefined}>Tableau de bord</Link>
           <NavLink to="/vulnerabilites">Vulnérabilités</NavLink>

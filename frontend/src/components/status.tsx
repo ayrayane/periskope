@@ -45,6 +45,11 @@ export function CheckBadge({ status }: { status: CheckStatus }) {
   );
 }
 
+/** A check's result as an icon only, its label kept for screen readers: for lists where a full badge per line is too loud. */
+export function CheckMark({ status }: { status: CheckStatus }) {
+  return <span className={`check-mark tone-${status}`}><Icon name={CHECK[status].icon} /><span className="sr-only">{CHECK[status].label} : </span></span>;
+}
+
 export function ActivityBadge({ status, toConfirm }: { status: ActivityStatus; toConfirm?: boolean }) {
   const s = ACTIVITY[status];
   return (

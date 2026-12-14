@@ -29,11 +29,11 @@ def configured() -> bool:
     return bool(env("ARGOCD_URL", ""))
 
 
-def client() -> httpx.AsyncClient:
+def client(**kw: Any) -> httpx.AsyncClient:
     from periskope_scheduler.feeds import trust
     token = (secret("periskope-argocd") / "token").read_text().strip()
     return httpx.AsyncClient(base_url=env("ARGOCD_URL").rstrip("/"), headers={"Authorization": f"Bearer {token}"},
-                             timeout=httpx.Timeout(60, connect=10), verify=trust())
+                             timeout=httpx.Timeout(60, connect=10), verify=trust(), **kw)
 
 
 def owner(app: dict[str, Any], paths: list[str]) -> str | None:

@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.13.0 — 2026-12-14
+
+- Administration checks the tokens: « Vérifier les jetons » on each GitLab instance asks its collector to try the GitLab and SonarQube tokens now, and the row says when they were last checked. A new section « Clés du scheduler » shows whether Dependency-Track, Argo CD, Harbor and Nexus accept the scheduler's keys (accepté, refusé, non vérifié, sans identifiant), checked every hour and on « Vérifier les clés », with the secret to renew. A registry without a login is « sans identifiant », never « accepté »: an anonymous answer proves nothing. No key is shown; the page says when the scheduler is not running or does not answer.
+- Quick search in the header: find a project by name or path from any page; the last projects opened come first.
+- Project sheet: what the last analysis changed against the one before (evidences gained or lost, score), the project's own open vulnerabilities most urgent first, and each evidence of an activity with its result, a failing one opening its fix in place.
+- Vulnérabilités: with nothing chosen the list takes the whole width; a choice opens its projects beside it (below it under 1400 px, brought into view) with a « Fermer » button.
+- API: `/vulnerabilities?project=` needs `instance` (a path can exist on two instances, 422 otherwise); an admin still sees the vulnerabilities of a disabled project there.
+- Fixes: the quick search keeps its highlight on a list that shrinks, ignores Enter after Escape, and survives a malformed stored history or address.
+- CI: an e2e job opens every demo screen in a real browser, light and dark, at 1920, 1440 and 1280 px: no console error, tables that hold together, text at WCAG AA (Playwright and axe).
+
 ## 1.12.0 — 2026-12-11
 
 - One scale of urgency: the P1–P4 priority is gone. A CVE shows its severity and its SSVC response (which sets the deadline), with the KEV and EPSS badges that explain it; lists sort by response then severity, « Par projet » counts by response, the report's indicators follow « Immédiat » (fixed on time, mean days by response), the alert fires on a new « Immédiat » finding, and the DSOMM evidence `ledger.sla` and `ledger.kpi_targets` count by response. The ledger keeps its priority column for history. API: `priority` and `by_priority` leave the vulnerability answers; indicators carry `immediate_fixed`, `immediate_on_time` and `days` by response.

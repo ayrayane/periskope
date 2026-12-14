@@ -172,7 +172,8 @@ const row = (x: Demo) => {
 const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 const inScope = (q: URLSearchParams) => PROJECTS.filter((p) => (!q.get("instance") || p.instance === q.get("instance"))
   && (!q.get("env") || (q.get("env") === "none" ? !p.topics.length : p.topics.includes(q.get("env")!)))
-  && (!q.get("namespace") || p.namespace_path === q.get("namespace") || p.namespace_path.startsWith(q.get("namespace") + "/")));
+  && (!q.get("namespace") || p.namespace_path === q.get("namespace") || p.namespace_path.startsWith(q.get("namespace") + "/"))
+  && (!q.get("project") || p.path === q.get("project")));
 
 function roadmap(p: Demo) {
   return ACTIVITIES.filter((a) => a.level <= TARGET && ["not_implemented", "partial"].includes(p.statuses?.[a.name]?.status ?? ""))
@@ -517,7 +518,10 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
     if (runMatch[2] === "/diff") {
       const prev = proj.history[proj.history.indexOf(run) - 1] ?? run;
       const pick = (h: typeof run) => ({ id: h.id, branch: h.branch, commit_sha: h.commit_sha, finished_at: h.finished_at, score: h.score, coverage: h.coverage });
-      return { before: pick(prev), after: pick(run), comparable: true, gained: [], lost: [], changed: [] };
+      // A few of the project's evidences moved since the run before: enough to show what a change looks like.
+      const moved = prev === run ? [] : Object.entries(proj.results ?? {}).filter(([, r]) => r.status === "pass" || r.status === "fail").slice(0, 3)
+        .map(([check, r]) => ({ check, before: r.status === "pass" ? "fail" : "pass", after: r.status, before_message: "État différent à l'analyse précédente", after_message: r.message }));
+      return { before: pick(prev), after: pick(run), comparable: true, gained: moved.filter((m) => m.after === "pass"), lost: moved.filter((m) => m.after === "fail"), changed: [] };
     }
     return { ...run, instance: proj.instance, path: proj.path, default_branch: "main", results: proj.results };
   }

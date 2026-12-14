@@ -27,11 +27,11 @@ def configured() -> bool:
     return bool(env("DT_URL", ""))
 
 
-def client() -> httpx.AsyncClient:
+def client(**kw: Any) -> httpx.AsyncClient:
     from periskope_scheduler.feeds import trust
     key = (secret("periskope-dtrack") / "apiKey").read_text().strip()
     return httpx.AsyncClient(base_url=env("DT_URL").rstrip("/") + "/api", headers={"X-Api-Key": key},
-                             timeout=httpx.Timeout(60, connect=10), verify=trust())
+                             timeout=httpx.Timeout(60, connect=10), verify=trust(), **kw)
 
 
 async def pages(dt: httpx.AsyncClient, path: str, **params: Any) -> list[dict]:

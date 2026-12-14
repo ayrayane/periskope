@@ -35,6 +35,12 @@ export default function Vulnerabilities() {
     setParams(next, { replace: true });
   };
   const [search, setSearch] = useState(get("q") ?? "");
+  // Below 1400 px the projects come under the list: a choice brings them into view.
+  const detail = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const r = detail.current?.getBoundingClientRect();
+    if (r && (r.top > innerHeight || r.bottom < 0)) detail.current!.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+  }, [key]);
   useEffect(() => {
     // Only a real change of the search: a no-op write 250 ms after load would undo a click made in between.
     const t = setTimeout(() => { if ((get("q") ?? "") !== search.trim()) set({ q: search.trim() || null }); }, 250);
@@ -140,11 +146,12 @@ export default function Vulnerabilities() {
       {byCve && list.isLoading && <Skeleton lines={8} label="Chargement des vulnérabilités…" />}
       {byCve && list.data && list.data.measured === 0 && <p className="empty">{NOT_MEASURED}</p>}
       {byCve && list.data && list.data.measured > 0 && (
-        <div className="vulns-split">
+        // Nothing chosen: the list takes the whole width; a choice opens the projects beside it.
+        <div className={key ? "vulns-split" : undefined}>
           <section className="card" aria-labelledby="vuln-list-title">
             <h2 id="vuln-list-title">{items.length}{items.length === 1000 ? "+" : ""} vulnérabilité{items.length > 1 ? "s" : ""}</h2>
             {items.length === 0 ? <p className="muted">Aucune vulnérabilité ouverte ne correspond.</p> : (
-              <table aria-labelledby="vuln-list-title" className="vuln-table cve-list">
+              <table aria-labelledby="vuln-list-title" className={`vuln-table cve-list${key ? "" : " cve-list-wide"}`}>
                 {/* Fixed widths: the table never grows past its card, whatever a description holds; the identifier takes the rest. */}
                 <colgroup><col /><col className="w-sev" /><col className="w-prio" /><col className="w-age" /><col className="w-num" /></colgroup>
                 <thead><tr><th scope="col">Identifiant</th><th scope="col">Sévérité</th><th scope="col">Réponse et exploitation</th><th scope="col">Ouverte depuis</th><th scope="col" className="num">Projets</th></tr></thead>
@@ -167,10 +174,13 @@ export default function Vulnerabilities() {
             )}
           </section>
 
-          <section className="card vuln-detail" aria-labelledby="vuln-detail-title" aria-live="polite">
-            {!key ? <p className="muted">Choisissez une vulnérabilité pour voir les projets touchés.</p> : (
+          {key && (
+          <section ref={detail} className="card vuln-detail" aria-labelledby="vuln-detail-title" aria-live="polite">
               <>
-                <h2 id="vuln-detail-title">{selected?.cve || !selected ? key : selected.title}</h2>
+                <div className="vuln-detail-head">
+                  <h2 id="vuln-detail-title">{selected?.cve || !selected ? key : selected.title}</h2>
+                  <button type="button" className="secondary" onClick={() => set({ cve: null })}>Fermer</button>
+                </div>
                 {/* Hidden from the list by a search, the chosen CVE keeps its severity: the worst of its projects, which come first. */}
                 {(selected || projects.data?.[0]) && <p className="vuln-meta"><span className="muted small">Sévérité</span> <SevTag s={selected?.severity ?? projects.data![0].severity} />
                   {selected && <><span className="muted small">Réponse</span> <Response r={selected.response} /> <Exploitation kev={selected.kev} epss={selected.epss} /></>}{selected?.cve && <span>{selected.title}</span>}
@@ -197,8 +207,8 @@ export default function Vulnerabilities() {
                   </>
                 )}
               </>
-            )}
           </section>
+          )}
         </div>
       )}
 

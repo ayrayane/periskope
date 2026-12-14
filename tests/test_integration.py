@@ -603,6 +603,27 @@ def test_admin_routes(client):
         valkey.zrem("collect:gl", *jobs)
         valkey.delete(*[b"arq:job:" + j for j in jobs])
 
+    # « Vérifier les jetons »: one job on the instance's queue, a second click before it runs adds nothing.
+    assert client.post("/api/v1/admin/instances/nowhere/tokens").status_code == 404
+    try:
+        assert client.post("/api/v1/admin/instances/gl/tokens").json() == {"queued": True}
+        assert client.post("/api/v1/admin/instances/gl/tokens").json() == {"queued": False}
+        assert valkey.zscore("collect:gl", b"tokens:gl") is not None
+        assert client.get("/api/v1/admin/audit?action=instance.tokens").json()["items"][0]["target"] == "gl"
+    finally:
+        valkey.zrem("collect:gl", b"tokens:gl")
+        valkey.delete(b"arq:job:tokens:gl")
+
+    # The scheduler's keys: never tried yet, then as it wrote them; « Vérifier » leaves it a request its next loop takes.
+    assert client.get("/api/v1/admin/overview").json()["sources"] is None
+    valkey.set("scheduler:tokens", json.dumps({"checked_at": "2026-12-14T08:00:00Z", "sources": [{"source": "dependency-track", "host": "dt.test", "state": "refused"}]}))
+    try:
+        assert client.get("/api/v1/admin/overview").json()["sources"]["sources"][0]["state"] == "refused"
+        assert client.post("/api/v1/admin/sources/check").json() == {"queued": True} and valkey.exists("scheduler:tokens:asked")
+        assert client.get("/api/v1/admin/audit?action=sources.check").json()["items"][0]["actor"] == "root"
+    finally:
+        valkey.delete("scheduler:tokens", "scheduler:tokens:asked")
+
     # A bulk decision writes many rows at the same instant: paging one row at a time still serves each of them once.
     async def bulk():
         from datetime import UTC, datetime
@@ -791,6 +812,9 @@ def test_other_team_reaches_nothing(client, db, tmp_path):
     vulns = client.get("/api/v1/vulnerabilities").json()
     assert vulns["measured"] == 1 and [(v["key"], v["severity"], v["projects"]) for v in vulns["items"]] == [("CVE-2021-44228", "critical", 1), ("Weak hash", "low", 1)]
     assert [v["key"] for v in client.get("/api/v1/vulnerabilities?q=log4").json()["items"]] == ["CVE-2021-44228"]
+    # One project's own list: its findings only, and nothing of a project outside the viewer's scope.
+    assert client.get("/api/v1/vulnerabilities?instance=gl&project=team-ab/other").json()["items"] == vulns["items"]
+    assert {k: v for k, v in client.get("/api/v1/vulnerabilities?instance=gl&project=team-a/app").json().items() if k != "sla_hours"} == {"measured": 0, "items": []}
     # Log4Shell, open since 2021, critical in a project without environment (counted as prod): Hors cycle, 30 days, long past.
     # The low one is Planifié (90 days) and detected later: on time.
     assert [(v["key"], v["response"], v["overdue"]) for v in vulns["items"]] == [("CVE-2021-44228", "out_of_cycle", 1), ("Weak hash", "scheduled", 0)]
@@ -806,6 +830,8 @@ def test_other_team_reaches_nothing(client, db, tmp_path):
     client.who["v"] = Viewer(f"s-{uuid.uuid4().hex}", "root", admin=True)
     assert client.get("/api/v1/projects/summary").json()["vulns"]["critical"] == 2
     assert [r["path"] for r in client.get("/api/v1/vulnerabilities/projects?key=CVE-2021-44228").json()] == ["team-a/app", "team-ab/other"]
+    own = client.get("/api/v1/vulnerabilities?instance=gl&project=team-a/app").json()
+    assert own["measured"] == 1 and own["items"] and all(v["projects"] == 1 for v in own["items"])
     page = client.get("/api/v1/vulnerabilities/by-project?limit=1").json()
     assert len(page["items"]) == 1 and page["next_offset"] == 1
     assert len(client.get("/api/v1/vulnerabilities/by-project?offset=1&limit=1").json()["items"]) == 1
@@ -821,6 +847,11 @@ def test_other_team_reaches_nothing(client, db, tmp_path):
     asyncio.run(disable())
     client.who["v"] = Viewer(f"s-{uuid.uuid4().hex}", "alice", namespaces=frozenset({("gl", "team-a")}))
     assert client.get(f"/api/v1/runs/{mine}").status_code == 404
+    assert client.get("/api/v1/vulnerabilities?instance=gl&project=team-a/app").json()["items"] == []
+    # Its page stays open to an admin (project_row), its vulnerability list too; a path alone may name two projects.
+    client.who["v"] = Viewer(f"s-{uuid.uuid4().hex}", "root", admin=True)
+    assert client.get("/api/v1/vulnerabilities?instance=gl&project=team-a/app").json()["items"] == own["items"]
+    assert client.get("/api/v1/vulnerabilities?project=team-a/app").status_code == 422
 
 
 def test_small_leaks_closed(client, db):
