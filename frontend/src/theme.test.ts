@@ -27,6 +27,13 @@ test("every var() names a token of the theme", async () => {
   }
 });
 
+test("media queries hold plain lengths: a browser ignores var() and --spacing() there, and the rule with it", async () => {
+  for (const file of ["src/styles/components.css", "theme/base.css"]) {
+    const queries = [...(await read(file)).matchAll(/@(?:media|container)[^{]*/g)].map((m) => m[0]);
+    expect(queries.filter((q) => /var\(|--spacing\(/.test(q)), file).toEqual([]);
+  }
+});
+
 test("dark mode and a fork theme only redefine tokens that exist", async () => {
   const tokens = defined(await read("theme/tokens.css"));
   for (const file of ["theme/theme.dark.css", "theme/theme.demo.css"]) {

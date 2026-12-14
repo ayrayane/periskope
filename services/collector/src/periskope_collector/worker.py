@@ -40,8 +40,8 @@ async def startup(ctx: dict[str, Any]) -> None:
 
 
 async def check_tokens(ctx: dict[str, Any]) -> None:
-    """Is each token accepted, not merely mounted (a synced Secret can hold a token the source refuses): at start and at each
-    sync, one call each. Never blocks the start; the administration shows the state and the scheduler alerts once."""
+    """Is each token accepted, not merely mounted (a synced Secret can hold a token the source refuses): at start, at each
+    sync and when an admin asks, one call each. Never blocks the start; the administration shows the state and the scheduler alerts once."""
     slug = ctx["instance"].slug
     try:
         gitlab = await ctx["gl"].token_state()
@@ -113,7 +113,7 @@ async def list_branches(ctx: dict[str, Any], project_id: int) -> None:
 
 class WorkerSettings:
     # Sync, memberships and branches are queued under fixed job ids; a kept result would block the next refresh once the cache expires.
-    functions = (run_analysis, analyse_project, func(run_sync, keep_result=0), func(resolve_memberships, keep_result=0), func(list_branches, keep_result=0))
+    functions = (run_analysis, analyse_project, func(run_sync, keep_result=0), func(resolve_memberships, keep_result=0), func(list_branches, keep_result=0), func(check_tokens, keep_result=0))
     on_startup = startup
     on_shutdown = shutdown
     queue_name = queue(INSTANCE)

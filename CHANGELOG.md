@@ -1,7 +1,16 @@
 # Changelog
 
-## Unreleased (feature/skinless-ui-v1)
+## 1.13.0-skinless — 2026-12-14
 
+Everything in 1.13.0, on the skinless interface.
+
+- Administration checks the tokens: « Vérifier les jetons » on each GitLab instance asks its collector to try the GitLab and SonarQube tokens now, and the row says when they were last checked. A new section « Clés du scheduler » shows whether Dependency-Track, Argo CD, Harbor and Nexus accept the scheduler's keys (accepté, refusé, non vérifié, sans identifiant), checked every hour and on « Vérifier les clés », with the secret to renew. A registry without a login is « sans identifiant », never « accepté »: an anonymous answer proves nothing. No key is shown; the page says when the scheduler is not running or does not answer.
+- Quick search in the header: find a project by name or path from any page; the last projects opened come first.
+- Project sheet: what the last analysis changed against the one before (evidences gained or lost, score), the project's own open vulnerabilities most urgent first, and each evidence of an activity with its result, a failing one opening its fix in place.
+- Vulnérabilités: with nothing chosen the list takes the whole width; a choice opens its projects beside it (below it under 1400 px, brought into view) with a « Fermer » button.
+- API: `/vulnerabilities?project=` needs `instance` (a path can exist on two instances, 422 otherwise); an admin still sees the vulnerabilities of a disabled project there.
+- Fixes: the quick search keeps its highlight on a list that shrinks, ignores Enter after Escape, and survives a malformed stored history or address.
+- CI: an e2e job opens every demo screen in a real browser, light and dark, at 1920, 1440 and 1280 px: no console error, tables that hold together, text at WCAG AA (Playwright and axe).
 - Skinless interface, on the model of pupitre's: every style value is a token of `frontend/theme` (colours by role, the 2 px
   spacing unit, named scales of radii, sizes, weights, shadows, durations), on Tailwind v4 (4.3.3, no preflight). Dark mode is
   the `dark` class on `<html>`; a fork restyles Periskope with one file of variables selected by `data-theme` (`theme.demo.css`

@@ -15,20 +15,66 @@ interface Overview {
   failures_24h: { error: string; n: number }[];
   // Tonight's failed analyses (instance:path): queued again an hour after they failed, given up after `tries` attempts.
   nightly?: { tries: number; retrying: string[]; given_up: string[] };
+  // The scheduler's own keys as it last tried them (null: never yet), and whether it runs.
+  sources?: { checked_at: string; sources: Source[] } | null;
+  scheduler?: boolean;
 }
-interface Token { state: "ok" | "refused" | "unknown"; checked_at: string | null }
-const TOKEN: Record<Token["state"], [string, string]> = { ok: ["accepté", "tone-pass"], refused: ["refusé", "tone-fail"], unknown: ["non vérifié", "tone-muted"] };
+interface Source { source: keyof typeof SOURCE; host: string; state: State }
+type State = "ok" | "refused" | "unknown" | "missing";
+interface Token { state: Exclude<State, "missing">; checked_at: string | null }
+const TOKEN: Record<State, [string, string]> = { ok: ["accepté", "tone-pass"], refused: ["refusé", "tone-fail"], unknown: ["non vérifié", "tone-muted"],
+  missing: ["sans identifiant", "tone-fail"] };
+// Read by the scheduler, from these secrets of periskope-deploy: what to renew when a source refuses its key.
+const SOURCE = {
+  "dependency-track": ["Dependency-Track", "la clé apiKey du secret periskope-dtrack"],
+  argocd: ["Argo CD", "le jeton du secret periskope-argocd"],
+  harbor: ["Harbor", "l'identifiant de cet hôte dans le secret periskope-registries"],
+  nexus: ["Nexus", "l'identifiant de cet hôte dans le secret periskope-registries"],
+} as const;
+const SCHEDULER = "scheduler";
 
 /** A token's state as its source answered the collector: accepted, refused, or not checked (source down, collector not started). */
 function TokenState({ source, t }: { source: string; t: Token }) {
   return <span className={`badge ${TOKEN[t.state][1]}`} title={t.checked_at ? `vérifié ${when(t.checked_at)}` : "jamais vérifié"}>{source} : {TOKEN[t.state][0]}</span>;
+}
+type Instance = Overview["instances"][number];
+// The secret each collector reads its token from (periskope-deploy): what to renew when the source refuses it.
+const SECRET = (slug: string) => ({ GitLab: `gitlab-token-${slug}`, SonarQube: `sonar-token-${slug}` });
+
+/** What the collector answered: each token's state, and what to do when one is refused or could not be tried. */
+function TokenAnswer({ i }: { i: Instance }) {
+  const tokens = [["GitLab", i.token], ...(i.sonar_token ? [["SonarQube", i.sonar_token]] : [])] as ["GitLab" | "SonarQube", Token][];
+  const refused = tokens.filter(([, t]) => t.state === "refused");
+  return <span className={refused.length ? "error" : "muted"}>
+    Jetons de {i.name} vérifiés : {tokens.map(([source, t]) => `${source} ${TOKEN[t.state][0]}`).join(", ")}.
+    {refused.map(([source]) => ` Renouvelez le secret ${SECRET(i.slug)[source]} dans periskope-deploy.`).join("")}
+    {tokens.some(([, t]) => t.state === "unknown") && " Une source n'a pas répondu : réessayez dans quelques minutes."}
+  </span>;
 }
 interface SettingsBody { values: Record<string, string | number>; changed: Record<string, { updated_by: string; updated_at: string }> }
 const STATUS: Record<string, string> = { queued: "en file", running: "en cours", succeeded: "réussies", failed: "en échec", cancelled: "annulées" };
 
 export default function Admin() {
   const client = useQueryClient();
-  const overview = useQuery({ queryKey: ["admin-overview"], queryFn: () => api<Overview>("/admin/overview"), refetchInterval: 10_000 });
+  // A token check asked, of an instance's collector or of the scheduler: answered once the check time moved; past its delay, not answering.
+  const [checking, setChecking] = useState<{ what: string; since: string | null; at: number } | null>(null);
+  const stamp = (o: Overview | undefined, what: string) =>
+    (what === SCHEDULER ? o?.sources?.checked_at : o?.instances.find((x) => x.slug === what)?.token.checked_at) ?? null;
+  // Timed on the last read, not the clock: each read redraws the page, an unchanged answer included.
+  const answer = (o: Overview | undefined, read: number) => {
+    if (!checking || !o) return null;
+    if (stamp(o, checking.what) !== checking.since) return "answered";
+    const runs = checking.what === SCHEDULER ? o.scheduler : o.instances.find((x) => x.slug === checking.what)?.collector;
+    return !runs ? "absent" : read - checking.at > (checking.what === SCHEDULER ? 60_000 : 30_000) ? "late" : "waiting";
+  };
+  const overview = useQuery({ queryKey: ["admin-overview"], queryFn: () => api<Overview>("/admin/overview"),
+    refetchInterval: (q) => (answer(q.state.data, q.state.dataUpdatedAt) === "waiting" ? 1_000 : 10_000) });
+  const tokens = useMutation({
+    mutationFn: (what: string) => api(what === SCHEDULER ? "/admin/sources/check" : `/admin/instances/${what}/tokens`, { method: "POST" }),
+    onMutate: (what) => setChecking({ what, since: stamp(overview.data, what), at: Date.now() }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["admin-overview"] }),
+    onError: () => setChecking(null),
+  });
   const sync = useMutation({ mutationFn: (slug: string) => api(`/admin/instances/${slug}/sync`, { method: "POST" }) });
   const analyseAll = useMutation({
     mutationFn: (slug: string) => api<{ queued: number; projects: number }>(`/admin/instances/${slug}/analyse`, { method: "POST" }),
@@ -43,6 +89,10 @@ export default function Admin() {
     ? "Cet espace est réservé aux administrateurs de Periskope." : (overview.error as Error).message}</p></>;
   if (!overview.data) return <p className="page-status" role="status">Chargement…</p>;
   const o = overview.data;
+  const checked = answer(o, overview.dataUpdatedAt);
+  const asked = o.instances.find((i) => i.slug === checking?.what);
+  const name = asked?.name;
+  const busy = (what: string) => checking?.what === what && checked === "waiting";
 
   return (
     <section aria-labelledby="admin-title" className="admin">
@@ -62,9 +112,12 @@ export default function Admin() {
                 <td>{when(i.last_sync_at)}{i.oldest_overdue && <><br /><span className="error small">en retard depuis {when(i.oldest_overdue)}</span></>}</td>
                 <td>{i.queued}</td>
                 <td>{i.collector ? <span className="badge tone-pass">actif · {i.collector.j_ongoing ?? 0} en cours</span> : <span className="badge tone-fail">aucun collecteur</span>}</td>
-                <td><TokenState source="GitLab" t={i.token} />{i.sonar_token && <><br /><TokenState source="SonarQube" t={i.sonar_token} /></>}</td>
+                <td><TokenState source="GitLab" t={i.token} />{i.sonar_token && <><br /><TokenState source="SonarQube" t={i.sonar_token} /></>}
+                  <br /><span className="muted small">{i.token.checked_at ? `vérifiés ${when(i.token.checked_at)}` : "jamais vérifiés"}</span></td>
                 <td><div className="row-actions">
                   <button type="button" className="secondary" disabled={sync.isPending} aria-label={`Synchroniser ${i.name}`} onClick={() => sync.mutate(i.slug)}>Synchroniser</button>
+                  <button type="button" className="secondary" disabled={busy(i.slug)} aria-label={`Vérifier les jetons de ${i.name}`}
+                    onClick={() => tokens.mutate(i.slug)}>{busy(i.slug) ? "Vérification…" : "Vérifier les jetons"}</button>
                   <button type="button" className="secondary" disabled={analyseAll.isPending} aria-label={`Analyser tous les projets de ${i.name}`}
                     onClick={() => confirm(`Analyser maintenant les ${i.tracked} projets suivis de ${i.name} ? Les analyses passent en file, au rythme du collecteur.${i.collector ? ""
                       : "\n\nAucun collecteur ne tourne pour cette instance : rien ne sera analysé avant qu'il redémarre."}`) && analyseAll.mutate(i.slug)}>Analyser tout</button>
@@ -76,6 +129,11 @@ export default function Admin() {
         <p className="small" role="status">
           {sync.isSuccess && <span className="muted">Synchronisation de {o.instances.find((i) => i.slug === sync.variables)?.name} demandée.</span>}
           {sync.isError && <span className="error">{(sync.error as Error).message}</span>}
+          {asked && checked === "waiting" && <span className="muted"> Vérification des jetons de {name} auprès des sources…</span>}
+          {asked && checked === "absent" && <span className="error"> Aucun collecteur ne tourne pour {name} : les jetons seront vérifiés à son redémarrage.</span>}
+          {asked && checked === "late" && <span className="error"> Le collecteur de {name} n'a pas répondu en 30 s : ses journaux disent pourquoi (jeton illisible, source injoignable).</span>}
+          {asked && checked === "answered" && <> <TokenAnswer i={asked} /></>}
+          {asked && tokens.isError && <span className="error"> {(tokens.error as Error).message}</span>}
           {analyseAll.isSuccess && (() => {
             const i = o.instances.find((x) => x.slug === analyseAll.variables);
             return <span className={i?.collector ? "muted" : "error"}> {analyseAll.data.queued
@@ -85,6 +143,41 @@ export default function Admin() {
           })()}
           {analyseAll.isError && <span className="error">{(analyseAll.error as Error).message}</span>}
         </p>
+      </section>
+
+      <section className="group" aria-labelledby="a-sources">
+        <h2 id="a-sources">Clés du scheduler</h2>
+        <p className="muted small">Dependency-Track, Argo CD, Harbor et Nexus : le scheduler les essaie chaque heure, d'un appel en lecture.{" "}
+          {o.sources ? `Dernière vérification ${when(o.sources.checked_at)}.` : "Jamais vérifiées."}</p>
+        {o.sources && (!o.sources.sources.length ? <p className="muted">Aucune de ces sources n'est configurée.</p> : (
+          <table aria-labelledby="a-sources">
+            <thead><tr><th scope="col">Source</th><th scope="col">Hôte</th><th scope="col">Clé</th><th scope="col">À faire</th></tr></thead>
+            <tbody>{o.sources.sources.map((x) => (
+              <tr key={`${x.source}/${x.host}`}>
+                <td>{SOURCE[x.source]?.[0] ?? x.source}</td><td><code>{x.host}</code></td>
+                <td><span className={`badge ${TOKEN[x.state][1]}`}>{TOKEN[x.state][0]}</span></td>
+                <td className="small">{x.state === "refused" ? `Renouveler ${SOURCE[x.source]?.[1]}.`
+                  : x.state === "missing" ? (x.source === "harbor" || x.source === "nexus"
+                    ? `Ajouter ${SOURCE[x.source][1]} : sans lui, l'accès anonyme ne prouve rien.` : `Monter ${SOURCE[x.source]?.[1]}.`)
+                  : x.state === "unknown" ? <span className="muted">La source n'a pas répondu : réessayer plus tard.</span> : <span className="muted">Rien.</span>}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        ))}
+        <div className="row-actions sources-actions"><button type="button" className="secondary" disabled={busy(SCHEDULER)} onClick={() => tokens.mutate(SCHEDULER)}>
+          {busy(SCHEDULER) ? "Vérification…" : "Vérifier les clés"}</button>
+        <p className="small" role="status">
+          {checking?.what === SCHEDULER && <>
+            {checked === "waiting" && <span className="muted"> Le scheduler essaie ses clés (sous 20 s)…</span>}
+            {checked === "absent" && <span className="error"> Le scheduler ne tourne pas : rien ne sera vérifié avant qu'il redémarre.</span>}
+            {checked === "late" && <span className="error"> Le scheduler n'a pas répondu en 60 s : ses journaux disent pourquoi.</span>}
+            {checked === "answered" && (() => {
+              const bad = o.sources?.sources.filter((x) => x.state !== "ok").length ?? 0;
+              return <span className={bad ? "error" : "muted"}> {bad ? `${bad} clé${bad > 1 ? "s" : ""} à reprendre : voir le tableau.` : "Toutes les clés sont acceptées."}</span>;
+            })()}
+            {tokens.isError && <span className="error"> {(tokens.error as Error).message}</span>}
+          </>}
+        </p></div>
       </section>
 
       <div className="admin-grid">

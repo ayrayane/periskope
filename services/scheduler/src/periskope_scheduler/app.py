@@ -20,7 +20,7 @@ from periskope_db import connect, decisions, environment, runs, vulns
 from periskope_db import settings as hot
 from periskope_db.bootstrap import bootstrap
 
-from periskope_scheduler import argocd, dtrack, feeds, lookup, storage
+from periskope_scheduler import argocd, dtrack, feeds, lookup, storage, tokens
 
 log = structlog.get_logger()
 TZ = ZoneInfo(env("TIMEZONE", "Europe/Paris"))
@@ -138,6 +138,9 @@ async def cron_loop() -> None:
                 conf = await hot.load(state["db"])
                 if dtrack.configured() and await redis.set(f"scheduler:dt:{int(now.timestamp() // DT_EVERY_S)}", 1, nx=True, ex=2 * DT_EVERY_S):
                     await dt_sync()
+                # Hourly, or within 20 s of an admin's « Vérifier »: the keys of Dependency-Track, Argo CD, Harbor and Nexus.
+                if await redis.getdel(tokens.ASKED) or await redis.set(f"scheduler:tokens:{int(now.timestamp() // DT_EVERY_S)}", 1, nx=True, ex=2 * DT_EVERY_S):
+                    log.info("tokens", **{f"{x['source']}:{x['host']}": x["state"] for x in await tokens.refresh(redis)})
                 if argocd.configured() and await redis.set(f"scheduler:argocd:{int(now.timestamp() // DT_EVERY_S)}", 1, nx=True, ex=2 * DT_EVERY_S):
                     await argocd_sync()
                 if await redis.set(f"scheduler:alerts:{int(now.timestamp() // ALERTS_EVERY_S)}", 1, nx=True, ex=2 * ALERTS_EVERY_S):

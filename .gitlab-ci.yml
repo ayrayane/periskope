@@ -60,6 +60,21 @@ frontend:
     - cd frontend && npm ci && npm run typecheck && npm test && npm run build
     - npm audit --omit=dev --audit-level=high
 
+# Every screen of the demo in a real browser, light and dark, at 1920, 1440 and 1280 px: it shows without a console error, its
+# tables hold together (no overlap, spill, hidden cell, column off its title, target under 24 px) and its text reaches WCAG AA.
+e2e:
+  stage: test
+  image: mcr.microsoft.com/playwright:v1.65.1-noble
+  rules: [{ if: $CI_COMMIT_TAG, when: never }, { changes: [frontend/**/*] }]
+  variables: { CI: "true" }
+  script:
+    - cd frontend && npm ci && npx playwright test
+  artifacts:
+    when: always
+    reports: { junit: frontend/test-results/e2e.xml }
+    paths: [frontend/test-results/]
+    expire_in: 2 weeks
+
 sbom:
   stage: test
   image: { name: $TRIVY_IMAGE, entrypoint: [""] }

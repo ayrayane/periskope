@@ -60,7 +60,7 @@ export default function GroupNav({ instance, namespace }: { instance?: string; n
   const visible = instances.filter((i) => groups.some((g) => g.instance === i.slug));
 
   const branch = (inst: string, n: Node, depth: number) => (
-    <ul className="nav-tree" role="group">
+    <ul className="nav-tree">
       {[...n.children.values()].sort((a, b) => a.name.localeCompare(b.name)).map((c) => {
         const k = `${inst}:${c.path}`;
         const current = instance === inst && namespace === c.path;

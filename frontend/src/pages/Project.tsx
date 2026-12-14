@@ -2,7 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { Activity, ActivityStatus, api, ApiError, Branch, BranchScore, DEMO, Check, CheckResult, Project as P, projectUrl, RoadmapItem, Run, Summary } from "../api";
+import { Activity, ActivityStatus, api, ApiError, Branch, BranchScore, DEMO, Check, CheckResult, Diff, Project as P, projectUrl, RoadmapItem, Run, Sla, Summary, VulnItem } from "../api";
 import BranchPicker from "../components/BranchPicker";
 import ScoreChart from "../components/ScoreChart";
 import FixGuide from "../components/FixGuide";
@@ -11,9 +11,9 @@ import GroupNav, { ScopeCrumbs, useScopeData } from "../components/GroupNav";
 import { Help } from "../components/Help";
 import Radar from "../components/Radar";
 import { compareBy, SortTh, StatusFilter, useSort } from "../components/TableTools";
-import { ActivityBadge, CheckBadge, PracticeCounts, RUN_LABEL, Score, Skeleton, TRIGGER, when } from "../components/status";
+import { ActivityBadge, CheckBadge, CheckMark, PracticeCounts, RUN_LABEL, Score, Skeleton, TRIGGER, when } from "../components/status";
 import { ProjectBricks } from "../components/Dtrack";
-import { NOT_MEASURED, total, VulnBar } from "../components/Vulns";
+import { Age, Exploitation, NOT_MEASURED, Response, SevTag, total, VulnBar } from "../components/Vulns";
 import { ScopeEditor } from "./Scope";
 import { dimension as dimLabel, practice } from "../labels";
 
@@ -119,6 +119,7 @@ export default function Project() {
             <span className="mono">{p.path}</span>{gitlab && <> sur {gitlab.name}</>} · branche de référence <code>{p.default_branch}</code> · niveau cible {p.target_level}
             {p.last_run && <> · analysé le {when(p.last_run.finished_at)} sur <code>{p.last_run.commit_sha.slice(0, 8)}</code></>}
           </p>
+          {p.last_run && <Since run={p.last_run.id} />}
         </div>
         <div className="head-score">
           <Score score={p.score} coverage={p.coverage} size="lg" />
@@ -171,7 +172,7 @@ export default function Project() {
         ) : tab === "activites" ? (
           <>
           <p className="panel-intro">Les pratiques DevSecOps attendues <Help term="activite" label="une pratique" /> et leur état <Help term="statuts" label="les statuts" />, rangées par dimension.</p>
-          <Activities project={p} checks={checks.data ?? []} activities={activities.data?.items ?? []} />
+          <Activities project={p} checks={checks.data ?? []} results={results} activities={activities.data?.items ?? []} />
           </>
         ) : tab === "preuves" ? (
           <>
@@ -183,6 +184,7 @@ export default function Project() {
           <section className="card vulns vulns-project" aria-labelledby="vulns-title">
             <h2 id="vulns-title">Vulnérabilités ouvertes {p.vulns && <span className="muted">{total(p.vulns)}</span>}</h2>
             {p.vulns ? <VulnBar v={p.vulns} /> : <p className="muted">{NOT_MEASURED}</p>}
+            {p.vulns && total(p.vulns) > 0 && <ProjectVulns project={p} count={total(p.vulns)} />}
             {p.dt && <p className="muted small">Dépendances et images d'après Dependency-Track ; code, secrets et application d'après GitLab. <Link to={`/vulnerabilites?vue=projets&q=${encodeURIComponent(p.path)}`}>Voir ce projet dans la page Vulnérabilités</Link></p>}
             {!p.dt && results["gitlab.sbom_artifact"]?.status === "fail" && <p className="banner">Aucun SBOM CycloneDX publié par le pipeline : GitLab ne peut pas rapprocher les dépendances des CVE, un zéro ici ne prouve rien.</p>}
             {p.vulns && gitlab && !DEMO && <a href={`${gitlab.url.replace(/\/$/, "")}/${p.path}/-/security/vulnerability_report`} target="_blank" rel="noreferrer">Voir le détail dans GitLab ↗<span className="sr-only"> (nouvel onglet)</span></a>}
@@ -203,7 +205,30 @@ export default function Project() {
   );
 }
 
-function Activities({ project, checks, activities }: { project: P; checks: Check[]; activities: Activity[] }) {
+/** What the last analysis changed against the previous one: the first question after a push, answered without opening the history. */
+function Since({ run }: { run: number }) {
+  const diff = useQuery({ queryKey: ["diff", run, "succeeded"], queryFn: () => api<Diff>(`/runs/${run}/diff`), retry: false, staleTime: 60_000 });
+  const d = diff.data;
+  // No previous analysis (or it cannot be read): nothing to compare, nothing said.
+  if (!d || d.before.id === d.after.id) return null;
+  const delta = d.comparable && d.after.score != null && d.before.score != null ? Math.round(d.after.score - d.before.score) : null;
+  const n = (k: number, word: string) => `${k} preuve${k > 1 ? "s" : ""} ${word}${k > 1 ? "s" : ""}`;
+  return (
+    <p className="since small">
+      Depuis l'analyse du {when(d.before.finished_at)} :{" "}
+      {!d.gained.length && !d.lost.length && !d.changed.length ? <span className="muted">aucune preuve n'a changé</span> : <>
+        {d.gained.length > 0 && <span className="t-pass">{n(d.gained.length, "validée")}</span>}
+        {d.gained.length > 0 && d.lost.length > 0 && ", "}
+        {d.lost.length > 0 && <span className="t-fail">{n(d.lost.length, "perdue")}</span>}
+        {d.changed.length > 0 && <>{d.gained.length + d.lost.length > 0 && ", "}{d.changed.length} autre{d.changed.length > 1 ? "s" : ""} changement{d.changed.length > 1 ? "s" : ""}</>}
+      </>}
+      {delta != null && delta !== 0 && <>, score <span className={delta > 0 ? "t-pass" : "t-fail"}>{delta > 0 ? "+" : ""}{delta}</span></>}
+      {" · "}<Link to={`/r/${run}`}>Voir les changements</Link>
+    </p>
+  );
+}
+
+function Activities({ project, checks, results, activities }: { project: P; checks: Check[]; results: Record<string, CheckResult>; activities: Activity[] }) {
   const byDimension = new Map<string, Activity[]>();
   for (const a of activities) byDimension.set(a.dimension, [...(byDimension.get(a.dimension) ?? []), a]);
   // A dimension's score goes with its coverage too: share of its counted activities actually measured.
@@ -273,7 +298,12 @@ function Activities({ project, checks, activities }: { project: P; checks: Check
                         <td className="cell-main" title={a.name}>{practice(a.name)}</td>
                         <td className="num">{a.level}</td>
                         <td>{st ? <ActivityBadge status={st.status as ActivityStatus} toConfirm={st.to_confirm} /> : <span className="muted">Non évaluée</span>}</td>
-                        <td className="small">{mine.map((c) => c.title).join(" · ")}</td>
+                        {/* Each evidence with its result; a failing one opens its fix right here, without going through the Preuves tab. */}
+                        <td className="small"><ul className="act-checks">{mine.map((c) => {
+                          const r = c.scope?.decision === "excluded" ? undefined : results[c.id];
+                          return <li key={c.id}>{r ? <CheckMark status={r.status} /> : <span className="check-mark" />}{c.title}
+                            {r?.status === "fail" && <FixGuide fix={c.fix} about={c.title} />}</li>;
+                        })}</ul></td>
                       </tr>
                     );
                   })}
@@ -343,15 +373,61 @@ function Checks({ results, checks, url, instance }: { results: Record<string, Ch
   );
 }
 
+/** The project's own open vulnerabilities, most urgent first; each opens its tracking sheet. */
+function ProjectVulns({ project, count }: { project: P; count: number }) {
+  const list = useQuery({ queryKey: ["vulns", "project", project.instance, project.path],
+    queryFn: () => api<{ items: VulnItem[]; sla_hours: Sla }>(`/vulnerabilities?${new URLSearchParams({ instance: project.instance, project: project.path })}`) });
+  if (list.isError) return <p className="error" role="alert">{(list.error as Error).message}</p>;
+  if (!list.data) return <Skeleton lines={4} label="Chargement des vulnérabilités…" />;
+  const rows = list.data.items.length;
+  return (
+    <>
+    <table aria-label="Vulnérabilités ouvertes du projet" className="vuln-table cve-list cve-list-wide">
+      <colgroup><col /><col className="w-sev" /><col className="w-prio" /><col className="w-age" /></colgroup>
+      <thead><tr><th scope="col">Identifiant</th><th scope="col">Sévérité</th><th scope="col">Réponse et exploitation</th><th scope="col">Ouverte depuis</th></tr></thead>
+      <tbody>
+        {list.data.items.map((v) => (
+          <tr key={v.key}>
+            <td><Link to={`/vulnerabilites/cve/${encodeURIComponent(v.key)}`} className={v.cve ? "vuln-id" : undefined}>{v.cve ? v.key : v.title}</Link>
+              {v.cve && <span className="muted small vuln-title" title={v.title}>{v.title}</span>}</td>
+            <td><SevTag s={v.severity} /></td>
+            <td><Response r={v.response} /> <Exploitation kev={v.kev} epss={v.epss} /></td>
+            <td><Age since={v.detected_at} overdue={v.overdue > 0} deadline={list.data.sla_hours[v.response]} /></td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+    {rows < count && <p className="muted small">{rows} ligne{rows > 1 ? "s" : ""} pour {count} vulnérabilités : une ligne par CVE, quand GitLab en compte une par emplacement (fichier, image, composant){count > 100 ? " ; au-delà de 100, les moins sévères ne sont pas listées" : ""}.</p>}
+    </>
+  );
+}
+
 function Todo({ url, targetLevel, checks }: { url: string; targetLevel: number; checks: Check[] }) {
   const fixes = Object.fromEntries(checks.map((c) => [c.id, c.fix]));
   const items = useQuery({ queryKey: ["roadmap", url], queryFn: () => api<RoadmapItem[]>(`${url}/roadmap`) });
+  const [level, setLevel] = useState("all");
+  const [copied, setCopied] = useState("");
   if (items.isError) return <p className="error" role="alert">{(items.error as Error).message}</p>;
   if (!items.data) return <Skeleton />;
   if (!items.data.length) return <p className="empty">Rien à faire jusqu'au niveau cible {targetLevel}.</p>;
+  const levels = [...new Set(items.data.map((a) => a.level))].sort();
+  const shown = items.data.filter((a) => level === "all" || a.level === +level);
+  // The plan as a GitLab checklist: pasted into an issue, the team ticks it off there.
+  const copy = async () => {
+    const md = shown.map((a) => a.steps.map((st) => `- [ ] ${st.action ?? st.message} (${practice(a.activity)}, niveau ${a.level})`).join("\n")).join("\n");
+    try { await navigator.clipboard.writeText(md); setCopied("Liste copiée : collez-la dans une issue GitLab."); }
+    catch { setCopied("Copie refusée par le navigateur."); }
+  };
   return (
+    <>
+    <div className="todo-tools">
+      <StatusFilter label="Niveau" value={level} onChange={setLevel}
+        options={[{ value: "all", label: "Tout", count: items.data.length }, ...levels.map((l) => ({ value: String(l), label: `Niveau ${l}`, count: items.data!.filter((a) => a.level === l).length }))]} />
+      <button type="button" className="secondary" onClick={copy}>Copier en liste de tâches</button>
+      <span className="muted small" role="status">{copied}</span>
+    </div>
     <ol className="todo">
-      {items.data.map((a) => (
+      {shown.map((a) => (
         <li key={a.activity}>
           <h2><span title={a.activity}>{practice(a.activity)}</span> <span className="muted small">niveau {a.level}{a.status === "partial" ? " · partielle" : ""}</span></h2>
           {a.blocked_by.length > 0 && <p className="muted small">Prérequis : {a.blocked_by.map(practice).join(", ")}</p>}
@@ -361,6 +437,7 @@ function Todo({ url, targetLevel, checks }: { url: string; targetLevel: number; 
         </li>
       ))}
     </ol>
+    </>
   );
 }
 
@@ -399,7 +476,7 @@ function Branches({ url, project, busy, onLaunch }: { url: string; project: P; b
                     {g?.protected && !g.default && <span className="badge tone-not_applicable branch-tag">protégée</span>}
                     {!g && gitlab.data && <span className="muted small"> · supprimée dans GitLab</span>}</td>
                   <td>{g ? when(g.committed_at) : "—"}</td>
-                  <td>{s?.score != null ? <Link to={`/r/${s.run_id}`} aria-label={`Analyse de ${name}`}><Score score={s.score} coverage={s.coverage} /></Link> : <span className="muted small">jamais analysée</span>}</td>
+                  <td>{s?.score != null ? <Link to={`/r/${s.run_id}`}><Score score={s.score} coverage={s.coverage} /><span className="sr-only"> : analyse de {name}</span></Link> : <span className="muted small">jamais analysée</span>}</td>
                   <td>{delta == null ? "" : <span className={delta < 0 ? "t-fail" : delta > 0 ? "t-pass" : "muted"}>{delta > 0 ? "+" : ""}{delta}</span>}</td>
                   <td>{s ? <>{s.last_status === "succeeded" ? when(s.finished_at) : <span className={`badge ${active ? "tone-running" : "tone-fail"}`}>{RUN_LABEL[s.last_status]}</span>}</> : "—"}</td>
                   {project.can_launch && <td>{g && <button type="button" className="secondary" disabled={busy || active} onClick={() => onLaunch(name)}>{active ? "En cours…" : "Analyser"}</button>}</td>}
