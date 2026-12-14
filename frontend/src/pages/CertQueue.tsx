@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { api, ApiError, CertQueue as Queue, Decision, meQuery, QueueKey } from "../api";
+import { api, ApiError, CertQueue as Queue, Decision, DtWork, meQuery, QueueKey } from "../api";
 import { cvss, day, decisionLabel, JUSTIFICATION, scopeLabel, STATUS, statusOf } from "../cert";
 import { RefuseButton } from "../components/CertPanel";
 import { Skeleton } from "../components/status";
@@ -41,6 +41,8 @@ export default function CertQueue() {
   const client = useQueryClient();
   const q = useQuery({ queryKey: ["cert-queue"], queryFn: () => api<Queue>("/cert/queue"), refetchInterval: 60_000 });
   const me = useQuery(meQuery);
+  // Expired Dependency-Track exceptions are accepted risks past their date: the cell reviews them with the rest.
+  const expired = useQuery({ queryKey: ["dt-work", ""], queryFn: () => api<DtWork>("/dt/work"), staleTime: 60_000 }).data?.expired_exceptions ?? 0;
   // The auditor reads the queue; only the cyber cell and admins act on it.
   const acts = !!(me.data?.cert || me.data?.admin);
   const [filter, setFilter] = useState<Kind | "all">("all");
@@ -63,6 +65,12 @@ export default function CertQueue() {
   ] : [];
   const shown = rows.filter((r) => filter === "all" || r.kind === filter);
   const picked = rows.filter((r) => selected.has(r.id) && r.decision);
+  const selectable = shown.filter((r) => r.decision);
+  // A grouped action changes decisions for whole teams: said in numbers and confirmed first.
+  const bulk = (what: "extend" | "accept", rs: Row[]) => {
+    if (window.confirm(`${what === "accept" ? "Valider" : "Prolonger de 90 jours"} ${rs.length} décision${rs.length > 1 ? "s" : ""} ? Elles s'appliquent aussitôt aux projets concernés.`))
+      act.mutate(rs.map((r) => ({ d: r.decision!, what })));
+  };
   const toggle = (id: string) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   return (
     <article>
@@ -82,18 +90,21 @@ export default function CertQueue() {
             <div className="cert-bulk" role="region" aria-label="Actions sur la sélection">
               <strong>{picked.length} sélectionnée{picked.length > 1 ? "s" : ""}</strong>
               {picked.some((r) => r.kind === "expiring") && <button type="button" className="secondary" disabled={act.isPending}
-                onClick={() => act.mutate(picked.filter((r) => r.kind === "expiring").map((r) => ({ d: r.decision!, what: "extend" })))}>Prolonger de 90 jours</button>}
+                onClick={() => bulk("extend", picked.filter((r) => r.kind === "expiring"))}>Prolonger de 90 jours</button>}
               {picked.some((r) => r.kind === "proposals") && <button type="button" className="primary" disabled={act.isPending}
-                onClick={() => act.mutate(picked.filter((r) => r.kind === "proposals").map((r) => ({ d: r.decision!, what: "accept" })))}>Valider les propositions</button>}
+                onClick={() => bulk("accept", picked.filter((r) => r.kind === "proposals"))}>Valider les propositions</button>}
               <button type="button" className="link" onClick={() => setSelected(new Set())}>Désélectionner</button>
             </div>
           )}
           {act.isError && <p className="error" role="alert">{(act.error as Error).message}</p>}
+          {expired > 0 && <p className="banner"><strong>{expired} exception{expired > 1 ? "s" : ""} Dependency-Track expirée{expired > 1 ? "s" : ""}</strong> : risques acceptés dont l'échéance est passée.{" "}
+            <Link to="/vulnerabilites?vue=exceptions">Les revoir dans Exceptions et VEX</Link></p>}
           <section className="card" aria-labelledby="queue-title">
             <h2 id="queue-title" className="sr-only">Sujets</h2>
             {shown.length === 0 ? <p className="muted">Rien à arbitrer{filter !== "all" ? " pour ce motif" : ""} : la politique s'applique.</p> : (
               <table className="vuln-table" aria-labelledby="queue-title">
-                <thead><tr>{acts && <th scope="col"><span className="sr-only">Sélection</span></th>}<th scope="col">CVE</th><th scope="col">Motif</th><th scope="col">Portée</th><th scope="col">Réponse</th>{acts && <th scope="col"><span className="sr-only">Actions</span></th>}</tr></thead>
+                <thead><tr>{acts && <th scope="col">{selectable.length > 0 && <label className="cell-check"><input type="checkbox" aria-label="Tout sélectionner"
+                  checked={selectable.every((r) => selected.has(r.id))} onChange={(e) => setSelected(e.target.checked ? new Set(selectable.map((r) => r.id)) : new Set())} /></label>}</th>}<th scope="col">CVE</th><th scope="col">Motif</th><th scope="col">Portée</th><th scope="col">Réponse</th>{acts && <th scope="col"><span className="sr-only">Actions</span></th>}</tr></thead>
                 <tbody>
                   {shown.map((r) => {
                     const [, label, tone] = KINDS.find(([k]) => k === r.kind)!;
@@ -108,11 +119,12 @@ export default function CertQueue() {
                           <div className="row-actions">
                             {acts && r.kind === "proposals" && <>
                               <RefuseButton disabled={act.isPending} onRefuse={(reason) => act.mutate([{ d: r.decision!, what: "refuse", reason }])} />
-                              <button type="button" className="primary" disabled={act.isPending} onClick={() => act.mutate([{ d: r.decision!, what: "accept" }])}>Valider</button></>}
+                              <button type="button" className="primary" disabled={act.isPending} aria-label={`Valider la proposition sur ${r.key}`} onClick={() => act.mutate([{ d: r.decision!, what: "accept" }])}>Valider</button></>}
                             {acts && r.kind === "expiring" && <>
-                              <button type="button" className="secondary" disabled={act.isPending} onClick={() => act.mutate([{ d: r.decision!, what: "revoke" }])}>Retirer</button>
-                              <button type="button" className="primary" disabled={act.isPending} onClick={() => act.mutate([{ d: r.decision!, what: "extend" }])}>Prolonger de 90 jours</button></>}
-                            {(r.kind === "threats" || r.kind === "contested" || r.kind === "lapsed") && <Link className="button-link" to={sheet(r.key)}>Décider</Link>}
+                              <button type="button" className="secondary" disabled={act.isPending} aria-label={`Retirer la décision sur ${r.key}`}
+                                onClick={() => { if (window.confirm(`Retirer la décision sur ${r.key} ? La politique automatique s'appliquera de nouveau.`)) act.mutate([{ d: r.decision!, what: "revoke" }]); }}>Retirer</button>
+                              <button type="button" className="primary" disabled={act.isPending} aria-label={`Prolonger de 90 jours la décision sur ${r.key}`} onClick={() => act.mutate([{ d: r.decision!, what: "extend" }])}>Prolonger de 90 jours</button></>}
+                            {(r.kind === "threats" || r.kind === "contested" || r.kind === "lapsed") && <Link className="button-link" to={sheet(r.key)}>Ouvrir la fiche pour décider<span className="sr-only"> : {r.key}</span></Link>}
                           </div>
                         </td>}
                       </tr>

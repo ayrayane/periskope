@@ -1159,3 +1159,10 @@ def test_refused_token_is_stored_and_alerted_once(database_url, tmp_path, monkey
     states, posted = asyncio.run(scenario())
     assert states == ["refused", "refused", "ok", "refused", "unknown"]
     assert posted == [1, 1, 1, 2, 2]
+
+
+def test_only_an_admin_points_a_project_at_a_sonarqube_key(client):
+    # The key is read with the service token: a maintainer naming another project's key would read that project's results.
+    client.who["v"] = Viewer(f"s-{uuid.uuid4().hex}", "alice", namespaces=frozenset({("gl", "team-a")}), maintains=frozenset({("gl", "team-a")}))
+    assert client.patch("/api/v1/projects/gl/team-a/app", json={"sonar_key": "secret_core"}).status_code == 403
+    assert client.patch("/api/v1/projects/gl/team-a/app", json={"target_level": 2}).status_code == 200

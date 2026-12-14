@@ -81,12 +81,14 @@ export default function QuickFind() {
   return (
     <div className="quickfind" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}>
       <label className="sr-only" htmlFor={`${list}-input`}>Aller à un projet</label>
-      <input id={`${list}-input`} ref={input} type="search" placeholder="Aller à un projet" autoComplete="off" spellCheck={false}
+      <input id={`${list}-input`} ref={input} type="search" placeholder="Aller à un projet…" autoComplete="off" spellCheck={false}
         role="combobox" aria-expanded={shown} aria-controls={list} aria-autocomplete="list"
         aria-activedescendant={shown && items[at] ? `${list}-${at}` : undefined}
         value={text} onChange={(e) => { setText(e.target.value); setOpen(true); dismissed.current = false; }}
         onFocus={() => { setOpen(true); dismissed.current = false; }} onKeyDown={onKeyDown} />
       <kbd className="quickfind-key" aria-hidden="true">/</kbd>
+      {/* How many projects the search found, said once the answer is in. */}
+      <span className="sr-only" role="status">{searching && found.isSuccess && !found.isFetching ? `${items.length} projet${items.length > 1 ? "s" : ""} trouvé${items.length > 1 ? "s" : ""}` : ""}</span>
       <ul id={list} role="listbox" aria-label={searching ? "Projets trouvés" : "Projets ouverts récemment"} data-caption={searching ? undefined : "Ouverts récemment"} className="quickfind-list" hidden={!shown}>
         {items.map((p, i) => (
           <li key={`${p.instance}/${p.path}`} id={`${list}-${i}`} role="option" aria-selected={i === at}

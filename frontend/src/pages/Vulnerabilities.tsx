@@ -9,6 +9,7 @@ import { EnvFilter, scopeQuery } from "../components/Pilot";
 import { Score, Skeleton } from "../components/status";
 import { Age, CveLink, Exploitation, NOT_MEASURED, Response, RESPONSES, Severity, SevTag, span, urgent, VulnBar } from "../components/Vulns";
 import Select from "../components/Select";
+import { Help } from "../components/Help";
 
 const SCANNER: Record<string, string> = {
   dependency_scanning: "Dépendances", container_scanning: "Image de conteneur", sast: "Code (SAST)", dast: "Application (DAST)",
@@ -76,7 +77,8 @@ export default function Vulnerabilities() {
         <h1 tabIndex={-1}>Vulnérabilités</h1>
         <p className="muted">
           {namespace ? `Groupe ${namespace}` : instance ? name(instance) : "Toutes les instances GitLab"}
-          {list.data && list.data.measured > 0 && <> · {list.data.measured} projet{list.data.measured > 1 ? "s" : ""} mesuré{list.data.measured > 1 ? "s" : ""}</>}
+          {/* Not the dashboard's « mesurés » (DSOMM analysis): only the projects whose vulnerabilities GitLab (Ultimate) or Dependency-Track report. */}
+          {list.data && list.data.measured > 0 && <> · vulnérabilités connues pour {list.data.measured} projet{list.data.measured > 1 ? "s" : ""}{summary.data ? ` sur ${summary.data.total}` : ""} (GitLab Ultimate ou Dependency-Track)</>}
           {" "}· vulnérabilités ouvertes de la branche par défaut
         </p>
       </header>
@@ -113,7 +115,8 @@ export default function Vulnerabilities() {
                 <ul className="exposed">
                   {summary.data.vulns.exposed.map((e) => (
                     <li key={`${e.instance}/${e.path}`}>
-                      <Link to={`/p/${e.instance}/${e.path}?vue=vulnerabilites`}>{e.path.split("/").at(-1)}</Link>
+                      {/* The group with the name: two projects of the same name in two groups read apart. */}
+                      <Link to={`/p/${e.instance}/${e.path}?vue=vulnerabilites`}>{e.path.split("/").slice(-2).join("/")}</Link>
                       <span className="muted small" title={e.path}>{e.path}</span>
                       <span className="badge tone-fail">{urgent(e.vulns)}</span>
                     </li>
@@ -150,6 +153,9 @@ export default function Vulnerabilities() {
         <div className={key ? "vulns-split" : undefined}>
           <section className="card" aria-labelledby="vuln-list-title">
             <h2 id="vuln-list-title">{items.length}{items.length === 1000 ? "+" : ""} vulnérabilité{items.length > 1 ? "s" : ""}</h2>
+            {/* The bar above counts each finding in each project; here one line per CVE, whatever the number of projects. */}
+            <p className="card-sub">Une ligne par CVE ou faille, tous projets confondus : la barre de sévérité compte, elle, chaque occurrence dans chaque projet.
+              Réponse SSVC <Help term="ssvc" label="la réponse SSVC" />, exploitation KEV <Help term="kev" label="KEV" /> et EPSS <Help term="epss" label="EPSS" />.</p>
             {items.length === 0 ? <p className="muted">Aucune vulnérabilité ouverte ne correspond.</p> : (
               <table aria-labelledby="vuln-list-title" className={`vuln-table cve-list${key ? "" : " cve-list-wide"}`}>
                 {/* Fixed widths: the table never grows past its card, whatever a description holds; the identifier takes the rest. */}
@@ -157,7 +163,7 @@ export default function Vulnerabilities() {
                 <thead><tr><th scope="col">Identifiant</th><th scope="col">Sévérité</th><th scope="col">Réponse et exploitation</th><th scope="col">Ouverte depuis</th><th scope="col" className="num">Projets</th></tr></thead>
                 <tbody>
                   {items.map((v) => (
-                    <tr key={v.key} aria-selected={v.key === key} className={v.key === key ? "selected" : undefined}>
+                    <tr key={v.key} aria-current={v.key === key ? "true" : undefined} className={v.key === key ? "selected" : undefined}>
                       <td>
                         <button type="button" className={`link vuln-key${v.cve ? " vuln-id" : ""}`} onClick={() => set({ cve: v.key })}>{v.cve ? v.key : v.title}</button>
                         {v.cve && <span className="muted small vuln-title" title={v.title}>{v.title}</span>}
@@ -175,7 +181,7 @@ export default function Vulnerabilities() {
           </section>
 
           {key && (
-          <section ref={detail} className="card vuln-detail" aria-labelledby="vuln-detail-title" aria-live="polite">
+          <section ref={detail} className="card vuln-detail" aria-labelledby="vuln-detail-title">
               <>
                 <div className="vuln-detail-head">
                   <h2 id="vuln-detail-title">{selected?.cve || !selected ? key : selected.title}</h2>
@@ -290,8 +296,8 @@ function Coverage({ s, bucket, onBucket, projects, loading, name }: {
   const label = COVERAGE.find(([k]) => k === bucket);
   return (
     <section className="card coverage" aria-labelledby="coverage-title">
-      <h2 id="coverage-title">Couverture de l'analyse des vulnérabilités</h2>
-      <p className="cov-head"><span className="cov-pct">{pct} %</span>
+      <h2 id="coverage-title">Couverture de l'analyse des vulnérabilités <Help term="couverture_vulns" label="cette couverture" /></h2>
+      <p className="cov-head"><span className="cov-pct">{pct} %</span>
         <span>des projets ({c.reporting + c.clean} sur {s.total}) ont des vulnérabilités qui remontent ou un SBOM CycloneDX qui prouve qu'ils n'en ont pas.</span></p>
       <div className="stack" role="img" aria-label={COVERAGE.map(([k, l]) => `${l} : ${c[k]}`).join(", ")}>
         {COVERAGE.filter(([k]) => c[k] > 0).map(([k, l]) => <span key={k} className={`seg seg-${k}`} style={{ flexGrow: c[k] }} title={`${l} : ${c[k]}`} />)}
@@ -342,7 +348,16 @@ function Deadlines({ v, feeds, sources }: { v: NonNullable<Summary["vulns"]>; fe
   const stale = (x: Source) => !x.completed_at || Date.now() - Date.parse(x.completed_at) > STALE_MS;
   return (
     <div className="deadlines">
-      <h3 className="vulns-sub">Délais de correction par réponse SSVC <span className="muted small">{late} hors délai{v.kev ? ` · ${v.kev} exploitée${v.kev > 1 ? "s" : ""} (KEV)` : ""}</span></h3>
+      {/* One line by response says what is late; the table and the sources behind it fold away, a stale source stays in sight. */}
+      <h3 className="vulns-sub">Délais de correction par réponse SSVC <Help term="ssvc" label="la réponse SSVC" /> <span className="muted small">{late} hors délai{v.kev ? ` · ${v.kev} exploitée${v.kev > 1 ? "s" : ""} (KEV)` : ""}</span></h3>
+      <ul className="late-line">
+        {RESPONSES.filter(([k]) => (v.by_response?.[k] ?? 0) > 0).map(([k]) => (
+          <li key={k}><Response r={k} /> <strong>{v.by_response?.[k] ?? 0}</strong>{v.overdue[k] ? <span className="t-fail small"> dont {v.overdue[k]} hors délai</span> : null}</li>
+        ))}
+      </ul>
+      {mirrors.some(stale) && <p className="small"><span className="badge tone-fail">Source de CVE de plus de 2 jours</span> {mirrors.filter(stale).map((x) => x.name).join(", ")}</p>}
+      <details className="deadlines-more">
+        <summary>Délais, définitions et sources</summary>
       <table aria-label="Délais de correction par réponse SSVC" className="vuln-table">
         <thead><tr><th scope="col">Réponse</th><th scope="col">Délai</th><th scope="col" className="num">Ouvertes</th><th scope="col" className="num">Hors délai</th></tr></thead>
         <tbody>
@@ -361,6 +376,7 @@ function Deadlines({ v, feeds, sources }: { v: NonNullable<Summary["vulns"]>; fe
       {mirrors.length > 0 && <p className="small sources">Sources de CVE de Dependency-Track : {mirrors.map((x, i) => (
         <span key={x.name}>{i > 0 && " · "}{x.name} {x.completed_at ? `du ${day(x.completed_at)}` : "jamais mise à jour"}
           {stale(x) && <span className="badge tone-fail">plus de 2 jours</span>}</span>))}</p>}
+      </details>
       {v.dated === 0 && <p className="muted small">Dates de détection pas encore lues : elles arrivent avec la prochaine analyse de chaque projet.</p>}
     </div>
   );

@@ -53,7 +53,7 @@ export function Exploitation({ kev, epss }: { kev?: boolean; epss?: number | nul
   return (
     <span className="exploitation">
       {kev && <span className="badge tone-fail kev" title="Au catalogue KEV de la CISA : exploitée dans la nature">Exploitée (KEV)</span>}
-      {epss != null && <span className="muted small epss" title="Probabilité d'exploitation dans les 30 jours (EPSS)">EPSS {epss < 0.001 ? "< 0,1" : (epss * 100).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} %</span>}
+      {epss != null && <span className="muted small epss" title="Probabilité d'exploitation dans les 30 jours (EPSS)">EPSS {epss < 0.001 ? "< 0,1" : (epss * 100).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} %</span>}
     </span>
   );
 }
@@ -67,9 +67,11 @@ export function span(hours: number) {
 export function Age({ since, overdue, deadline }: { since: string | null; overdue: boolean; deadline?: number }) {
   if (!since) return <span className="muted small">date inconnue</span>;
   const age = span((Date.now() - Date.parse(since)) / 3_600_000);
+  // The deadline as a date: « before 12/12 » is what a developer plans with.
+  const due = deadline && !overdue ? <span className="due"> · avant le {new Date(Date.parse(since) + deadline * 3_600_000).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}</span> : null;
   return overdue
     ? <span className="age-late" title={deadline ? `Délai de correction : ${span(deadline)}` : undefined}>{age} <span className="badge tone-fail">hors délai</span></span>
-    : <span className="muted small" title={deadline ? `Délai de correction : ${span(deadline)}` : undefined}>{age}</span>;
+    : <span className="muted small" title={deadline ? `Délai de correction : ${span(deadline)}` : undefined}>{age}{due}</span>;
 }
 
 // SSVC responses (D14), most urgent first, with what puts a vulnerability there and the tone of their badge.

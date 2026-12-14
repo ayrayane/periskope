@@ -261,7 +261,7 @@ class ListFilters:
         if self.q:
             conds.append(f"strpos(lower(p.path), lower({arg(self.q)})) > 0")
         if self.below_target:
-            conds.append("s.score < 100")
+            conds.append(f"s.score < 100 AND NOT {UNMEASURED}")
         if self.failed:
             conds.append("s.last_error IS NOT NULL")
         if self.stale:
@@ -271,7 +271,7 @@ class ListFilters:
         if self.unmeasured:
             conds.append(UNMEASURED)
         if self.foundation_missing:
-            conds.append(f"s.statuses IS NOT NULL AND NOT {FOUNDATION}")
+            conds.append(FOUNDATION_MISSING)
         if self.trend:
             conds.append(f"s.score {'>' if self.trend == 'up' else '<'} {BEFORE} {'+' if self.trend == 'up' else '-'} 1")
         if self.vuln_coverage:
@@ -349,6 +349,7 @@ FOUNDATION = (f"(s.statuses IS NOT NULL AND NOT EXISTS (SELECT 1 FROM jsonb_each
 BEFORE = ("(SELECT r.score FROM runs r WHERE r.project_id = p.id AND r.branch = p.default_branch AND r.status = 'succeeded'"
           " AND r.score IS NOT NULL AND r.created_at < now() - interval '30 days' ORDER BY r.created_at DESC LIMIT 1)")
 UNMEASURED = "(s.last_run_id IS NULL OR s.last_error IS NOT NULL)"
+FOUNDATION_MISSING = f"(s.statuses IS NOT NULL AND NOT {UNMEASURED} AND NOT {FOUNDATION})"
 
 
 def practices(n: int) -> str:
@@ -383,11 +384,12 @@ async def projects_summary(me: Me, instance: str | None = None, namespace: str |
         # unmeasured; the average score, coverage and score bands are theirs, so the headline never mixes a stale score in.
         f"SELECT count(*) AS total, count(s.last_run_id) AS analysed, count(*) FILTER (WHERE NOT {UNMEASURED}) AS measured,"
         f" avg(s.score) FILTER (WHERE NOT {UNMEASURED}) AS score, avg(s.coverage) FILTER (WHERE NOT {UNMEASURED}) AS coverage,"
-        " count(*) FILTER (WHERE s.score < 100) AS below_target, count(*) FILTER (WHERE s.last_error IS NOT NULL) AS failed,"
+        f" count(*) FILTER (WHERE s.score < 100 AND NOT {UNMEASURED}) AS below_target, count(*) FILTER (WHERE s.last_error IS NOT NULL) AS failed,"
         f" count(*) FILTER (WHERE s.last_run_id IS NULL) AS never, count(*) FILTER (WHERE s.score >= 75 AND NOT {UNMEASURED}) AS high,"
         f" count(*) FILTER (WHERE s.score >= 50 AND s.score < 75 AND NOT {UNMEASURED}) AS mid,"
         f" count(*) FILTER (WHERE s.score < 50 AND NOT {UNMEASURED}) AS low,"
-        f" count(*) FILTER (WHERE {FOUNDATION}) AS foundation_ok, count(*) FILTER (WHERE s.statuses IS NOT NULL AND NOT {FOUNDATION}) AS foundation_missing,"
+        # The foundation over the measured projects only, as the headline: a failed analysis is counted in unmeasured, not here.
+        f" count(*) FILTER (WHERE {FOUNDATION} AND NOT {UNMEASURED}) AS foundation_ok, count(*) FILTER (WHERE {FOUNDATION_MISSING}) AS foundation_missing,"
         f" count(*) FILTER (WHERE {UNMEASURED}) AS unmeasured,"
         f" count(*) FILTER (WHERE s.score > {BEFORE} + 1) AS improving, count(*) FILTER (WHERE s.score < {BEFORE} - 1) AS declining,"
         f" count({BEFORE}) AS compared,"
@@ -584,7 +586,7 @@ STATUS_FR = {"implemented": "en place", "partial": "partielle", "not_implemented
 def cell(value: Any) -> str:
     """CSV cell safe to open in a spreadsheet: no formula injection from GitLab-controlled text."""
     text = "" if value is None else str(value)
-    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+    return "'" + text if text.lstrip(" ")[:1] in ("=", "+", "-", "@", "\t", "\r") else text
 
 
 @api.get("/projects/export.csv")
@@ -769,6 +771,9 @@ async def patch_project(instance: str, path: str, body: ProjectPatch, me: Me) ->
     changes = body.model_dump(exclude_unset=True)
     if "enabled" in changes and not me.admin:
         raise HTTPException(403, "seul un admin réintègre ou écarte un projet")
+    # The key is read with the service token: a maintainer naming another project's key would read its results.
+    if "sonar_key" in changes and not me.admin:
+        raise HTTPException(403, "seul un admin change la clé SonarQube d'un projet")
     if not changes:
         return {}
     await state["db"].execute(

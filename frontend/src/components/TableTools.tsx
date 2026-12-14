@@ -1,5 +1,5 @@
 // Table helpers: sortable column headers that announce their state (aria-sort), and a status filter that shows its counts.
-import { useState } from "react";
+import { useId, useState } from "react";
 
 export type SortState<K extends string> = { key: K; dir: "asc" | "desc" };
 
@@ -38,6 +38,23 @@ export function StatusFilter<V extends string>({ label, options, value, onChange
         <button key={o.value} type="button" aria-pressed={value === o.value} className={o.tone ? `sf-${o.tone}` : undefined} onClick={() => onChange(o.value)}>
           {o.label} <span className="sf-count">{o.count}</span>
         </button>
+      ))}
+    </div>
+  );
+}
+
+/** One choice among a few: native radios dressed as the segmented buttons, so the arrow keys move the choice as a screen reader expects. */
+export function Segmented<V extends string | number | boolean>({ label, options, value, onChange, disabled }: {
+  label: string; options: readonly (readonly [V, string, string?])[]; value: V | null; onChange: (v: V) => void; disabled?: (v: V) => boolean;
+}) {
+  const name = useId();
+  return (
+    <div className="status-filter segmented" role="radiogroup" aria-label={label}>
+      {options.map(([k, text, hint]) => (
+        <label key={String(k)} title={hint}>
+          <input type="radio" name={name} checked={value === k} disabled={disabled?.(k)} onChange={() => onChange(k)} />
+          <span>{text}</span>
+        </label>
       ))}
     </div>
   );

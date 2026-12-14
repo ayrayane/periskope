@@ -32,13 +32,13 @@ export const INSTANCES = SITES.map((c, k) => ({
 
 const MESSAGES: Record<Status, (c: Check) => string> = {
   pass: (c) => `constaté : ${/^.[a-zà-ÿ]/.test(c.title) ? c.title.charAt(0).toLowerCase() + c.title.slice(1) : c.title}`,
-  fail: (c) => `non constaté : ${/^.[a-zà-ÿ]/.test(c.title) ? c.title.charAt(0).toLowerCase() + c.title.slice(1) : c.title}`,
+  fail: (c) => `preuve manquante : ${/^.[a-zà-ÿ]/.test(c.title) ? c.title.charAt(0).toLowerCase() + c.title.slice(1) : c.title}`,
   unknown: (c) => (c.source === "SonarQube" ? "SonarQube non configuré pour cette instance"
     : c.source === "Dependency-Track" ? "Dependency-Track non relié à cette instance" : "source indisponible lors de l'analyse"),
   not_applicable: () => "sans objet pour ce projet",
 };
 
-function drawResults(quality: number, sonar: boolean, r: () => number) {
+function drawResults(quality: number, sonar: boolean, enterprise: boolean, r: () => number) {
   const results: Record<string, { status: Status; message: string; action?: string }> = {};
   for (const c of CHECKS) {
     let s: Status;
@@ -47,6 +47,11 @@ function drawResults(quality: number, sonar: boolean, r: () => number) {
     else if (r() < 0.06) s = "unknown";
     else s = r() < quality * (1.25 - c.level * 0.12) ? "pass" : "fail";
     results[c.id] = { status: s, message: MESSAGES[s](c), ...(s !== "pass" && c.action ? { action: c.action } : {}) };
+  }
+  // As the real checks: open XSS or injections are read only from GitLab Ultimate's report, fed by a SAST or DAST scanner.
+  for (const id of ["gitlab.xss_open", "gitlab.injection_open"]) {
+    if (!enterprise) results[id] = { status: "unknown", message: "rapport de vulnérabilités indisponible (GitLab sans licence Ultimate)" };
+    else if (results["gitlab.sast"]?.status !== "pass") results[id] = { status: "unknown", message: "aucun scanner dast/sast n'a produit de rapport récent" };
   }
   return results;
 }
@@ -115,7 +120,7 @@ function makeProject(id: number, inst: (typeof INSTANCES)[number], n: number, gr
   const path = `${ns}/${NAMES[(n + id) % NAMES.length]}${n > 6 ? `-${n}` : ""}`;
   const never = r() < 0.08;
   const quality = Math.min(0.97, Math.max(0.08, bias + (r() - 0.5) * 0.45));
-  const results = drawResults(quality, inst.sonar, r);
+  const results = drawResults(quality, inst.sonar, inst.enterprise, r);
   const s = never ? null : score(results);
   const lastAt = NOW - Math.floor(r() * 10 * DAY) - 3600_000;
   const failed = !never && r() < 0.05;
@@ -175,11 +180,17 @@ const inScope = (q: URLSearchParams) => PROJECTS.filter((p) => (!q.get("instance
   && (!q.get("namespace") || p.namespace_path === q.get("namespace") || p.namespace_path.startsWith(q.get("namespace") + "/"))
   && (!q.get("project") || p.path === q.get("project")));
 
+// As periskope_core.roadmap: without a pipeline, what only CI proves waits for « Defined build process »; ready work first in a level.
+const CI_SOURCES = new Set(["CI fusionnée", "Artefacts", "Rapport vuln."]);
 function roadmap(p: Demo) {
-  return ACTIVITIES.filter((a) => a.level <= TARGET && ["not_implemented", "partial"].includes(p.statuses?.[a.name]?.status ?? ""))
-    .sort((a, b) => a.level - b.level || a.name.localeCompare(b.name))
-    .map((a) => ({ activity: a.name, dimension: a.dimension, level: a.level, status: p.statuses![a.name].status, blocked_by: [],
-      steps: CHECKS.filter((c) => c.activity === a.name && p.results?.[c.id]?.status === "fail").map((c) => ({ check: c.id, action: c.action, message: p.results![c.id].message })) }));
+  const todo = (n: string) => ["not_implemented", "partial"].includes(p.statuses?.[n]?.status ?? "");
+  const noCi = p.results?.["gitlab.ci_defined"]?.status === "fail" && todo("Defined build process");
+  return ACTIVITIES.filter((a) => a.level <= TARGET && todo(a.name)).map((a) => {
+    const failed = CHECKS.filter((c) => c.activity === a.name && p.results?.[c.id]?.status === "fail");
+    const blocked = noCi && a.name !== "Defined build process" && failed.length > 0 && failed.every((c) => CI_SOURCES.has(c.source)) ? ["Defined build process"] : [];
+    return { activity: a.name, dimension: a.dimension, level: a.level, status: p.statuses![a.name].status, blocked_by: blocked,
+      steps: failed.map((c) => ({ check: c.id, action: c.action, message: p.results![c.id].message })) };
+  }).sort((a, b) => a.level - b.level || a.blocked_by.length - b.blocked_by.length || a.activity.localeCompare(b.activity));
 }
 
 const SEV = ["critical", "high", "medium", "low", "info", "unknown"] as const;
@@ -339,16 +350,17 @@ function dtRoute(p: string, q: URLSearchParams): unknown {
     return { key, places, fixed_in: fixed, ledger, issues: ISSUES.filter((x) => x.key === key), issue_instances: [...new Set(ledger.map((l) => l.instance))] };
   }
   if (p === "/dt/quickwins") {
-    const at = (...xs: (typeof BRICKS)[number][]) => xs.map((x) => ({ instance: x.instance, path: x.path, brick: brickName(x) }));
+    // The bricks that really carry the CVE: the project's own page then says the same.
+    const at = (key: string) => BRICKS.filter((x) => x.findings?.some((f) => f.key === key)).map((x) => ({ instance: x.instance, path: x.path, brick: brickName(x) }));
     return [
-      { component: "org.apache.logging.log4j:log4j-core", version: "2.14.1", latest: "2.24.3", target: "2.17.1", fixed: 3, no_fix: 0, cves: 3, exploited: 1, critical: 2, high: 1, projects: at(BRICKS[0], BRICKS[1]),
+      { component: "org.apache.logging.log4j:log4j-core", version: "2.14.1", latest: "2.24.3", target: "2.17.1", fixed: 3, no_fix: 0, cves: 3, exploited: 1, critical: 2, high: 1, projects: at("CVE-2021-44228"),
         keys: [{ key: "CVE-2021-44228", severity: "critical", exploited: true, fix: "fixed", fixed_in: "2.15.0" }, { key: "CVE-2021-45046", severity: "critical", exploited: false, fix: "fixed", fixed_in: "2.16.0" },
           { key: "CVE-2021-45105", severity: "high", exploited: false, fix: "fixed", fixed_in: "2.17.1" }] },
-      { component: "org.springframework:spring-beans", version: "5.3.17", latest: "6.2.1", target: "5.3.18", fixed: 1, no_fix: 0, cves: 1, exploited: 1, critical: 1, high: 0, projects: at(BRICKS[0]),
+      { component: "org.springframework:spring-beans", version: "5.3.17", latest: "6.2.1", target: "5.3.18", fixed: 1, no_fix: 0, cves: 1, exploited: 1, critical: 1, high: 0, projects: at("CVE-2022-22965"),
         keys: [{ key: "CVE-2022-22965", severity: "critical", exploited: true, fix: "fixed", fixed_in: "5.3.18" }] },
-      { component: "io.netty:netty-codec-http2", version: "4.1.84.Final", latest: "4.1.116.Final", target: "4.1.108.Final", fixed: 2, no_fix: 0, cves: 2, exploited: 0, critical: 0, high: 2, projects: at(BRICKS[1]),
+      { component: "io.netty:netty-codec-http2", version: "4.1.84.Final", latest: "4.1.116.Final", target: "4.1.108.Final", fixed: 2, no_fix: 0, cves: 2, exploited: 0, critical: 0, high: 2, projects: at("CVE-2023-44487"),
         keys: [{ key: "CVE-2023-44487", severity: "high", exploited: false, fix: "fixed", fixed_in: "4.1.100.Final" }, { key: "CVE-2024-29025", severity: "high", exploited: false, fix: "fixed", fixed_in: "4.1.108.Final" }] },
-      { component: "com.fasterxml.jackson.core:jackson-databind", version: "2.13.2", latest: "2.18.2", target: null, fixed: 0, no_fix: 0, cves: 1, exploited: 0, critical: 0, high: 1, projects: at(BRICKS[0]),
+      { component: "com.fasterxml.jackson.core:jackson-databind", version: "2.13.2", latest: "2.18.2", target: null, fixed: 0, no_fix: 0, cves: 1, exploited: 0, critical: 0, high: 1, projects: at("CVE-2021-23337"),
         keys: [{ key: "CVE-2022-42003", severity: "high", exploited: false, fix: "unknown", fixed_in: null }] },
     ];
   }
@@ -360,6 +372,7 @@ function dtRoute(p: string, q: URLSearchParams): unknown {
       return { month: d.toISOString().slice(0, 10), immediate_fixed: fixed, immediate_on_time: on, days: { immediate: [14, 11, 9, 7, 6, 5][k], out_of_cycle: [40, 35, 33, 28, 26, 22][k], scheduled: [80, 76, 70, 66, 61, 58][k], deferred: null },
         overdue_stock: [64, 58, 51, 47, 40, 33][k] };
     });
+    months[5].overdue_stock = Object.values(vulnSummary(inScope(q))?.overdue ?? {}).reduce((a, b) => a + b, 0);
     return { months, sbom: { bricks: BRICKS.length, with_sbom: BRICKS.filter(sbom).length }, exceptions: { active: 1, expired: 2 } };
   }
   return undefined;
@@ -411,7 +424,7 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
     if (q.get("below_target")) items = items.filter((x) => x.score != null && x.score < 100);
     if (q.get("failed")) items = items.filter((x) => x.last_error);
     if (q.get("never")) items = items.filter((x) => x.score == null);
-    if (q.get("foundation_missing")) items = items.filter((x) => x.statuses && !foundation(x));
+    if (q.get("foundation_missing")) items = items.filter((x) => x.statuses && !x.last_error && !foundation(x));
     if (q.get("trend")) items = items.filter((x) => trendOf(x) === q.get("trend"));
     if (q.get("unmeasured")) items = items.filter((x) => x.score == null || x.last_error);
     if (q.get("vuln_coverage")) items = items.filter((x) => vulnCoverage(x) === q.get("vuln_coverage"));
@@ -438,8 +451,9 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
     return {
       envs: { prod: count("prod"), test: count("test"), dev: count("dev"), none: all.filter((x) => !x.topics.length).length, total: all.length },
       total: items.length, analysed: sc.length, measured: sc.filter((x) => !x.last_error).length, score: avg(sc.map((x) => x.score!)), coverage: avg(sc.map((x) => x.coverage!)),
-      below_target: sc.filter((x) => x.score! < 100).length, failed: items.filter((x) => x.last_error).length, never: items.length - sc.length,
-      high: sc.filter((x) => x.score! >= 75).length, mid: sc.filter((x) => x.score! >= 50 && x.score! < 75).length, low: sc.filter((x) => x.score! < 50).length,
+      below_target: sc.filter((x) => !x.last_error && x.score! < 100).length, failed: items.filter((x) => x.last_error).length, never: items.length - sc.length,
+      // As the API: the bands count measured projects only, a failed analysis is in unmeasured.
+      high: sc.filter((x) => !x.last_error && x.score! >= 75).length, mid: sc.filter((x) => !x.last_error && x.score! >= 50 && x.score! < 75).length, low: sc.filter((x) => !x.last_error && x.score! < 50).length,
       dimensions: Object.fromEntries(dims.map((d) => [d, avg(sc.map((x) => x.by_dimension![d]).filter((v): v is number => v != null)) ?? 0])),
       gaps, lowest: [...sc].sort((a, b) => a.score! - b.score!).slice(0, 3).map(({ instance, path, score, coverage, last_success_at }) => ({ instance, path, score, coverage, last_success_at })),
       vulns: vulnSummary(items),
@@ -449,7 +463,7 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
       sources: [{ name: "EPSS", completed_at: iso(Date.now()), error: null, via: "periskope" }, { name: "KEV", completed_at: iso(Date.now()), error: null, via: "periskope" },
         { name: "GITHUB", completed_at: iso(Date.now() - 3600_000), error: null, via: "dependency-track" }, { name: "NVD", completed_at: iso(Date.now() - 4 * DAY), error: null, via: "dependency-track" },
         { name: "OSV", completed_at: iso(Date.now() - 5 * 3600_000), error: null, via: "dependency-track" }],
-      foundation_ok: items.filter(foundation).length, foundation_missing: sc.filter((x) => !foundation(x)).length, unmeasured: items.filter((x) => x.score == null || x.last_error).length,
+      foundation_ok: items.filter((x) => foundation(x) && !x.last_error).length, foundation_missing: sc.filter((x) => !x.last_error && !foundation(x)).length, unmeasured: items.filter((x) => x.score == null || x.last_error).length,
       improving: items.filter((x) => trendOf(x) === "up").length, declining: items.filter((x) => trendOf(x) === "down").length,
       compared: items.filter((x) => trendOf(x) != null).length,
       practices: sc.length ? { projects: sc.length, ...Object.fromEntries((["done", "partial", "missing", "unknown", "counted"] as const).map((k) => [k, avg(sc.map((x) => practices(x)![k]))])) } : null,
@@ -547,6 +561,18 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
     const last = proj.history.at(-1);
     return { ...row(proj), statuses: proj.statuses, can_launch: false, active_run: null, dt: dtBricksOf(proj),
       last_run: last && { id: last.id, commit_sha: last.commit_sha, finished_at: last.finished_at, results: proj.results, reused_from: null } };
+  }
+  // A few entries of what the journal records, so the demo's Journal reads like a real one.
+  if (p === "/admin/audit") {
+    const all = [
+      { at: iso(NOW - 2 * 3600_000), actor: "cellule.cyber", action: "decision.create", target: "CVE-2023-26136", before: null, after: { response: "scheduled", reason: "Dépendance de test uniquement" } },
+      { at: iso(NOW - 26 * 3600_000), actor: "lead.plateforme", action: "run.launch", target: `${PROJECTS[0].instance}:${PROJECTS[0].path}`, before: null, after: { branch: "main" } },
+      { at: iso(NOW - 3 * DAY), actor: "admin", action: "scope.exclude", target: "sonar.false_positive", before: { decision: "retained" }, after: { decision: "excluded", reason: "SonarQube pas encore raccordé" } },
+      { at: iso(NOW - 5 * DAY), actor: "cellule.cyber", action: "profile.create", target: "Exposé internet, données personnelles", before: null, after: { exposure: "internet" } },
+      { at: iso(NOW - 9 * DAY), actor: "admin", action: "settings.update", target: "exception_days", before: { value: 60 }, after: { value: 90 } },
+    ];
+    const a = q.get("action");
+    return { items: all.filter((x) => !a || x.action.startsWith(`${a}.`)), next_before: null, next_target: null };
   }
   if (p === "/scope") return CHECKS.map((c) => ({ target: "check", target_id: c.id, decision: "retained",
     reason: null, level: "défaut", inherited: false, author: null, updated_at: null }));

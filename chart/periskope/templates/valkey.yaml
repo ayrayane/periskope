@@ -1,3 +1,14 @@
+{{- /* Valkey's password: generated once, then kept (a new one only needs every pod restarted). */ -}}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace "periskope-valkey" }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: periskope-valkey
+  annotations: { helm.sh/resource-policy: keep }
+type: Opaque
+data:
+  password: {{ if $existing }}{{ index $existing.data "password" }}{{ else }}{{ randAlphaNum 40 | b64enc }}{{ end }}
+---
 # Queues, token buckets, webhook dedupe and the scheduler lock: nothing to persist, all rebuilt from PostgreSQL.
 apiVersion: apps/v1
 kind: Deployment
@@ -21,7 +32,9 @@ spec:
           {{- with .Values.image.pullPolicy }}
           imagePullPolicy: {{ . }}
           {{- end }}
-          args: [--save, "", --appendonly, "no", --maxmemory, 200mb, --maxmemory-policy, noeviction]
+          # A password besides the NetworkPolicy: whoever reaches Valkey could queue jobs for the collectors and their GitLab tokens.
+          args: [--save, "", --appendonly, "no", --maxmemory, 200mb, --maxmemory-policy, noeviction, --requirepass, $(VALKEY_PASSWORD)]
+          env: [{ name: VALKEY_PASSWORD, valueFrom: { secretKeyRef: { name: periskope-valkey, key: password } } }]
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
           ports: [{ name: redis, containerPort: 6379 }]
           readinessProbe: { tcpSocket: { port: redis } }

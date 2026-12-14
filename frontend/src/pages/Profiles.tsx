@@ -1,12 +1,13 @@
 // Environment profiles, kept by the cyber cell (the auditor reads them): a kind of environment described once (exposure, SSO, data, criticality), assigned to GitLab
 // groups or projects; Periskope scores every CVE of those projects in it (CVSS environmental metrics). Changing a profile moves every
 // project that uses it, which is what an infrastructure change needs.
+import { Segmented } from "../components/TableTools";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { api, ApiError, Criticality, DataKind, EnvProfile, Exposure, meQuery, Profiles as Data } from "../api";
 import { CRITICALITY, DATA, day, EXPOSURE, profileSummary } from "../cert";
 import Select from "../components/Select";
-import { Skeleton } from "../components/status";
+import { Skeleton, useUnsaved } from "../components/status";
 
 type Values = Pick<EnvProfile, "name" | "exposure" | "sso" | "data" | "criticality">;
 const BLANK: Values = { name: "", exposure: "internet", sso: false, data: "sensitive", criticality: "high" };
@@ -45,7 +46,7 @@ export default function Profiles() {
   });
   const data = q.data;
   const own = useMemo(() => new Map((data?.assignments ?? []).map((a) => [`${a.instance}:${a.path}`, a.profile_id])), [data]);
-  if (q.isError) return <><h1 tabIndex={-1}>Profils d'environnement</h1><p className="error" role="alert">{(q.error as ApiError).status === 404
+  if (q.isError) return <><h1 tabIndex={-1}>Profils d'exposition</h1><p className="error" role="alert">{(q.error as ApiError).status === 404
     ? "Cet espace est réservé à la cellule cyber, aux auditeurs et aux administrateurs de Periskope." : (q.error as Error).message}</p></>;
   if (!data) return <Skeleton lines={8} label="Chargement des profils…" />;
   const byId = new Map(data.profiles.map((p) => [p.id, p]));
@@ -72,7 +73,7 @@ export default function Profiles() {
   return (
     <article className="profiles">
       <header className="page-head">
-        <h1 tabIndex={-1}>Profils d'environnement</h1>
+        <h1 tabIndex={-1}>Profils d'exposition</h1>
         <p className="muted">Un profil décrit un type d'environnement une fois. On l'affecte à des groupes GitLab ou à des projets, et Periskope recalcule avec lui
           le score CVSS environnemental de leurs CVE. Modifier un profil met à jour toutes les applications qui l'utilisent.
           {readOnly && me.data && " Lecture seule : seule la cellule cyber les modifie."}</p>
@@ -155,6 +156,7 @@ function Editor({ profile, readOnly, onSaved }: { profile: EnvProfile | null; re
   const [reason, setReason] = useState("");
   const [impact, setImpact] = useState<Impact | null>(null);
   const dirty = !profile || (["name", "exposure", "sso", "data", "criticality"] as const).some((k) => v[k] !== profile[k]);
+  useUnsaved(!readOnly && (profile ? dirty : !!v.name.trim()));
   useEffect(() => {
     if (!profile || !dirty) { setImpact(null); return; }
     const t = setTimeout(() => {
@@ -174,10 +176,7 @@ function Editor({ profile, readOnly, onSaved }: { profile: EnvProfile | null; re
   const choice = <K extends Exposure | DataKind | Criticality>(field: "exposure" | "data" | "criticality", list: [K, string, string][], legend: string) => (
     <fieldset>
       <legend>{legend}</legend>
-      <div className="status-filter" role="radiogroup" aria-label={legend}>
-        {list.map(([k, label, hint]) => <button key={k} type="button" role="radio" aria-checked={v[field] === k} title={hint}
-          onClick={() => setV({ ...v, [field]: k })}>{label}</button>)}
-      </div>
+      <Segmented label={legend} value={v[field] as K} onChange={(k) => setV({ ...v, [field]: k })} options={list} />
     </fieldset>
   );
   return (
@@ -190,9 +189,7 @@ function Editor({ profile, readOnly, onSaved }: { profile: EnvProfile | null; re
         {choice("exposure", EXPOSURE, "Exposition (MAV)")}
         <fieldset>
           <legend>Accès derrière le SSO (MPR)</legend>
-          <div className="status-filter" role="radiogroup" aria-label="Accès derrière le SSO">
-            {([[true, "Oui"], [false, "Non"]] as const).map(([k, label]) => <button key={label} type="button" role="radio" aria-checked={v.sso === k} onClick={() => setV({ ...v, sso: k })}>{label}</button>)}
-          </div>
+          <Segmented label="Accès derrière le SSO" value={v.sso} onChange={(k) => setV({ ...v, sso: k })} options={[[true, "Oui"], [false, "Non"]] as const} />
         </fieldset>
         {choice("data", DATA, "Données traitées (CR)")}
         {choice("criticality", CRITICALITY, "Criticité métier (IR, AR)")}

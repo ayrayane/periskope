@@ -28,7 +28,7 @@ export default function ScoreChart({ runs }: { runs: Run[] }) {
     <figure className="chart">
       <figcaption>Score de la branche de référence</figcaption>
       <div className="chart-box">
-        <svg ref={svg} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Score de ${points[0].score?.toFixed(0)} à ${points.at(-1)!.score?.toFixed(0)} sur ${points.length} analyses`}
+        <svg ref={svg} viewBox={`0 0 ${W} ${H}`} role="group" aria-label={`Score de ${points[0].score?.toFixed(0)} à ${points.at(-1)!.score?.toFixed(0)} sur ${points.length} analyses`}
           onPointerMove={(e) => setHover(nearest(e.clientX))} onPointerLeave={() => setHover(null)}
           onClick={(e) => navigate(`/r/${points[nearest(e.clientX)].id}`)}>
           {[0, 50, 100].map((v) => (
@@ -41,14 +41,18 @@ export default function ScoreChart({ runs }: { runs: Run[] }) {
           <text className="axis" x={W - PAD.right} y={H - 8} textAnchor="end">{when(points.at(-1)!.created_at)}</text>
           <path d={path} className="series" />
           {h && <line className="crosshair" x1={x(h)} x2={x(h)} y1={PAD.top} y2={H - PAD.bottom} />}
+          {/* Each analysis is a link: reached with Tab, opened with Enter, as with the mouse. */}
           {points.map((r, i) => (
-            <circle key={r.id} cx={x(r)} cy={y(r.score!)} r={hover === i ? 6 : 4} className="point" />
+            <a key={r.id} href={`/r/${r.id}`} aria-label={`Analyse du ${when(r.created_at)} : ${Math.round(r.score!)}/100`}
+              onClick={(e) => { e.preventDefault(); e.stopPropagation(); navigate(`/r/${r.id}`); }} onFocus={() => setHover(i)} onBlur={() => setHover(null)}>
+              <circle cx={x(r)} cy={y(r.score!)} r={hover === i ? 6 : 4} className="point" />
+            </a>
           ))}
         </svg>
         {h && (
           // No live region: the history table below gives the same values to keyboard and screen-reader users.
           <div className="tooltip" style={{ left: `${Math.min(85, Math.max(15, (x(h) / W) * 100))}%` }}>
-            <strong>{Math.round(h.score!)}/100</strong> <span className="muted">couverture {Math.round(h.coverage ?? 0)} %</span>
+            <strong>{Math.round(h.score!)}/100</strong> <span className="muted">couverture {Math.round(h.coverage ?? 0)} %</span>
             <br /><span className="muted small">{when(h.created_at)} · cliquer pour ouvrir</span>
           </div>
         )}

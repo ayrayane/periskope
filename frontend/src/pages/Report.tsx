@@ -59,22 +59,22 @@ export default function Report() {
       <section className="report-kpis" aria-label="Chiffres clés">
         <div><b className={s.score == null ? "" : `t-${s.score >= 75 ? "pass" : s.score >= 50 ? "amber" : "fail"}`}>{s.score == null ? "—" : Math.round(s.score)}</b><span>score moyen sur 100</span></div>
         <div><b>{s.total}</b><span>projets, dont {s.measured} mesurés</span></div>
-        <div><b>{s.coverage == null ? "—" : `${Math.round(s.coverage)} %`}</b><span>couverture moyenne</span></div>
+        <div><b>{s.coverage == null ? "—" : `${Math.round(s.coverage)} %`}</b><span>couverture moyenne (part des pratiques que Periskope a pu vérifier)</span></div>
         <div><b className="t-amber">{s.below_target}</b><span>sous leur niveau cible</span></div>
         <div><b>{s.failed}</b><span>analyses impossibles (source injoignable)</span></div>
       </section>
 
-      {indicators.data && <Kpis i={indicators.data} />}
+      {indicators.data && indicators.data.months.length > 0 && <Kpis i={indicators.data} open={s.vulns} />}
 
       <section className="report-block">
         <h2>Répartition des scores</h2>
         <table aria-label="Répartition des scores" className="report-table">
           <thead><tr><th scope="col">Tranche</th><th scope="col">Projets</th><th scope="col">Part</th></tr></thead>
           <tbody>
-            <tr><td>75 et plus</td><td>{s.high}</td><td>{pct(s.high)} %</td></tr>
-            <tr><td>50 à 74</td><td>{s.mid}</td><td>{pct(s.mid)} %</td></tr>
-            <tr><td>Moins de 50</td><td>{s.low}</td><td>{pct(s.low)} %</td></tr>
-            <tr><td>Jamais analysés</td><td>{s.never}</td><td>{pct(s.never)} %</td></tr>
+            <tr><td>75 et plus</td><td>{s.high}</td><td>{pct(s.high)} %</td></tr>
+            <tr><td>50 à 74</td><td>{s.mid}</td><td>{pct(s.mid)} %</td></tr>
+            <tr><td>Moins de 50</td><td>{s.low}</td><td>{pct(s.low)} %</td></tr>
+            <tr><td>Non mesurés (jamais analysés ou en échec)</td><td>{s.unmeasured}</td><td>{pct(s.unmeasured)} %</td></tr>
           </tbody>
         </table>
       </section>
@@ -83,7 +83,7 @@ export default function Report() {
         <h2>Vulnérabilités ouvertes</h2>
         {!s.vulns ? <p>{NOT_MEASURED}</p> : (
           <>
-            <p>{s.vulns.total} vulnérabilité{s.vulns.total > 1 ? "s" : ""} ouverte{s.vulns.total > 1 ? "s" : ""} sur la branche de référence de {s.vulns.projects} projet{s.vulns.projects > 1 ? "s" : ""} mesuré{s.vulns.projects > 1 ? "s" : ""}.</p>
+            <p>{s.vulns.total} vulnérabilité{s.vulns.total > 1 ? "s" : ""} ouverte{s.vulns.total > 1 ? "s" : ""} sur la branche de référence des {s.vulns.projects} projet{s.vulns.projects > 1 ? "s" : ""} dont les vulnérabilités sont connues (GitLab Ultimate ou Dependency-Track), sur {s.total}.</p>
             <table aria-label="Vulnérabilités ouvertes par sévérité" className="report-table">
               <thead><tr><th scope="col">Sévérité</th><th scope="col">Vulnérabilités</th></tr></thead>
               <tbody>
@@ -117,7 +117,7 @@ export default function Report() {
         {s.gaps.length === 0 ? <p>Aucune.</p> : (
           <table aria-label="Pratiques les plus souvent absentes ou partielles" className="report-table">
             <thead><tr><th scope="col">Pratique</th><th scope="col">Niveau</th><th scope="col">Projets concernés</th></tr></thead>
-            <tbody>{s.gaps.slice(0, 5).map((g) => <tr key={g.activity}><td title={g.activity}>{practice(g.activity)}</td><td>{g.level}</td><td>{g.missing} sur {g.measured} ({Math.round((100 * g.missing) / Math.max(1, g.measured))} %)</td></tr>)}</tbody>
+            <tbody>{s.gaps.slice(0, 5).map((g) => <tr key={g.activity}><td title={g.activity}>{practice(g.activity)}</td><td>{g.level}</td><td>{g.missing} sur {g.measured} ({Math.round((100 * g.missing) / Math.max(1, g.measured))} %)</td></tr>)}</tbody>
           </table>
         )}
       </section>
@@ -136,7 +136,7 @@ export default function Report() {
                   <td>{p.path}</td>
                   <td>{instances.find((i) => i.slug === p.instance)?.name ?? p.instance}</td>
                   <td>{p.score == null ? "—" : `${Math.round(p.score)}/100`}</td>
-                  <td>{p.coverage == null ? "—" : `${Math.round(p.coverage)} %`}</td>
+                  <td>{p.coverage == null ? "—" : `${Math.round(p.coverage)} %`}</td>
                   <td>{when(p.last_success_at)}</td>
                   <td>{p.last_error ? `Analyse impossible : ${p.last_error}` : p.score == null ? "Jamais analysé" : "À jour"}</td>
                 </tr>
@@ -154,24 +154,27 @@ const MONTH = new Intl.DateTimeFormat("fr-FR", { month: "long", year: "numeric" 
 const days = (d: number | null | undefined) => (d == null ? "—" : `${Math.round(d)} j`);
 
 /** The five indicators for management (D11): the commitment kept on what is to fix « Immédiat », real speed, the debt, SBOM trust, accepted risks. */
-function Kpis({ i }: { i: Indicators }) {
+function Kpis({ i, open }: { i: Indicators; open: Summary["vulns"] }) {
   // The cyber cell's decisions in force on the reader's projects: the policy overruled in context, counted so they can be audited.
   const cert = useQuery({ queryKey: ["cert-summary"], queryFn: () => api<{ active: Partial<Record<"lower" | "raise" | "not_affected" | "confirm" | "source", number>> }>("/cert/summary") });
   const decided = cert.data?.active ?? {};
   const last = i.months.at(-1)!;
-  const onTime = (m: Indicators["months"][number]) => (m.immediate_fixed ? `${Math.round((100 * m.immediate_on_time) / m.immediate_fixed)} %` : "—");
+  const onTime = (m: Indicators["months"][number]) => (m.immediate_fixed ? `${Math.round((100 * m.immediate_on_time) / m.immediate_fixed)} %` : "—");
   const trend = i.months.length > 1 ? last.overdue_stock - i.months.at(-2)!.overdue_stock : 0;
   return (
     <section className="report-block">
       <h2>Indicateurs de suivi des vulnérabilités</h2>
-      <p>Cibles proposées : 90 % des CVE à traiter en Immédiat corrigées dans les délais, en 7 jours en moyenne, stock hors délai en baisse chaque mois,
-        100 % des briques en prod avec un SBOM, aucune exception expirée. Une CVE est corrigée quand elle ne reste dans aucune version en service.</p>
+      <p>Cibles proposées : 90 % des CVE à traiter en Immédiat corrigées dans les délais, en 7 jours en moyenne, stock hors délai en baisse chaque mois,
+        100 % des briques en prod avec un SBOM, aucune exception expirée. Une CVE est corrigée quand elle ne reste dans aucune version en service.</p>
       <section className="report-kpis" aria-label="Indicateurs du mois">
         <div><b className={last.immediate_fixed && last.immediate_on_time / last.immediate_fixed >= 0.9 ? "t-pass" : last.immediate_fixed ? "t-fail" : ""}>{onTime(last)}</b>
-          <span>CVE Immédiat corrigées dans les délais ce mois-ci ({last.immediate_on_time} sur {last.immediate_fixed})</span></div>
+          <span>des CVE Immédiat corrigées ce mois-ci l'ont été dans les délais ({last.immediate_on_time} sur {last.immediate_fixed})</span></div>
+        {/* Next to the fixed ones, those still open: « 100 % on time » must not hide a backlog. */}
+        {open && <div><b className={open.overdue.immediate ? "t-fail" : "t-pass"}>{open.by_response.immediate ?? 0}</b>
+          <span>CVE Immédiat encore ouvertes aujourd'hui, dont {open.overdue.immediate ?? 0} hors délai</span></div>}
         <div><b className={last.days.immediate != null && last.days.immediate > 7 ? "t-fail" : ""}>{days(last.days.immediate)}</b><span>délai moyen de correction d'une CVE Immédiat</span></div>
         <div><b className={trend > 0 ? "t-fail" : "t-pass"}>{last.overdue_stock}</b><span>CVE ouvertes hors délai ({trend > 0 ? `+${trend}` : trend} sur un mois)</span></div>
-        <div><b className={i.sbom && i.sbom.bricks && i.sbom.with_sbom < i.sbom.bricks ? "t-fail" : "t-pass"}>{i.sbom?.bricks ? `${Math.round((100 * i.sbom.with_sbom) / i.sbom.bricks)} %` : "—"}</b>
+        <div><b className={i.sbom && i.sbom.bricks && i.sbom.with_sbom < i.sbom.bricks ? "t-fail" : "t-pass"}>{i.sbom?.bricks ? `${Math.round((100 * i.sbom.with_sbom) / i.sbom.bricks)} %` : "—"}</b>
           <span>briques en prod avec un SBOM{i.sbom ? ` (${i.sbom.with_sbom} sur ${i.sbom.bricks})` : " (Dependency-Track non configuré)"}</span></div>
         <div><b className={i.exceptions?.expired ? "t-fail" : ""}>{i.exceptions ? i.exceptions.expired : "—"}</b><span>exceptions expirées, sur {i.exceptions ? i.exceptions.active + i.exceptions.expired : 0} acceptées</span></div>
         {(() => {

@@ -14,7 +14,7 @@ test("unknown is never displayed as a failure", () => {
 
 test("score always shows its coverage", () => {
   render(<Score score={40} coverage={50} />);
-  expect(screen.getByText(/couverture 50 %/)).toBeTruthy();
+  expect(screen.getByText(/couverture 50\s?%/)).toBeTruthy();
 });
 
 test("project paths keep their slashes, segments are encoded", () => {

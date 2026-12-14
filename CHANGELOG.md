@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.14.0-skinless — 2026-12-14
+
+From a review by ten agents (six developer, lead, cyber and manager personas, four interface reviewers).
+
+- Figures that agree: the level-1 foundation, « sous leur niveau cible » and the score bands count the measured projects only (a failed analysis is in « Non mesurés »), so the bands add up to the scope; the API, the list filters and the CSV follow. The Vulnérabilités page and the report name their own denominator (projects whose vulnerabilities GitLab Ultimate or Dependency-Track report). The report shows the « Immédiat » CVEs still open next to the share fixed on time.
+- « Par où commencer » and À faire: without a pipeline, what only CI can prove waits for « Defined build process » (`periskope_core.roadmap`); work that can start now comes first; each step shows the GitLab licence it needs and what it adds to the score.
+- Projects of the same name read apart: instance and group under the name in quick wins, exceptions, the CVE sheet, the trend, the cyber cell and « À surveiller ».
+- Analyse: « Correctifs mutualisés » groups the missing practices by the shared fix that closes them (a shared CI template, group settings, template files, tool hookup); missing practices filter by level and copy as a GitLab checklist.
+- Project vulnerabilities: the update that fixes each CVE (Dependency-Track), the deadline as a date, and how to declare a false positive (GitLab dismissal or the VEX file).
+- A glossary page and help on SSVC, KEV, EPSS, SBOM, VEX, the foundation and coverage; « Profils » is « Profils d'exposition ». The trend gives its change over a month.
+- À arbitrer: expired Dependency-Track exceptions in sight, « Tout sélectionner », confirmation before a grouped action or a withdrawal, « Ouvrir la fiche pour décider ».
+- Interface: real radio buttons (arrow keys), one keyboard focus ring, focus kept in « Corriger dans GitLab », the score chart usable by keyboard, status messages announced, a warning before leaving an unsaved form, a 404 page, narrow no-break space before « % ».
+- Fixes: a branch typed before the list loaded no longer launches on the reference branch; the report no longer breaks without monthly data; the project summary no longer says « 0 pratique » while loading.
+- Project sheet: Activités opens on what is left to do, passing evidences fold into one line, a sticky bar jumps to each dimension; the first step of the plan comes open. Vulnérabilités folds deadlines and sources under one line per response; the heat map lists the weakest first.
+- Security: only an admin changes a project's SonarQube key (read with the service token, it could read another project's results); a registry's token realm must be HTTPS on the registry's own domain; Valkey requires a password (generated Secret, kept across upgrades); a link from an answer opens only http(s); a CSV cell starting with spaces then a formula character is neutralised.
+- Demo: XSS and injection evidences behave as the real checks, quick wins point at projects that carry the CVE, the journal has entries.
+
 ## 1.13.0-skinless — 2026-12-14
 
 Everything in 1.13.0, on the skinless interface.

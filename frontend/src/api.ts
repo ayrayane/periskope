@@ -9,6 +9,9 @@ export class ApiError extends Error {
 
 export const DEMO = import.meta.env.VITE_DEMO === "1";
 
+/** A link from an answer (GitLab's web_url, a fix's docs): http(s) only, never a javascript: URL. */
+export const safeHref = (u: string) => (/^https?:\/\//i.test(u) ? u : undefined);
+
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   // Demo build: a fictitious estate answered in the browser, no server and no sign-in.
   if (DEMO) return (await import("./demo/api")).demoApi<T>(path, init);

@@ -54,7 +54,8 @@ async function open(page: Page, screen: Screen, mode: "light" | "dark") {
 /** Tables: overlap, spill, hidden cells, columns off their title, small targets. Returns what is wrong, in words. */
 function tables(): string[] {
   const out: string[] = [];
-  const vis = (e: Element) => (e as HTMLElement).offsetParent !== null && e.getClientRects().length > 0;
+  // checkVisibility: content folded in a closed <details> is not on screen.
+  const vis = (e: Element) => (e as HTMLElement).offsetParent !== null && e.getClientRects().length > 0 && e.checkVisibility();
   const W = innerWidth;
   if (document.documentElement.scrollWidth > W + 1) out.push(`la page défile horizontalement (${document.documentElement.scrollWidth} > ${W})`);
   const all = [...document.querySelectorAll("table, [role=table]")].filter(vis);

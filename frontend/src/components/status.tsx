@@ -1,6 +1,16 @@
 // Shared visual vocabulary: score with its coverage, and statuses that never show "unknown" as a failure.
 import type { ActivityStatus, CheckStatus, Practices } from "../api";
-import type { CSSProperties } from "react";
+import { useEffect, type CSSProperties } from "react";
+
+/** A form with unsaved changes: the browser asks before the tab is closed or reloaded. */
+export function useUnsaved(dirty: boolean) {
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    addEventListener("beforeunload", warn);
+    return () => removeEventListener("beforeunload", warn);
+  }, [dirty]);
+}
 import { brandIcon } from "../lib/branding";
 
 type IconName = "check" | "cross" | "question" | "dash" | "half";
@@ -92,7 +102,7 @@ export function PracticeCell({ p }: { p: Practices | null }) {
   );
 }
 
-/** Score and coverage always go together: 40/100 at 95 % is not 40/100 at 50 %. */
+/** Score and coverage always go together: 40/100 at 95 % is not 40/100 at 50 %. */
 export function Score({ score, coverage, size = "md" }: { score: number | null; coverage: number | null; size?: "md" | "lg" }) {
   if (score == null) {
     return <span className={`score score-${size} muted`}>{coverage == null ? "Jamais analysé" : "Rien de mesuré"}</span>;
@@ -108,7 +118,7 @@ export function Score({ score, coverage, size = "md" }: { score: number | null; 
           <circle className="value" cx="18" cy="18" r="15.915" strokeDasharray={`${score} ${100 - score}`} />
         </svg>
         <span className="ring-label"><strong>{Math.round(score)}</strong><span className="of">/100</span></span>
-        <span className="coverage" title="Part des activités réellement mesurées">couverture {Math.round(coverage ?? 0)} %</span>
+        <span className="coverage" title="Part des activités réellement mesurées">couverture {Math.round(coverage ?? 0)} %</span>
       </span>
     );
   }
@@ -117,7 +127,7 @@ export function Score({ score, coverage, size = "md" }: { score: number | null; 
       <strong>{Math.round(score)}</strong>
       <span className="of">/100</span>
       <span className="gauge" aria-hidden="true" />
-      <span className="coverage" title="Part des activités réellement mesurées">couverture {Math.round(coverage ?? 0)} %</span>
+      <span className="coverage" title="Part des activités réellement mesurées">couverture {Math.round(coverage ?? 0)} %</span>
     </span>
   );
 }

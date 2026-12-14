@@ -96,7 +96,7 @@ export function ScopeEditor({ where, canEdit }: { where: Where; canEdit: boolean
                 {r.level === "défaut" ? <span className="muted">par défaut</span> : <>
                   {r.inherited ? `héritée (${r.level})` : r.level}{r.author && <span className="muted"> · {r.author}{r.updated_at && `, ${when(r.updated_at)}`}</span>}
                 </>}
-                {canEdit && !r.inherited && r.level === here && <> <button type="button" className="link" aria-label={`Retirer la décision sur ${r.target_id}`} disabled={withdraw.isPending} onClick={() => withdraw.mutate(r)}>retirer</button></>}
+                {canEdit && !r.inherited && r.level === here && <> <button type="button" className="link" aria-label={`Retirer la décision sur ${r.target_id}`} disabled={withdraw.isPending} onClick={() => { if (window.confirm(`Retirer la décision sur ${r.target_id} ? Le réglage hérité s'appliquera de nouveau.`)) withdraw.mutate(r); }}>retirer</button></>}
               </td>
             </tr>
           ))}

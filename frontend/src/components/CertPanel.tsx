@@ -3,6 +3,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FormEvent, useId, useState } from "react";
 import { Link } from "react-router-dom";
+import { Where } from "./GroupNav";
+import { Segmented } from "./TableTools";
 import { api, ApiError, CveContext, CveProject, Decision, DecisionScope, Direction, Response as Resp } from "../api";
 import { cvss, day, decisionLabel, DIRECTIONS, JUSTIFICATION, pct, REASONS, scopeLabel, STATUS, statusOf } from "../cert";
 import Select from "./Select";
@@ -87,7 +89,7 @@ function ProjectRow({ p }: { p: CveProject }) {
   return (
     <tr>
       <td><Link to={`/p/${p.instance}/${p.path}?vue=vulnerabilites`}>{p.path.split("/").at(-1)}</Link>
-        <span className="muted small vuln-title">{p.path}{p.profile ? ` · profil ${p.profile}` : ""}{p.dev_only ? " · dépendance de build ou de test" : ""}</span></td>
+        <Where instance={p.instance} path={p.path} extra={`${p.profile ? ` · profil ${p.profile}` : ""}${p.dev_only ? " · dépendance de build ou de test" : ""}`} /></td>
       <td>{p.base_score != null ? <span className="cert-score">{cvss(p.base_score)} <span aria-hidden="true">→</span><span className="sr-only">devient</span> {cvss(p.env_score)} <SevTag s={p.env_severity} /></span>
         : <SevTag s={p.severity} />}
         {p.env_vector && <span className="muted small vuln-title mono break" title="Vecteur environnemental">{p.env_vector.split("/").filter((m) => /^(CR|IR|AR|M\w+):/.test(m)).join(" ")}</span>}</td>
@@ -135,9 +137,9 @@ export function DecisionsCard({ c }: { c: CveContext }) {
                   <button type="button" className="primary" disabled={act.isPending} onClick={() => act.mutate({ d, what: "accept" })}>Valider</button></>}
                 {c.can_decide && status === "active" && <>
                   <button type="button" className="secondary" disabled={act.isPending} onClick={() => act.mutate({ d, what: "extend" })}>Prolonger de 90 jours</button>
-                  <button type="button" className="secondary" disabled={act.isPending} onClick={() => act.mutate({ d, what: "revoke" })}>Retirer</button></>}
+                  <button type="button" className="secondary" disabled={act.isPending} onClick={() => { if (window.confirm("Retirer cette décision ? La politique automatique s'appliquera de nouveau.")) act.mutate({ d, what: "revoke" }); }}>Retirer</button></>}
                 {!c.can_decide && d.status === "proposed" && d.proposed_by === c.me &&
-                  <button type="button" className="secondary" disabled={act.isPending} onClick={() => act.mutate({ d, what: "revoke" })}>Retirer ma proposition</button>}
+                  <button type="button" className="secondary" disabled={act.isPending} onClick={() => { if (window.confirm("Retirer votre proposition ?")) act.mutate({ d, what: "revoke" }); }}>Retirer ma proposition</button>}
               </div>
             </li>
           ); })}
@@ -225,10 +227,8 @@ export function DecisionForm({ c }: { c: CveContext }) {
           <fieldset>
             <legend>Nouvelle réponse <span className="muted small">la politique dit {LABEL[current]}</span></legend>
             {levels.length === 0 ? <p className="muted small">{direction === "raise" ? "Déjà au niveau le plus urgent." : "Déjà au niveau le plus bas."}</p> : (
-              <div className="status-filter" role="radiogroup" aria-label="Nouvelle réponse">
-                {levels.map((k) => <button key={k} type="button" role="radio" aria-checked={picked === k} disabled={blocked(k)}
-                  title={blocked(k) ? "Sous le plancher" : undefined} onClick={() => setLevel(k)}>{LABEL[k]}</button>)}
-              </div>
+              <Segmented label="Nouvelle réponse" value={picked} onChange={setLevel} disabled={blocked}
+                options={levels.map((k) => [k, LABEL[k], blocked(k) ? "Sous le plancher" : undefined] as const)} />
             )}
             {direction === "lower" && floor && <p className="banner small">Plancher : une CVE exploitée (KEV ou CERT-FR) qui tourne en prod ne descend pas sous Hors cycle.
               Pour l'écarter, choisissez « Non concerné » avec sa justification.</p>}
@@ -237,17 +237,12 @@ export function DecisionForm({ c }: { c: CveContext }) {
         {direction === "source" && (
           <fieldset>
             <legend>Source retenue <span className="muted small">son vecteur devient la base, puis le profil et la politique s'appliquent</span></legend>
-            <div className="status-filter" role="radiogroup" aria-label="Source retenue">
-              {sources.map((x) => <button key={x.source} type="button" role="radio" aria-checked={pickedSource === x.source}
-                onClick={() => setSource(x.source)}>{x.source} · {cvss(x.score)}</button>)}
-            </div>
+            <Segmented label="Source retenue" value={pickedSource} onChange={setSource} options={sources.map((x) => [x.source, `${x.source} · ${cvss(x.score)}`] as const)} />
           </fieldset>
         )}
         <fieldset>
           <legend>Portée</legend>
-          <div className="status-filter" role="radiogroup" aria-label="Portée">
-            {scopes.map(([k, label]) => <button key={k} type="button" role="radio" aria-checked={scope === k} onClick={() => { setScope(k); setTarget(0); }}>{label}</button>)}
-          </div>
+          <Segmented label="Portée" value={scope} onChange={(k) => { setScope(k); setTarget(0); }} options={scopes} />
           {scope !== "org" && (
             <div className="cert-target">
               <Select label={scope === "instance" ? "Instance" : scope === "group" ? "Groupe" : "Projet"} hideLabel value={String(target)}
@@ -280,9 +275,7 @@ export function DecisionForm({ c }: { c: CveContext }) {
         {/* Every decision ends, a confirmation too: the cell looks at it again then. */}
         <fieldset>
           <legend>Valable</legend>
-          <div className="status-filter" role="radiogroup" aria-label="Durée">
-            {[30, 60, 90, 180, 365].map((d) => <button key={d} type="button" role="radio" aria-checked={days === d} onClick={() => setDays(d)}>{d} jours</button>)}
-          </div>
+          <Segmented label="Durée" value={days} onChange={setDays} options={[30, 60, 90, 180, 365].map((d) => [d, `${d} jours`] as const)} />
         </fieldset>
         <div className="cert-lapse">
           <strong className="small">Levée automatiquement si</strong>

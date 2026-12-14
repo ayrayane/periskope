@@ -45,6 +45,13 @@ export function useScopeData() {
   return { instances: instances.data ?? [], groups: groups.data ?? [] };
 }
 
+/** Where a project lives, under its name: two projects of the same name on two instances or in two groups read apart. */
+export function Where({ instance, path, extra }: { instance?: string | null; path?: string | null; extra?: string }) {
+  const { instances } = useScopeData();
+  if (!path) return null;
+  return <span className="muted small vuln-title" title={path}>{instances.find((i) => i.slug === instance)?.name ?? instance} · {path.split("/").slice(0, -1).join("/") || "racine"}{extra}</span>;
+}
+
 export default function GroupNav({ instance, namespace }: { instance?: string; namespace?: string }) {
   const { instances, groups } = useScopeData();
   const scopeUrl = useScopeUrl();

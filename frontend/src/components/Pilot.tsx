@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, download, Env, Heatmap, Instance, Summary, Trend } from "../api";
-import { useScopeUrl } from "./GroupNav";
+import { useScopeUrl, Where } from "./GroupNav";
 import { dimension } from "../labels";
 
 
@@ -46,7 +46,12 @@ export function TrendCard({ instance, namespace, env }: Scope) {
   const line = pts.map((m, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(m.score).toFixed(1)}`).join("");
   return (
     <section className="card trend" aria-labelledby="trend-title">
-      <h2 id="trend-title">Tendance</h2>
+      <h2 id="trend-title">Tendance {pts.length >= 2 && (() => {
+        // The month's change in figures, not only as a slope.
+        const d = Math.round(pts.at(-1)!.score - pts.at(-2)!.score);
+        return <span className="muted small">{Math.round(pts.at(-1)!.score)}/100 · <b className={d > 0 ? "t-pass" : d < 0 ? "t-fail" : ""}>{d > 0 ? `+${d}` : d}</b> sur un mois,
+          {" "}{Math.round(pts.at(-1)!.score - pts[0].score) > 0 ? "+" : ""}{Math.round(pts.at(-1)!.score - pts[0].score)} depuis {MONTH.format(new Date(pts[0].month))}</span>;
+      })()}</h2>
       <p className="card-sub">Score moyen du périmètre, mois par mois, et projets qui ont perdu plus de 5 points en 30 jours</p>
       {pts.length >= 2 ? (
         <svg viewBox={`0 0 ${W} ${H}`} className="trend-chart" role="img"
@@ -65,7 +70,7 @@ export function TrendCard({ instance, namespace, env }: Scope) {
           {t.declining.map((d) => (
             <li key={`${d.instance}/${d.path}`}>
               <Link to={`/p/${d.instance}/${d.path}`}>{d.path.split("/").at(-1)}</Link>
-              <span className="muted small" title={d.path}>{d.path}</span>
+              <Where instance={d.instance} path={d.path} />
               <span className="decl-delta">{Math.round(d.before)} → {Math.round(d.score)} <b>▼ {Math.round(d.before - d.score)}</b>
                 {!d.comparable && <span className="muted small" title="Les deux scores n'ont pas été calculés sur le même catalogue de preuves"> · catalogue changé</span>}</span>
             </li>
@@ -93,7 +98,8 @@ export function HeatmapCard({ instance, namespace, env, instances }: Scope & { i
         <table aria-labelledby="heat-title" className="heat-table">
           <thead><tr><th scope="col">{level}</th>{h.dimensions.map((d) => <th scope="col" key={d} title={d}>{dimension(d)}</th>)}</tr></thead>
           <tbody>
-            {h.rows.map((r) => {
+            {/* Weakest first: the row that needs help is the one read first. */}
+            {[...h.rows].sort((a, b) => mean(a.cells) - mean(b.cells)).map((r) => {
               const to = target(r.key);
               return (
                 <tr key={r.key}>
@@ -114,6 +120,11 @@ export function HeatmapCard({ instance, namespace, env, instances }: Scope & { i
     </section>
   );
 }
+
+const mean = (cells: Record<string, number | null>) => {
+  const v = Object.values(cells).filter((x): x is number => x != null);
+  return v.length ? v.reduce((s, x) => s + x, 0) / v.length : Infinity;
+};
 
 // The list's filters on top of the scope: the CSV holds what the list shows, no more.
 const EXPORT_FILTERS = ["q", "below_target", "failed", "stale", "never", "unmeasured", "foundation_missing", "trend", "vuln_coverage"];

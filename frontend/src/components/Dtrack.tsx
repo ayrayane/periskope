@@ -1,6 +1,7 @@
 // Dependency-Track views: delivered versions (and two side by side), quick wins, exceptions and VEX, a project's bricks.
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
+import { Where } from "./GroupNav";
 import { api, DtBrick, DtCompare, DtException, DtFinding, DtQuickWin, DtTree, DtVersion } from "../api";
 import { Skeleton } from "./status";
 import { Response, SevTag } from "./Vulns";
@@ -189,7 +190,7 @@ export function QuickWins({ qs }: { qs: URLSearchParams }) {
                       title={k.fixed_in ? `corrigée en ${k.fixed_in}` : k.fix === "no_fix" ? "aucun correctif publié" : undefined}>{k.key}</Link> <SevTag s={k.severity} /> </span>)}
                       {keys.length > 5 && <span className="muted">et {keys.length - 5} autre{keys.length > 6 ? "s" : ""}</span>}</span>
                   </td>
-                  <td className="small">{w.projects.slice(0, 3).map((p, i) => <span key={i}>{i > 0 && ", "}{p.path ? <Link to={`/p/${p.instance}/${p.path}?vue=vulnerabilites`} title={p.path}>{p.path.split("/").at(-1)}</Link> : p.brick}</span>)}
+                  <td className="small">{w.projects.slice(0, 3).map((p, i) => <span key={i} className="qw-project">{p.path ? <Link to={`/p/${p.instance}/${p.path}?vue=vulnerabilites`} title={p.path}>{p.path.split("/").at(-1)}</Link> : p.brick}<Where instance={p.instance} path={p.path} /></span>)}
                     {w.projects.length > 3 && <span className="muted"> et {w.projects.length - 3} autre{w.projects.length > 4 ? "s" : ""}</span>}</td>
                 </tr>
               );
@@ -206,7 +207,7 @@ export function Exceptions({ qs }: { qs: URLSearchParams }) {
   if (q.isError) return <p className="error" role="alert">{(q.error as Error).message}</p>;
   if (!q.data) return <Skeleton lines={6} label="Chargement des exceptions…" />;
   const { exceptions, not_concerned } = q.data;
-  const where = (e: DtException) => <>{e.path ? <Link to={`/p/${e.instance}/${e.path}?vue=vulnerabilites`}>{e.brick}</Link> : e.brick}<span className="muted small vuln-title">{e.tree} · {e.version}</span></>;
+  const where = (e: DtException) => <>{e.path ? <Link to={`/p/${e.instance}/${e.path}?vue=vulnerabilites`}>{e.brick}</Link> : e.brick}<span className="muted small vuln-title">{e.tree} · {e.version}</span><Where instance={e.instance} path={e.path} /></>;
   const expired = exceptions.filter((e) => e.expired).length;
   return (
     <div className="vulns-split">

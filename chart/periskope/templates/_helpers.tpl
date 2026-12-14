@@ -19,7 +19,9 @@ securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true
 env:
   - name: PERISKOPE_DATABASE_URL
     valueFrom: { secretKeyRef: { name: periskope-db-app, key: uri } }
-  - { name: PERISKOPE_VALKEY_URL, value: "redis://periskope-valkey:6379" }
+  - name: PERISKOPE_VALKEY_PASSWORD
+    valueFrom: { secretKeyRef: { name: periskope-valkey, key: password } }
+  - { name: PERISKOPE_VALKEY_URL, value: "redis://:$(PERISKOPE_VALKEY_PASSWORD)@periskope-valkey:6379" }
   - { name: PERISKOPE_INSTANCES_FILE, value: /etc/periskope/instances.json }
   - { name: PERISKOPE_SECRETS_DIR, value: /var/run/secrets/periskope }
   - { name: PERISKOPE_TIMEZONE, value: {{ .Values.timezone | quote }} }

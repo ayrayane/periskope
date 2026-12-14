@@ -77,7 +77,7 @@ export function Login({ error, expired }: { error?: Problem | null; expired?: bo
         <img data-slot="brand-logo" src={branding().logoSrc} alt="" width="96" height="96" className="login-logo" />
         <h1 id="login-title">{branding().name}</h1>
         <p className="login-tagline">La maturité DevSecOps de vos projets GitLab, mesurée sur le référentiel OWASP DSOMM.</p>
-        {expired && !shown && <p className="login-note" role="status">Votre session a expiré : reconnectez-vous pour reprendre où vous en étiez.</p>}
+        <div role="status">{expired && !shown && <p className="login-note">Votre session a expiré : reconnectez-vous pour reprendre où vous en étiez.</p>}</div>
         {shown && (
           <div className="login-error" role="alert">
             <p className="login-error-title">{shown.title}</p>

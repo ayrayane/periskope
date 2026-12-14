@@ -1,6 +1,7 @@
 // « Corriger dans GitLab »: a preview first, then the person applies the fix with their own GitLab account. Nothing happens without that click.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, ApiError } from "../api";
+import { useEffect, useRef } from "react";
+import { api, ApiError, safeHref } from "../api";
 
 export interface FixOffer { enabled: boolean; can_fix: boolean; connected: boolean; items: { check: string; kind: "setting" | "mr"; label: string; needs: string | null }[] }
 interface Preview { summary: string; changes?: { what: string; before: string; after: string }[]; files?: { path: string; content: string }[]; note?: string }
@@ -25,24 +26,33 @@ export default function FixIt({ url, instance, check, kind }: { url: string; ins
     onSuccess: () => ["project", "runs", "fixes"].forEach((k) => client.invalidateQueries({ queryKey: [k, url] })),
   });
 
+  // Focus follows the step: into the preview when it opens, back to its button when it is cancelled.
+  const box = useRef<HTMLDivElement>(null);
+  const opened = useRef(false);
+  useEffect(() => {
+    const p = !!preview.data;
+    if (p !== opened.current) box.current?.querySelector<HTMLElement>(p ? ".fixit-preview" : "button")?.focus();
+    opened.current = p;
+  }, [preview.data]);
+
   if (apply.data) {
     return (
       <p className="fixit-done" role="status">{apply.data.done}{" "}
-        {apply.data.url && <a href={apply.data.url} target="_blank" rel="noreferrer">Voir la merge request<span className="sr-only"> (nouvel onglet)</span> ↗</a>}
+        {apply.data.url && <a href={safeHref(apply.data.url)} target="_blank" rel="noreferrer">Voir la merge request<span className="sr-only"> (nouvel onglet)</span> ↗</a>}
         {apply.data.run && <span className="muted small">Nouvelle analyse lancée.</span>}
       </p>
     );
   }
   const p = preview.data;
   return (
-    <div className="fixit">
+    <div className="fixit" ref={box}>
       {!p && (
         <button type="button" className="secondary" onClick={() => preview.mutate()} disabled={preview.isPending}>
           {preview.isPending ? "Préparation…" : kind === "mr" ? "Proposer une merge request" : "Corriger dans GitLab"}
         </button>
       )}
       {p && (
-        <div className="fixit-preview">
+        <div className="fixit-preview" tabIndex={-1}>
           <p><strong>{p.summary}</strong></p>
           {p.changes && (
             <table aria-label="Modifications proposées" className="t-fixed">

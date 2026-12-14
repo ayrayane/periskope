@@ -17,3 +17,11 @@ def test_order_level_then_ready_then_usefulness():
 def test_done_activities_are_left_out():
     acts = {"a": act("a", 1, 1)}
     assert roadmap({"a": {"status": "implemented"}}, {}, 3, activities=acts) == []
+
+
+def test_without_a_pipeline_ci_proofs_wait_for_it():
+    acts = {"Defined build process": act("Defined build process", 1, 1), "Test for stored secrets in code": act("Test for stored secrets in code", 1, 5)}
+    statuses = {n: {"status": "not_implemented"} for n in acts}
+    results = {"gitlab.ci_defined": {"status": "fail"}, "gitlab.secret_detection": {"status": "fail"}}
+    items = roadmap(statuses, results, 3, activities=acts)
+    assert [(i["activity"], i["blocked_by"]) for i in items] == [("Defined build process", []), ("Test for stored secrets in code", ["Defined build process"])]

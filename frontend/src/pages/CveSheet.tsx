@@ -2,7 +2,8 @@
 // version where DT finds it with its analysis, the versions already updated, and when each project opened and closed it.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
-import { api, ApiError, CveSheet as Sheet, DtPlace } from "../api";
+import { Where } from "../components/GroupNav";
+import { api, ApiError, CveSheet as Sheet, DtPlace, safeHref } from "../api";
 import { DecisionForm, DecisionsCard, ProjectsCard, ThreatCard, useCveContext } from "../components/CertPanel";
 import { treeKind } from "../components/Dtrack";
 import { Skeleton } from "../components/status";
@@ -63,7 +64,7 @@ export default function CveSheet() {
                   {q.data.places.map((p, i) => (
                     <tr key={i}>
                       <td>{p.tree}<span className="muted small vuln-title">{treeKind(p.env)}{!p.tree_active || !p.active ? " · ne tourne plus" : ""}</span></td>
-                      <td>{p.path ? <Link to={`/p/${p.instance}/${p.path}?vue=vulnerabilites`}>{p.brick}</Link> : p.brick} {p.version}</td>
+                      <td>{p.path ? <Link to={`/p/${p.instance}/${p.path}?vue=vulnerabilites`}>{p.brick}</Link> : p.brick} {p.version}<Where instance={p.instance} path={p.path} /></td>
                       <td className="small">{p.component_name}@{p.component_version}</td>
                       <td><span className={`badge ${STATUS[p.status][1]}`}>{STATUS[p.status][0]}</span>
                         {p.status === "exception" && p.expires_on && <span className="muted small vuln-title">jusqu'au {day(p.expires_on)}</span>}</td>
@@ -133,7 +134,7 @@ function Issue({ cve, instance, path, open, made, can }: { cve: string; instance
     onSuccess: () => client.invalidateQueries({ queryKey: ["cve-sheet", cve] }),
   });
   const done = made ?? create.data;
-  if (done) return <a href={done.url} target="_blank" rel="noreferrer">#{done.iid}<span className="sr-only"> (nouvel onglet)</span> ↗</a>;
+  if (done) return <a href={safeHref(done.url)} target="_blank" rel="noreferrer">#{done.iid}<span className="sr-only"> (nouvel onglet)</span> ↗</a>;
   if (!open || !can) return <span className="muted">—</span>;
   return (
     <>

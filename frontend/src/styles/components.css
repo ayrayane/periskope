@@ -535,7 +535,7 @@ tbody tr { transition: background var(--transition-duration-fast); }
 .group > h2 .muted { font-weight: var(--font-weight-medium); }
 /* Same column widths in every section of a tab, so the columns line up from one table to the next. */
 table.t-fixed { table-layout: fixed; }
-.t-acts th:nth-child(1) { width: 34%; } .t-acts th:nth-child(2) { width: --spacing(48); } .t-acts th:nth-child(3) { width: --spacing(105); }
+.t-acts th:nth-child(1) { width: 28%; } .t-acts th:nth-child(2) { width: --spacing(48); } .t-acts th:nth-child(3) { width: --spacing(105); }
 .t-checks th:nth-child(1) { width: 36%; } .t-checks th:nth-child(2) { width: --spacing(80); }
 table.t-fixed td { overflow-wrap: anywhere; }
 
@@ -837,8 +837,14 @@ a.button-link { display: inline-flex; align-items: center; min-height: var(--min
 
 /* Activités: each evidence of a practice with its result, its fix one click away. */
 .act-checks { list-style: none; margin: 0; padding: 0; display: grid; gap: --spacing(2); }
-.act-checks li { padding-left: --spacing(12); text-indent: calc(--spacing(12) * -1); }
-.act-checks .fix { text-indent: 0; margin-top: --spacing(2); }
+.act-checks li { display: grid; grid-template-columns: auto 1fr auto; gap: 0 --spacing(3); align-items: baseline; }
+.act-checks .fix { margin: 0; }
+.act-checks .fix[open] { grid-column: 1 / -1; margin-top: --spacing(2); }
+.acts-tools { position: sticky; top: 0; z-index: 5; padding: --spacing(4) 0; background: color-mix(in srgb, var(--color-surface-card) 92%, transparent); backdrop-filter: blur(8px); }
+.dim-jump { display: flex; flex-wrap: wrap; gap: --spacing(2) --spacing(6); margin-left: auto; font-size: var(--text-small); }
+.dim-jump a { color: var(--color-ink-muted); text-decoration: none; }
+.dim-jump a:hover { color: var(--color-ink); text-decoration: underline; }
+.group { scroll-margin-top: --spacing(40); }
 .check-mark { display: inline-grid; place-items: center; width: --spacing(9); height: --spacing(9); margin-right: --spacing(3); border-radius: var(--radius-full); vertical-align: -0.25em; text-indent: 0; }
 .check-mark .icon { width: --spacing(5.5); height: --spacing(5.5); }
 
@@ -848,4 +854,31 @@ a.button-link { display: inline-flex; align-items: center; min-height: var(--min
 /* The scheduler's keys: the check button and its answer side by side, under the table. */
 .sources-actions { display: flex; flex-wrap: wrap; align-items: center; gap: --spacing(4) --spacing(8); margin-top: --spacing(7); }
 .sources-actions p { margin: 0; }
+  .late-line { list-style: none; margin: 0 0 --spacing(4); padding: 0; display: flex; flex-wrap: wrap; gap: --spacing(4) --spacing(10); }
+  .late-line li { display: flex; align-items: center; gap: --spacing(3); }
+  .deadlines-more > summary { cursor: pointer; color: var(--color-ink-muted); font-size: var(--text-small); margin-bottom: --spacing(4); }
+
+  /* One visible focus ring for every control reached by keyboard. */
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible { outline: var(--border-width-thick) solid var(--color-focus); outline-offset: 2px; }
+  button.kpi:focus-visible, a.kpi:focus-visible { outline-color: var(--color-focus); outline-offset: 3px; }
+  /* Native radios dressed as the segmented buttons. */
+  .segmented label { position: relative; display: inline-flex; align-items: center; min-height: --spacing(18); padding: --spacing(3) --spacing(7); border-radius: var(--radius-full); color: var(--color-ink-muted); font: var(--font-weight-semibold) var(--text-small) var(--font-sans); cursor: pointer; }
+  .segmented label:hover { color: var(--color-ink); background: var(--color-surface-inset); }
+  .segmented input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+  .segmented label:has(input:checked) { background: var(--color-primary); color: var(--color-on-primary); }
+  .segmented label:has(input:disabled) { opacity: 0.45; cursor: not-allowed; }
+  .segmented label:has(input:focus-visible) { outline: var(--border-width-thick) solid var(--color-focus); outline-offset: 2px; }
+  .tier { margin-left: --spacing(3); }
+  .due { white-space: nowrap; }
+  .false-positive { margin: --spacing(5) 0 0; }
+  .project-wins { margin-bottom: --spacing(6); }
+  .qw-project { display: block; }
+  .lever-list { list-style: none; margin: 0; padding: 0; display: grid; gap: --spacing(4); }
+  .lever-list > li { padding: --spacing(5) --spacing(6); border: var(--border-width-hair) solid var(--color-line); border-radius: var(--radius-md); }
+  .lever-list summary { cursor: pointer; }
+  .lever-list pre { margin: --spacing(4) 0; padding: --spacing(4); }
+  .glossary { display: grid; gap: --spacing(6); max-width: 70ch; }
+  .glossary dt { font-weight: var(--font-weight-semibold); }
+  .glossary dd { margin: --spacing(1) 0 0; color: var(--color-ink-muted); }
+  td.num, th.num, .report-table td { font-variant-numeric: tabular-nums; }
 }

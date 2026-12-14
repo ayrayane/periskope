@@ -90,6 +90,11 @@ def credentials(dockerconfig: Path) -> dict[str, tuple[str, str]]:
     return out
 
 
+def domain(host: str) -> str:
+    """The registrable part of a host, near enough: its last two labels (registry-1.docker.io and auth.docker.io → docker.io)."""
+    return ".".join(host.lower().rstrip(".").split(".")[-2:])
+
+
 class Registry:
     """The Docker Registry v2 API of one host, with its bearer-token flow (GitLab, Harbor, distribution)."""
 
@@ -113,7 +118,12 @@ class Registry:
         params = dict(re.findall(r'(\w+)="([^"]*)"', challenge))
         if not challenge.lower().startswith("bearer") or "realm" not in params:
             return None
-        r = await self.http.get(params["realm"], params={"service": params.get("service", ""), "scope": f"repository:{repo}:pull"},
+        # The realm comes from the registry's answer: only https, and only on the registry's own domain (auth.docker.io for
+        # docker.io), so a registry named in a deployed image can neither send the scheduler elsewhere nor collect its login.
+        realm = httpx.URL(params["realm"])
+        if realm.scheme != "https" or domain(realm.host) != domain(API_HOSTS.get(self.host, self.host).split(":")[0]):
+            return None
+        r = await self.http.get(realm, params={"service": params.get("service", ""), "scope": f"repository:{repo}:pull"},
                                 auth=self.login if self.login else None)
         if r.status_code != 200:
             return None

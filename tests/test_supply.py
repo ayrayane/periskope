@@ -161,3 +161,22 @@ def test_environment_from_the_annotation_else_the_namespace(monkeypatch):
     assert (at("cms-test"), at("recette-cms"), at("cms-prod"), at("cms-dev"), at("cms-prod", "test")) == ("test", "test", "prod", None, "test")
     monkeypatch.setenv("PERISKOPE_ARGOCD_ENVIRONMENTS", "{}")
     assert at("cms-prod") is None
+
+
+def test_a_registry_cannot_send_its_login_elsewhere():
+    """The token realm comes from the registry's answer: off its own domain, or in plain http, nothing is asked."""
+    from periskope_scheduler import oci
+    asked: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path.startswith("/v2/"):
+            return httpx.Response(401, headers={"WWW-Authenticate": f'Bearer realm="{realm}",service="x"'})
+        asked.append(str(request.url))
+        return httpx.Response(200, json={"token": "t"})
+    for realm in ("https://evil.example/token", "http://registry.test/token", "https://10.0.0.12/admin"):
+        reg = oci.Registry("registry.test", ("u", "p"), transport=httpx.MockTransport(handle))
+        assert asyncio.run(reg.get("team-a/app", "manifests/1")).status_code == 401
+    assert asked == []
+    realm = "https://auth.registry.test/token"
+    asyncio.run(oci.Registry("registry.test", ("u", "p"), transport=httpx.MockTransport(handle)).get("team-a/app", "manifests/1"))
+    assert asked and asked[0].startswith("https://auth.registry.test/token")

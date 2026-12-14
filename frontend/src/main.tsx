@@ -8,6 +8,7 @@ import { Callback, RequireAuth, useUser, userManager } from "./auth";
 import { Brand } from "./components/Brand";
 import { branding } from "./lib/branding";
 import QuickFind from "./components/QuickFind";
+import { Glossary } from "./components/Help";
 import Portfolio from "./pages/Portfolio";
 import Project from "./pages/Project";
 import Run from "./pages/Run";
@@ -76,7 +77,7 @@ function ThemeToggle() {
 function CertNav() {
   const summary = useQuery({ queryKey: ["cert-summary"], queryFn: () => api<{ queue?: number }>("/cert/summary"), refetchInterval: 120_000 });
   const n = summary.data?.queue ?? 0;
-  return <NavLink to="/arbitrer">À arbitrer{n > 0 && <span className="menu-count" aria-label={`${n} sujets`}>{n}</span>}</NavLink>;
+  return <NavLink to="/arbitrer">À arbitrer{n > 0 && <span className="menu-count"><span className="sr-only">, </span>{n}<span className="sr-only"> sujets</span></span>}</NavLink>;
 }
 
 function Shell() {
@@ -113,11 +114,12 @@ function Shell() {
           <Link to="/" aria-current={pathname === "/" || pathname === "/rapport" || pathname.startsWith("/p/") || pathname.startsWith("/r/") ? "page" : undefined}>Tableau de bord</Link>
           <NavLink to="/vulnerabilites">Vulnérabilités</NavLink>
           {/* The cyber cell acts, the auditor (reads_all) reads; admins do both. */}
-          {(me.data?.admin || me.data?.cert || me.data?.reads_all) && <><CertNav /><NavLink to="/admin/profils">Profils</NavLink></>}
+          {(me.data?.admin || me.data?.cert || me.data?.reads_all) && <><CertNav /><NavLink to="/admin/profils">Profils d'exposition</NavLink></>}
           {me.data?.admin && <><NavLink to="/cadrage">Cadrage</NavLink><NavLink to="/admin" end>Administration</NavLink></>}
           {!me.data?.admin && me.data?.reads_all && <NavLink to="/journal">Journal</NavLink>}
         </nav>
         <div className="user">
+          <Link to="/glossaire" className="small">Glossaire</Link>
           <span className="small">{user?.profile.preferred_username}</span>
           <ThemeToggle />
           {import.meta.env.VITE_DEMO === "1" ? <span className="small muted">données fictives</span>
@@ -126,9 +128,9 @@ function Shell() {
       </header>
       <main id="main">
         {/* The pages are open although GitLab rights are still being read: see RequireRights. */}
-        {!!me.data?.pending?.length && !me.data.reads_all && (
-          <p className="banner" role="status">Vos droits GitLab ne sont pas encore lus sur {me.data.pending.join(", ")} : des projets peuvent manquer. Cette page se mettra à jour toute seule.</p>
-        )}
+        <div role="status">{!!me.data?.pending?.length && !me.data.reads_all && (
+          <p className="banner">Vos droits GitLab ne sont pas encore lus sur {me.data.pending.join(", ")} : des projets peuvent manquer. Cette page se mettra à jour toute seule.</p>
+        )}</div>
         <Suspense fallback={<p className="page-status" role="status">Chargement…</p>}>
         <Routes>
           <Route path="/" element={<Portfolio />} />
@@ -142,7 +144,8 @@ function Shell() {
           <Route path="/arbitrer" element={<CertQueue />} />
           <Route path="/admin/profils" element={<Profiles />} />
           <Route path="/journal" element={<Journal />} />
-          <Route path="*" element={<p className="empty">Page introuvable.</p>} />
+          <Route path="/glossaire" element={<Glossary />} />
+          <Route path="*" element={<article><h1 tabIndex={-1}>Page introuvable</h1><p className="empty">Cette adresse ne mène à aucune page. <Link to="/">Revenir au tableau de bord</Link></p></article>} />
         </Routes>
         </Suspense>
       </main>

@@ -3,7 +3,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { FormEvent, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, ApiError, projectUrl } from "../api";
-import { TRIGGER, when } from "../components/status";
+import { TRIGGER, useUnsaved, when } from "../components/status";
 import Select from "../components/Select";
 
 interface Overview {
@@ -249,6 +249,7 @@ function SettingsForm() {
   const client = useQueryClient();
   const settings = useQuery({ queryKey: ["admin-settings"], queryFn: () => api<SettingsBody>("/admin/settings") });
   const [draft, setDraft] = useState<Record<string, string>>({});
+  useUnsaved(Object.keys(draft).length > 0);
   const save = useMutation({
     mutationFn: (body: Record<string, string | number>) => api("/admin/settings", { method: "PUT", body: JSON.stringify(body) }),
     onSuccess: () => { setDraft({}); client.invalidateQueries({ queryKey: ["admin-settings"] }); },
@@ -337,7 +338,7 @@ export function Audit() {
       <h2 id="a-audit">Journal d'audit</h2>
       <Select label="Action" value={action} onChange={setAction} options={[["", "toutes"], ["run", "lancements"], ["scope", "cadrage"],
         ["project", "projets"], ["fix", "corrections dans GitLab"], ["settings", "réglages"], ["instance", "instances"],
-        ["decision", "décisions sur les CVE"], ["profile", "profils d'environnement"]]} />
+        ["decision", "décisions sur les CVE"], ["profile", "profils d'exposition"]]} />
       {log.isError && <p className="error" role="alert">{(log.error as Error).message}</p>}
       {log.data && !rows.length ? <p className="muted">Aucune entrée.</p> : (
         <div className="table-scroll"><table aria-labelledby="a-audit">

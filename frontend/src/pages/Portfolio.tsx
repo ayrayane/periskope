@@ -4,7 +4,7 @@ import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-qu
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, DEMO, DtWork, meQuery, ProjectRow, Summary } from "../api";
+import { api, Check, DEMO, DtWork, meQuery, ProjectRow, Summary } from "../api";
 import GroupNav, { ScopeCrumbs, useScopeData } from "../components/GroupNav";
 import { Help } from "../components/Help";
 import { ENVS, EnvFilter, ExportBar, HeatmapCard, scopeQuery, TrendCard } from "../components/Pilot";
@@ -66,7 +66,7 @@ export default function Portfolio() {
   useEffect(() => {
     const id = setTimeout(() => { if ((params.get("q") ?? "") !== search) set("q", search || null); }, 300);
     return () => clearTimeout(id);
-  });
+  }, [search]);
   const set = (key: string, value: string | null) => {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
@@ -134,8 +134,8 @@ export default function Portfolio() {
         </div>
         {/* Green only when no evaluated project misses its foundation: a green 0 would read as good news. The count to complete is the filter's. */}
         {tile(tabUrl("inventaire", { foundation_missing: "true" }), !s?.measured ? "unknown" : s.foundation_missing === 0 ? "pass" : s.foundation_ok === 0 ? "fail" : "amber",
-          s ? `${s.foundation_ok}` : "—", "Socle niveau 1 en place",
-          s ? `${s.foundation_missing} à compléter` : "")}
+          s ? `${s.foundation_ok}` : "—", "Socle niveau 1 complet",
+          !s ? "" : s.foundation_ok === 0 && s.measured ? `aucun des ${s.measured} projets mesurés : ${s.foundation_missing} à compléter` : `${s.foundation_missing} à compléter sur ${s.measured} mesurés`)}
         {tile(tabUrl("inventaire", { trend: "up" }), "accent", s?.compared ? `${s.improving}` : "—", "En progrès sur 30 jours",
           s?.compared ? `${s.declining} en recul · ${s.compared} comparables` : "historique de moins de 30 jours")}
         {tile(tabUrl("analyse"), "fail", s?.practices ? `${Math.round(s.practices.missing)}` : "—", "Pratiques absentes par projet",
@@ -206,6 +206,7 @@ export default function Portfolio() {
           </ul>
         )}
       </section>
+      <Levers gaps={s.gaps} />
       <Gaps gaps={s.gaps} />
       {s.lowest.length > 0 && <section className="card watch" aria-labelledby="watch-title">
         <h2 id="watch-title">À surveiller</h2>
@@ -213,7 +214,7 @@ export default function Portfolio() {
         {s.lowest.map((p) => (
           <Link key={`${p.instance}/${p.path}`} to={`/p/${p.instance}/${p.path}`} className={`pastel band-${p.score >= 75 ? "high" : p.score >= 50 ? "mid" : "low"}`}>
             <span className="pastel-title">{p.path.split("/").at(-1)}</span>
-            <span className="pastel-path">{p.path}</span>
+            <span className="pastel-path">{instances.find((i) => i.slug === p.instance)?.name ?? p.instance} · {p.path}</span>
             <span className="pastel-foot">
               <span className="chip-date">{when(p.last_success_at)}</span>
               <Score score={p.score} coverage={p.coverage} />
@@ -334,14 +335,33 @@ export default function Portfolio() {
 
 /** Where the projects stand: one stacked bar with every band named and counted, never colour alone. */
 /** Every absent practice of the scope, most widespread first, with its DSOMM family; one family at a time on demand. */
-export function Gaps({ gaps }: { gaps: Summary["gaps"] }) {
+export function Gaps({ gaps: all }: { gaps: Summary["gaps"] }) {
   const [family, setFamily] = useState<string | null>(null);
+  const [level, setLevel] = useState<number | null>(null);
+  const [copied, setCopied] = useState("");
+  const gaps = level ? all.filter((g) => g.level === level) : all;
   const count = (d: string) => gaps.filter((g) => g.dimension === d).length;
   const shown = family ? gaps.filter((g) => g.dimension === family) : gaps;
+  // The scope's plan as a GitLab checklist: pasted into a group issue, the lead hands it out there.
+  const copy = async () => {
+    const md = shown.map((g) => `- [ ] ${practice(g.activity)} (niveau ${g.level}) : ${g.missing} projet${g.missing > 1 ? "s" : ""} sur ${g.measured}`).join("\n");
+    try { await navigator.clipboard.writeText(md); setCopied("Liste copiée : collez-la dans une issue du groupe."); }
+    catch { setCopied("Copie refusée par le navigateur."); }
+  };
   return (
     <section className="card gaps" aria-labelledby="gaps-title">
       <h2 id="gaps-title">Pratiques absentes <span className="muted small">{gaps.length}</span></h2>
       <p className="card-sub">Les pratiques qui manquent dans ce périmètre, les plus répandues d'abord. Pour chacune : combien de projets mesurés ne l'ont pas (absente ou seulement partielle, jusqu'à leur niveau cible). Plus la barre rouge est longue, plus la pratique manque.</p>
+      <div className="todo-tools">
+        <div className="fam-filter" role="group" aria-label="Niveau DSOMM">
+          <button type="button" aria-pressed={!level} onClick={() => setLevel(null)}>Tous niveaux <span className="sf-count">{all.length}</span></button>
+          {[...new Set(all.map((g) => g.level))].sort().map((l) => (
+            <button key={l} type="button" aria-pressed={level === l} onClick={() => setLevel(level === l ? null : l)}>Niveau {l} <span className="sf-count">{all.filter((g) => g.level === l).length}</span></button>
+          ))}
+        </div>
+        {shown.length > 0 && <button type="button" className="secondary" onClick={copy}>Copier en liste de tâches</button>}
+        <span className="muted small" role="status">{copied}</span>
+      </div>
       {gaps.length === 0 ? <p className="muted">Aucune pratique manquante.</p> : (
         <>
           <div className="fam-filter" role="group" aria-label="Famille DSOMM">
@@ -361,8 +381,8 @@ export function Gaps({ gaps }: { gaps: Summary["gaps"] }) {
                   <span className="gap-body">
                     <span className="gap-name" title={g.activity}>{practice(g.activity)}</span>
                     <span className="gap-meta"><span className="gap-level" title={`Niveau DSOMM ${g.level}`}>N{g.level}</span>{dimension(g.dimension)}</span>
-                    <span className="gap-bar" role="img" aria-label={`Manque dans ${pct} % des projets mesurés`}><span style={{ width: `${pct}%` }} /></span>
-                    <span className="muted small">Manque dans {pct} % des projets</span>
+                    <span className="gap-bar" role="img" aria-label={`Manque dans ${pct} % des projets mesurés`}><span style={{ width: `${pct}%` }} /></span>
+                    <span className="muted small">Manque dans {pct} % des projets</span>
                   </span>
                   <span className="gap-pct">
                     <span>{g.missing}<small> / {g.measured}</small></span>
@@ -378,12 +398,52 @@ export function Gaps({ gaps }: { gaps: Summary["gaps"] }) {
   );
 }
 
+// The lever that closes a practice on many projects at once, from where its evidence is read.
+const LEVERS: [string, string, string[], string][] = [
+  ["ci", "Un template CI partagé", ["CI fusionnée", "Artefacts", "API pipelines", "API jobs", "Rapport vuln."],
+    "Un projet de templates dans le groupe, inclus par chaque .gitlab-ci.yml : une seule merge request par projet, et les évolutions suivent d'elles-mêmes."],
+  ["group", "Les réglages hérités du groupe", ["API branches", "API approvals", "API MR", "API projet", "API variables", "API tokens", "API membres", "API commits"],
+    "Branches protégées, approbations et règles de merge request se règlent une fois dans le groupe (Paramètres › Dépôt et Merge requests) et s'appliquent à tous ses projets."],
+  ["files", "Des fichiers types à copier", ["Dépôt", "Dépôt du groupe"],
+    "SECURITY.md, CODEOWNERS, fichiers de verrouillage : un modèle dans le groupe, copié par une merge request dans chaque projet."],
+  ["tools", "Le raccordement aux outils de la plateforme", ["SonarQube", "Dependency-Track", "Argo CD", "Argo CD et registre", "Harbor et Nexus", "Registre des vuln.", "API MR + SonarQube"],
+    "Projet déclaré dans SonarQube, SBOM envoyé à Dependency-Track, déploiement par Argo CD : une fois raccordé, la preuve remonte seule."],
+];
+const SHARED_CI = "include:\n  - project: <groupe>/ci-templates\n    ref: main\n    file: securite.gitlab-ci.yml\n";
+
+/** Practices grouped by the shared fix that closes them across projects: what a migration lead hands out first. */
+function Levers({ gaps }: { gaps: Summary["gaps"] }) {
+  const checks = useQuery({ queryKey: ["checks"], queryFn: () => api<Check[]>("/checks"), staleTime: Infinity }).data;
+  if (!checks || !gaps.length) return null;
+  const source = Object.fromEntries(checks.map((c) => [c.activity, c.source]));
+  const groups = LEVERS.map(([key, label, sources, how]) => ({ key, label, how, gaps: gaps.filter((g) => sources.includes(source[g.activity])) })).filter((l) => l.gaps.length);
+  return (
+    <section className="card levers" aria-labelledby="levers-title">
+      <h2 id="levers-title">Correctifs mutualisés</h2>
+      <p className="card-sub">Les pratiques absentes regroupées par le correctif qui les règle sur tous les projets à la fois. Le nombre de projets est celui de la pratique la plus répandue du groupe.</p>
+      <ul className="lever-list">
+        {groups.map((l) => (
+          <li key={l.key}>
+            <details>
+              <summary><strong>{l.label}</strong> <span className="muted small">règle {l.gaps.length} pratique{l.gaps.length > 1 ? "s" : ""}, jusqu'à {Math.max(...l.gaps.map((g) => g.missing))} projets concernés</span></summary>
+              <p className="small">{l.how}</p>
+              {l.key === "ci" && <pre className="snippet"><code>{SHARED_CI}</code></pre>}
+              <ul className="plain small">{l.gaps.map((g) => <li key={g.activity}>{practice(g.activity)} <span className="muted">· N{g.level} · {g.missing} projet{g.missing > 1 ? "s" : ""} sans</span></li>)}</ul>
+            </details>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function Distribution({ s }: { s: Summary }) {
   const bands = [
     { key: "high", label: "75 et plus", n: s.high },
     { key: "mid", label: "50 à 74", n: s.mid },
     { key: "low", label: "Moins de 50", n: s.low },
-    { key: "none", label: "Jamais analysés", n: s.never },
+    // Never analysed or last analysis failed: with the three bands, every project of the scope is counted once.
+    { key: "none", label: "Non mesurés", n: s.unmeasured },
   ];
   return (
     <figure className="card distribution">
@@ -394,7 +454,7 @@ function Distribution({ s }: { s: Summary }) {
       <ul className="bands">
         {bands.map((b) => (
           <li key={b.key}><span className={`swatch seg-${b.key}`} aria-hidden="true" /><span>{b.label}</span><strong>{b.n}</strong>
-            <span className="muted small">{s.total ? Math.round((100 * b.n) / s.total) : 0} %</span></li>
+            <span className="muted small">{s.total ? Math.round((100 * b.n) / s.total) : 0} %</span></li>
         ))}
       </ul>
     </figure>
