@@ -314,7 +314,15 @@ button.primary:hover:not(:disabled) { background: var(--color-accent-hover); }
 .t-pass { color: var(--color-success-ink); } .t-amber { color: var(--color-warning-ink); } .t-fail { color: var(--color-danger-ink); }
 
 /* Look v3: pastel dashboard (reference "Dashboard V15"): soft gradient page, floating pill nav, white 24 px cards, pastel tiles, ink accents. */
-.top { position: static; background: transparent; border: 0; box-shadow: none; padding: --spacing(9) --spacing(14) 0; display: grid; grid-template-columns: 1fr auto 1fr; }
+.top { position: static; background: transparent; border: 0; box-shadow: none; padding: --spacing(9) --spacing(14) 0; display: grid; grid-template-columns: auto 1fr auto; grid-template-areas: "brand nav user" "find find find"; column-gap: --spacing(8); row-gap: --spacing(5); }
+/* The menu stays on top; the search, beside it, overlapped it once the admin tabs were there: it gets the row below. */
+.top .top-start { display: contents; }
+.top .brand { grid-area: brand; }
+.top .pill-nav { grid-area: nav; justify-self: center; }
+.top .user { grid-area: user; }
+.top .quickfind { grid-area: find; justify-self: start; width: 20rem; }
+@media (max-width: 1599px) { .top { grid-template-areas: "brand nav nav" "find . user"; } .top .pill-nav { justify-self: start; } }
+@media (max-width: 1099px) { .top { grid-template-areas: "brand . user" "nav nav nav" "find find find"; } }
 /* The badge itself, at a size that reads as a brand (its source is 256 px, sharp at 2x): no frame, it has its own. */
 .brand img { width: --spacing(22); height: --spacing(22); object-fit: contain; flex-shrink: 0; }
 .brand { margin-right: 0; }

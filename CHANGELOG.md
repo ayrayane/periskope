@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.14.1-skinless — 2026-12-15
+
+- Header: the quick search no longer overlaps the menu. The menu (Tableau de bord, Vulnérabilités…) stays on top; the search gets the row below. When an admin's menu leaves no room beside it, the account block moves down next to the search; under 1100 px the menu takes its own row.
+
 ## 1.14.0-skinless — 2026-12-14
 
 From a review by ten agents (six developer, lead, cyber and manager personas, four interface reviewers).
