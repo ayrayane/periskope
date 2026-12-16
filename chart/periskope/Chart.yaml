@@ -2,5 +2,5 @@ apiVersion: v2
 name: periskope
 description: Periskope — DSOMM evidence for GitLab projects
 type: application
-version: 1.14.1-skinless
-appVersion: "1.14.1-skinless"
+version: 1.14.2-skinless
+appVersion: "1.14.2-skinless"

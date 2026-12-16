@@ -313,25 +313,43 @@ button.primary:hover:not(:disabled) { background: var(--color-accent-hover); }
 .next-what { font-weight: var(--font-weight-strong); }
 .t-pass { color: var(--color-success-ink); } .t-amber { color: var(--color-warning-ink); } .t-fail { color: var(--color-danger-ink); }
 
+/* The scrollbar's room is kept: a page short while it loads no longer slides sideways when the bar comes back. */
+html { overflow-y: auto; scrollbar-gutter: stable; }
+
 /* Look v3: pastel dashboard (reference "Dashboard V15"): soft gradient page, floating pill nav, white 24 px cards, pastel tiles, ink accents. */
-.top { position: static; background: transparent; border: 0; box-shadow: none; padding: --spacing(9) --spacing(14) 0; display: grid; grid-template-columns: auto 1fr auto; grid-template-areas: "brand nav user" "find find find"; column-gap: --spacing(8); row-gap: --spacing(5); }
-/* The menu stays on top; the search, beside it, overlapped it once the admin tabs were there: it gets the row below. */
+.top { position: static; background: transparent; border: 0; box-shadow: none; padding: --spacing(9) --spacing(14) 0; display: grid; grid-template-columns: auto auto 1fr auto; grid-template-areas: "brand find nav user"; align-items: center; column-gap: --spacing(8); row-gap: --spacing(5); }
+/* One row: brand, search, the menu centred in what is left, the account icons. When the menu does not fit (main.tsx measures it), it takes the row below and the search stays beside the brand. */
 .top .top-start { display: contents; }
 .top .brand { grid-area: brand; }
 .top .pill-nav { grid-area: nav; justify-self: center; }
 .top .user { grid-area: user; }
-.top .quickfind { grid-area: find; justify-self: start; width: 20rem; }
-@media (max-width: 1599px) { .top { grid-template-areas: "brand nav nav" "find . user"; } .top .pill-nav { justify-self: start; } }
-@media (max-width: 1099px) { .top { grid-template-areas: "brand . user" "nav nav nav" "find find find"; } }
+.top .quickfind { grid-area: find; width: 12rem; }
+.top[data-rows="2"] { grid-template-columns: auto auto 1fr; grid-template-areas: "brand find user" "nav nav nav"; } .top[data-rows="2"] .pill-nav { justify-self: start; }
 /* The badge itself, at a size that reads as a brand (its source is 256 px, sharp at 2x): no frame, it has its own. */
 .brand img { width: --spacing(22); height: --spacing(22); object-fit: contain; flex-shrink: 0; }
 .brand { margin-right: 0; }
 .pill-nav { display: flex; gap: --spacing(2); padding: --spacing(2.5); border-radius: var(--radius-full); background: var(--color-surface-card); box-shadow: var(--shadow-bar); }
-.top .pill-nav a { padding: --spacing(4) --spacing(9); border-radius: var(--radius-full); color: var(--color-ink-muted); font-weight: var(--font-weight-semibold); font-size: var(--text-small); box-shadow: none; background: none; }
+.top .pill-nav a { white-space: nowrap; padding: --spacing(4) --spacing(7); border-radius: var(--radius-full); color: var(--color-ink-muted); font-weight: var(--font-weight-semibold); font-size: var(--text-small); box-shadow: none; background: none; }
 .top .pill-nav a:hover { color: var(--color-ink); background: var(--color-surface-inset); }
 .top .pill-nav a[aria-current="page"] { background: var(--color-primary); color: var(--color-on-primary); box-shadow: none; }
-.user { justify-self: end; display: flex; white-space: nowrap; align-items: center; gap: --spacing(6); padding: --spacing(3) --spacing(4) --spacing(3) --spacing(8); border-radius: var(--radius-full); background: var(--color-surface-card); box-shadow: var(--shadow-bar); }
+.user { justify-self: end; display: flex; white-space: nowrap; align-items: center; gap: --spacing(4); padding: --spacing(3) --spacing(4); border-radius: var(--radius-full); background: var(--color-surface-card); box-shadow: var(--shadow-bar); }
 .user .link { color: var(--color-ink-muted); }
+.top .user .icon-btn { display: inline-grid; place-items: center; width: --spacing(18); height: --spacing(18); padding: 0; border: 0; border-radius: var(--radius-full); background: none; color: var(--color-ink-muted); font-weight: var(--font-weight-bold); cursor: pointer; }
+.top .user .icon-btn:hover { color: var(--color-ink); background: var(--color-surface-inset); }
+/* The account: initials in the active pill's colors, a lavender ring; its card opens under it, flush right. */
+.account { position: relative; }
+.avatar { display: inline-grid; place-items: center; flex: none; width: --spacing(17); height: --spacing(17); padding: 0; border: 0; border-radius: var(--radius-full); background: var(--color-primary); color: var(--color-on-primary); font: inherit; font-size: var(--text-caption); font-weight: var(--font-weight-bold); letter-spacing: 0.03em; box-shadow: 0 0 0 2px var(--color-surface-card), 0 0 0 4px var(--color-chart); }
+button.avatar { margin: 0 --spacing(1); cursor: pointer; transition: box-shadow 0.15s; }
+button.avatar:hover, button.avatar[aria-expanded="true"] { box-shadow: 0 0 0 2px var(--color-surface-card), 0 0 0 4px var(--color-accent); }
+.account-card { position: absolute; right: --spacing(-4); top: calc(100% + --spacing(7)); z-index: 50; min-width: 250px; padding: --spacing(4); border: var(--border-width-hair) solid var(--color-line); border-radius: var(--radius-xl); background: var(--color-surface-card); box-shadow: var(--shadow-menu); white-space: normal; animation: account-in 0.14s ease-out; }
+@keyframes account-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@media (prefers-reduced-motion: reduce) { .account-card { animation: none; } }
+.account-who { display: flex; gap: --spacing(6); align-items: center; margin: 0; padding: --spacing(4) --spacing(4) --spacing(6); border-bottom: var(--border-width-hair) solid var(--color-line); }
+.account-who > span:last-child { display: grid; line-height: 1.35; }
+.account-who .muted { font-size: var(--text-caption); }
+.account-out { display: flex; align-items: center; gap: --spacing(5); width: 100%; margin-top: --spacing(3); padding: --spacing(5); border: 0; border-radius: var(--radius-md); background: none; color: var(--color-danger-ink); font: inherit; font-weight: var(--font-weight-semibold); text-align: left; cursor: pointer; }
+.account-out:hover:not(:disabled) { background: var(--color-danger-soft); }
+.account-out:disabled { color: var(--color-ink-muted); cursor: not-allowed; }
 /* The theme switch: a day sky with a sun, a night sky with a moon and stars; the knob slides with a little overshoot. */
 .theme-switch { position: relative; flex-shrink: 0; width: --spacing(28); height: --spacing(15); padding: 0; border: 0; border-radius: var(--radius-full); cursor: pointer; overflow: hidden;
   background: linear-gradient(135deg, var(--color-sky-day-1) 0%, var(--color-sky-day-2) 55%, var(--color-sky-day-3) 100%); box-shadow: var(--inset-shadow-switch); transition: background var(--transition-duration-sky) ease; }

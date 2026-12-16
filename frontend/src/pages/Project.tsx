@@ -88,7 +88,8 @@ export default function Project() {
     const e = project.error as ApiError;
     return <p className="error" role="alert">{e.status === 404 ? "Ce projet n'existe pas ou n'est pas dans votre périmètre." : e.message}</p>;
   }
-  if (!project.data) return <Skeleton lines={6} label="Chargement du projet…" />;
+  // The side menu is there while the project loads: the page does not slide right when it arrives.
+  if (!project.data) return <div className="with-nav"><GroupNav /><div className="dash-main"><Skeleton lines={6} label="Chargement du projet…" /></div></div>;
   const p = project.data;
   const gitlab = scope.instances.find((i) => i.slug === p.instance);
   // The score in words: what is counted up to the target level, what is in place, what could not be checked.
@@ -563,6 +564,7 @@ function NextSteps({ project, url, activities, checks, onAll }: { project: P; ur
           {unknown > 0 && <> {unknown} pratique{unknown > 1 ? "s n'ont" : " n'a"} pas pu être vérifiée{unknown > 1 ? "s" : ""} <Help term="couverture" label="la couverture" />.</>}
         </p>}
       </div>
+      {items.isLoading && <Skeleton lines={16} label="Chargement du plan…" />}
       {items.isError && <p className="error" role="alert">{(items.error as Error).message}</p>}
       {items.data && (next.length === 0 ? <p className="t-pass"><strong>Niveau cible atteint : rien à faire.</strong></p> : (
         <ol className="next-steps">

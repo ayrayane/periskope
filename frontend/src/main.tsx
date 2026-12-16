@@ -1,6 +1,6 @@
 import "./branding";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { lazy, StrictMode, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, StrictMode, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, MemoryRouter, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { api, ApiError, meQuery } from "./api";
@@ -73,6 +73,46 @@ function ThemeToggle() {
   );
 }
 
+/** The account in one round button: a click shows who is signed in and the way out. */
+function AccountMenu({ name }: { name: string }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const out = useRef<HTMLButtonElement>(null);
+  const { pathname } = useLocation();
+  const demo = import.meta.env.VITE_DEMO === "1";
+  const initials = name.split(/[\s._-]+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
+  useEffect(() => setOpen(false), [pathname]);
+  useEffect(() => {
+    if (!open) return;
+    out.current?.focus();
+    const away = (e: Event) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); box.current?.querySelector("button")?.focus(); } };
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("focusin", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("focusin", away); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  return (
+    <div className="account" ref={box}>
+      <button type="button" className="avatar" aria-expanded={open} aria-controls="account-card" onClick={() => setOpen(!open)}
+        aria-label={`Compte : ${name}`} title={name}>{initials}</button>
+      {open && <div id="account-card" className="account-card">
+        <p className="account-who">
+          <span className="avatar" aria-hidden="true">{initials}</span>
+          <span><strong>{name}</strong><span className="muted">{demo ? "Démo · données fictives" : "Connecté"}</span></span>
+        </p>
+        <button type="button" ref={out} className="account-out" disabled={demo} title={demo ? "Pas de session dans la démo" : undefined}
+          onClick={() => userManager().then((m) => m.signoutRedirect())}>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><path d="m16 17 5-5-5-5" /><path d="M21 12H9" />
+          </svg>
+          Se déconnecter
+        </button>
+      </div>}
+    </div>
+  );
+}
+
 /** The cyber cell's queue in the menu, with how many subjects wait: new exploitations, proposals, lifted or ending decisions, contested scores. */
 function CertNav() {
   const summary = useQuery({ queryKey: ["cert-summary"], queryFn: () => api<{ queue?: number }>("/cert/summary"), refetchInterval: 120_000 });
@@ -84,6 +124,23 @@ function Shell() {
   const user = useUser();
   const me = useQuery(meQuery);
   const { pathname } = useLocation();
+  // The menu shares the top row while it fits, measured: an admin's longer menu goes below sooner than a reader's.
+  const top = useRef<HTMLElement>(null);
+  const [rows, setRows] = useState(1);
+  useLayoutEffect(() => {
+    const h = top.current;
+    if (!h || typeof ResizeObserver === "undefined") return;
+    const fit = () => {
+      const w = (s: string) => h.querySelector(s)?.getBoundingClientRect().width ?? 0;
+      const cs = getComputedStyle(h);
+      const room = h.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 3 * parseFloat(cs.columnGap);
+      setRows(w(".brand") + w(".quickfind") + (h.querySelector(".pill-nav")?.scrollWidth ?? 0) + w(".user") > room ? 2 : 1);
+    };
+    const seen = new ResizeObserver(fit);
+    seen.observe(h);
+    h.querySelectorAll(".pill-nav, .user").forEach((e) => seen.observe(e));
+    return () => seen.disconnect();
+  }, []);
   // After a navigation, focus and the tab title follow the new page's heading, for keyboard and screen-reader users.
   const firstPage = useRef(true);
   const titled = useRef<{ h1: Element | null; text: string | null }>({ h1: null, text: null });
@@ -105,7 +162,7 @@ function Shell() {
   return (
     <>
       <a className="skip" href="#main">Aller au contenu</a>
-      <header className="top">
+      <header className="top" ref={top} data-rows={rows}>
         <div className="top-start">
           <Link to="/" className="brand"><Brand /></Link>
           <QuickFind />
@@ -118,12 +175,11 @@ function Shell() {
           {me.data?.admin && <><NavLink to="/cadrage">Cadrage</NavLink><NavLink to="/admin" end>Administration</NavLink></>}
           {!me.data?.admin && me.data?.reads_all && <NavLink to="/journal">Journal</NavLink>}
         </nav>
+        {/* Icons with their name in a tooltip: the whole header holds on one row, even with an admin's menu. */}
         <div className="user">
-          <Link to="/glossaire" className="small">Glossaire</Link>
-          <span className="small">{user?.profile.preferred_username}</span>
+          <Link to="/glossaire" className="icon-btn" aria-label="Glossaire" title="Glossaire">?</Link>
           <ThemeToggle />
-          {import.meta.env.VITE_DEMO === "1" ? <span className="small muted">données fictives</span>
-            : <button type="button" className="link" onClick={() => userManager().then((m) => m.signoutRedirect())}>Se déconnecter</button>}
+          <AccountMenu name={user?.profile.name ?? user?.profile.preferred_username ?? ""} />
         </div>
       </header>
       <main id="main">

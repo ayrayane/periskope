@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.14.2-skinless — 2026-12-16
+
+- Header on one row: brand, search, the menu and the account; the page measures whether the menu fits and only then moves it below (an admin's longer menu moves sooner, from about 1400 px).
+- Account menu: a round avatar with the initials opens a card with the name and « Se déconnecter »; Échap, a click away or a page change close it. The glossary and the theme switch stay as icons beside it.
+- No more sideways jumps between pages: the scrollbar's room is kept, the project's side menu shows while the project loads, the plan keeps its place while it loads.
+
 ## 1.14.1-skinless — 2026-12-15
 
 - Header: the quick search no longer overlaps the menu. The menu (Tableau de bord, Vulnérabilités…) stays on top; the search gets the row below. When an admin's menu leaves no room beside it, the account block moves down next to the search; under 1100 px the menu takes its own row.
