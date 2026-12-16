@@ -16,6 +16,9 @@ def sources(tmp_path, monkeypatch):
     (tmp_path / "periskope-registries").mkdir()
     (tmp_path / "periskope-registries" / ".dockerconfigjson").write_text(json.dumps({"auths": {"harbor.test": {"auth": LOGIN}}}))
     monkeypatch.setenv("PERISKOPE_SECRETS_DIR", str(tmp_path))
+    (tmp_path / "instances.json").write_text('[{"slug": "gl", "name": "GitLab", "url": "https://gitlab.test"}]')
+    monkeypatch.setenv("PERISKOPE_INSTANCES_FILE", str(tmp_path / "instances.json"))
+    monkeypatch.setenv("PERISKOPE_DT_INSTANCE", "gl")
     monkeypatch.setenv("PERISKOPE_DT_URL", "https://dt.test")
     monkeypatch.setenv("PERISKOPE_ARGOCD_URL", "https://argo.test")
     monkeypatch.setenv("PERISKOPE_HARBOR_HOSTS", "harbor.test,other.test")
@@ -54,8 +57,30 @@ async def test_a_signed_out_session_a_missing_key_and_a_source_down(sources):
     assert found["dependency-track:dt.test"] == "missing" and found["argocd:argo.test"] == "refused" and found["harbor:harbor.test"] == "unknown"
 
 
+async def test_each_workspace_with_its_own_dependency_track_harbor_and_nexus(sources):
+    """A second workspace names its own services; the first keeps the global ones."""
+    (sources / "dtrack-gl-2").mkdir()
+    (sources / "dtrack-gl-2" / "apiKey").write_text("dt-key-2")
+    (sources / "instances.json").write_text(json.dumps([
+        {"slug": "gl", "name": "GitLab", "url": "https://gitlab.test"},
+        {"slug": "gl-2", "name": "GitLab 2", "url": "https://gitlab-2.test", "dt_url": "https://dt-2.test/", "harbor_hosts": ["harbor-2.test"],
+         "nexus_url": "https://nexus-2.test", "nexus_repositories": ["releases"]}]))
+    seen = []
+
+    def answer(r: httpx.Request) -> httpx.Response:
+        seen.append((r.url.host, r.headers.get("X-Api-Key")))
+        return httpx.Response(200, json={"loggedIn": True} if r.url.host == "argo.test" else [])
+
+    found = {(x["source"], x["host"]) for x in await tokens.check(httpx.MockTransport(answer))}
+    assert {("dependency-track", "dt.test"), ("dependency-track", "dt-2.test"), ("harbor", "harbor-2.test"), ("nexus", "nexus-2.test"),
+            ("harbor", "harbor.test"), ("nexus", "nexus.test")} <= found
+    assert ("dt-2.test", "dt-key-2") in seen and ("dt.test", "dt-key") in seen
+
+
 async def test_nothing_configured_nothing_listed(monkeypatch, tmp_path):
     for k in ("DT_URL", "ARGOCD_URL", "HARBOR_HOSTS", "NEXUS_URL"):
         monkeypatch.setenv(f"PERISKOPE_{k}", "")
     monkeypatch.setenv("PERISKOPE_SECRETS_DIR", str(tmp_path))
+    (tmp_path / "instances.json").write_text('[{"slug": "gl", "name": "GitLab", "url": "https://gitlab.test"}]')
+    monkeypatch.setenv("PERISKOPE_INSTANCES_FILE", str(tmp_path / "instances.json"))
     assert await tokens.check() == []

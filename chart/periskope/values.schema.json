@@ -92,6 +92,25 @@
           "sonarTokenSecret": {
             "type": "string"
           },
+          "dtUrl": {
+            "type": "string",
+            "pattern": "^https?://"
+          },
+          "dtApiKeySecret": {
+            "type": "string"
+          },
+          "harborHosts": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "nexusUrl": {
+            "type": "string",
+            "pattern": "^https?://"
+          },
+          "nexusRepositories": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
           "sonarKey": {
             "type": "string",
             "enum": ["path", "name"]
@@ -139,6 +158,15 @@
               "admin"
             ]
           }
+        }
+      }
+    },
+    "tenant": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
         }
       }
     },

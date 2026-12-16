@@ -7,6 +7,8 @@ from pathlib import Path
 import asyncpg
 import pytest
 
+# The workspace registry the chart mounts; a test that needs other workspaces writes its own.
+os.environ.setdefault("PERISKOPE_INSTANCES_FILE", str(Path(__file__).with_name("instances.json")))
 ADMIN_URL = os.environ.get("PERISKOPE_TEST_DATABASE_URL", "postgresql://periskope:dev@localhost:55432/periskope")
 ROOT = Path(__file__).parent.parent
 

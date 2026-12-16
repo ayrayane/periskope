@@ -33,7 +33,7 @@ function decisionRow(kind: Kind, d: Decision): Row {
     d.protection && `protection : ${d.protection}`, d.comment && `« ${d.comment} »`].filter(Boolean).join(" — ")
     : kind === "lapsed" ? `${STATUS[statusOf(d)][0]} le ${day(d.closed_at ?? d.expires_at)} : ${d.closed_reason ?? "durée écoulée"}` : `Expire le ${day(d.expires_at)}`;
   // A lifted decision no longer holds: the response it set is not the one in force, the sheet tells the current one.
-  return { id: `${kind}:${d.id}`, kind, key: d.key, what, reason, projects: d.scope === "org" ? "toute l'organisation" : d.path ?? d.instance ?? "",
+  return { id: `${kind}:${d.id}`, kind, key: d.key, what, reason, projects: d.scope === "org" ? "tout le tenant" : d.path ?? d.instance ?? "",
     response: kind === "lapsed" ? null : d.response, decision: d };
 }
 

@@ -183,7 +183,9 @@ async def me_(me: Me) -> dict:
             # Instances whose GitLab rights are still being read: the interface waits and asks again.
             "pending": sorted(me.pending),
             # Where each CVE links: the organisation's Vulnerability-Lookup, else the NVD.
-            "lookup_url": env("LOOKUP_URL", "").rstrip("/") or None}
+            "lookup_url": env("LOOKUP_URL", "").rstrip("/") or None,
+            # The tenant's name (chart tenant.name), at the head of the workspaces.
+            "tenant": env("TENANT_NAME", "") or None}
 
 
 @api.get("/instances")
@@ -900,7 +902,7 @@ async def scope_target(me: Viewer, instance: str | None, project: str | None) ->
             raise HTTPException(403, "dérogation réservée aux mainteneurs du projet")
         return p["id"]
     if not me.admin:
-        raise HTTPException(403, "le cadrage de l'organisation ou d'une instance est réservé aux admins")
+        raise HTTPException(403, "le cadrage du tenant ou d'un workspace est réservé aux admins")
     if instance and not await state["db"].fetchval("SELECT 1 FROM gitlab_instances WHERE slug = $1", instance):
         raise HTTPException(404, "instance inconnue")
     return None

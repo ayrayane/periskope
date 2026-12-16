@@ -2,7 +2,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, Group, Instance } from "../api";
+import { api, Group, Instance, meQuery, tenantLabel } from "../api";
 
 type Node = { path: string; name: string; projects: number; measured: number; sum: number; children: Map<string, Node> };
 
@@ -53,6 +53,7 @@ export function Where({ instance, path, extra }: { instance?: string | null; pat
 }
 
 export default function GroupNav({ instance, namespace }: { instance?: string; namespace?: string }) {
+  const me = useQuery(meQuery);
   const { instances, groups } = useScopeData();
   const scopeUrl = useScopeUrl();
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -89,9 +90,9 @@ export default function GroupNav({ instance, namespace }: { instance?: string; n
   );
 
   return (
-    <nav className="group-nav" aria-label="Instances et groupes GitLab">
+    <nav className="group-nav" aria-label="Workspaces et groupes GitLab">
       <Link to={scopeUrl()} className={`nav-all${!instance ? " current" : ""}`} aria-current={!instance ? "page" : undefined}>
-        Toutes les instances <span className="nav-count">{total}</span>
+        {tenantLabel(me.data)} <span className="nav-count">{total}</span>
       </Link>
       {visible.map((i) => {
         const tree = buildTree(groups, i.slug);

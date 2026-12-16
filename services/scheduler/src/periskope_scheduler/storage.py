@@ -9,7 +9,8 @@ from urllib.parse import quote
 import asyncpg
 import httpx
 import structlog
-from periskope_core.settings import env, secret
+from periskope_core.settings import harbor_hosts as harbor_of
+from periskope_core.settings import instances, nexus_of, secret
 
 from periskope_scheduler import oci
 
@@ -17,15 +18,22 @@ log = structlog.get_logger()
 
 
 def harbor_hosts() -> set[str]:
-    return {h.strip() for h in env("HARBOR_HOSTS", "").split(",") if h.strip()}
+    """Every workspace's Harbor: an image that runs is read in the Harbor that holds it."""
+    return {h for i in instances().values() for h in harbor_of(i)}
 
 
-def nexus() -> tuple[str, list[str]]:
-    return env("NEXUS_URL", "").rstrip("/"), [r.strip() for r in env("NEXUS_REPOSITORIES", "").split(",") if r.strip()]
+def nexus() -> list[tuple[str, list[str]]]:
+    """Each Nexus of the workspaces, once, with its release repositories."""
+    found: dict[str, list[str]] = {}
+    for i in instances().values():
+        url, names = nexus_of(i)
+        if url:
+            found[url] = sorted({*found.get(url, []), *names})
+    return sorted(found.items())
 
 
 def configured() -> bool:
-    return bool(harbor_hosts() or nexus()[0])
+    return bool(harbor_hosts() or nexus())
 
 
 async def harbor(http: httpx.AsyncClient, project: str, repos: set[str]) -> tuple[bool, bool | None, str]:
@@ -79,8 +87,7 @@ async def sync(db: asyncpg.Pool, clients: dict[str, httpx.AsyncClient] | None = 
                     projects.setdefault((ref.host, ref.repo.split("/", 1)[0]), set()).add(ref.repo)
         for (host, project), repos in sorted(projects.items()):
             rows.append(("harbor", host, project, *await harbor(client(host, f"https://{host}"), project, repos)))
-        url, names = nexus()
-        if url:
+        for url, names in nexus():
             host = url.split("://", 1)[-1].split("/", 1)[0]
             for name in names:
                 rows.append(("nexus", host, name, *await nexus_repo(client(host, url), name)))

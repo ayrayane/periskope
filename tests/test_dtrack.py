@@ -103,7 +103,7 @@ async def setup(database_url, findings=FINDINGS):
         {"key": "Injection SQL", "cve": False, "severity": "high", "title": "Injection SQL", "type": "sast", "detected_at": NOW.isoformat()}],
         {"critical": 1, "high": 1, "medium": 0, "low": 0, "info": 0, "unknown": 0})
     async with fake_dt(findings) as dt:
-        done = await dtrack.sync(pool, dt)
+        done = await dtrack.sync_one(pool, dt, "gl")
     await vulns.ledger(pool)
     await pool.close()
     return done
@@ -209,6 +209,27 @@ def test_trees_merge_and_access(dt_env, database_url):
     assert {b["name"] for b in api.get(f"/api/v1/dt/versions/{PROD}").json()["bricks"]} == {"team-a/app", "team-a/sub/lib", "mystery"}
 
 
+def test_each_workspace_keeps_its_own_dependency_track(dt_env, database_url):
+    """The sync of one workspace's DT leaves what another workspace's DT holds."""
+    from periskope_scheduler import dtrack
+    asyncio.run(setup(database_url))
+
+    async def other_then_again():
+        pool = await connect(database_url)
+        await pool.execute("INSERT INTO dt_collections (uuid, name, active, instance) VALUES ('o-tree', 'Autre', true, 'gl-2')")
+        await pool.execute("INSERT INTO dt_projects (uuid, name, active, instance) VALUES ('o-brick', 'autre/brique', true, 'gl-2')")
+        await pool.execute("INSERT INTO dt_findings (project, component, vuln, key, cve, severity) VALUES ('o-brick', 'c', 'v', 'CVE-2099-1', true, 'high')")
+        async with fake_dt(FINDINGS) as dt:
+            await dtrack.sync_one(pool, dt, "gl")
+        kept = [await pool.fetchval(f"SELECT count(*) FROM {t} WHERE {c}") for t, c in
+                (("dt_collections", "instance = 'gl-2'"), ("dt_projects", "instance = 'gl-2'"), ("dt_findings", "project = 'o-brick'"))]
+        mine = await pool.fetchval("SELECT count(*) FROM dt_projects WHERE instance = 'gl'")
+        await pool.close()
+        return kept, mine
+    kept, mine = asyncio.run(other_then_again())
+    assert kept == [1, 1, 1] and mine == 7
+
+
 def test_a_retired_version_counts_the_same_everywhere(dt_env, database_url, monkeypatch):
     """CMS 5.2.0 marked inactive in DT: its lapsed exception leaves the work items, the exceptions and the indicators alike.
     A brick marked inactive: the list of versions no longer counts its findings, as the version page does not show them."""
@@ -259,7 +280,7 @@ def test_ledger_indicators_and_alerts(dt_env, database_url, monkeypatch, tmp_pat
     async def fix():
         pool = await connect(database_url)
         async with fake_dt(fixed) as dt:
-            await dtrack.sync(pool, dt)
+            await dtrack.sync_one(pool, dt, "gl")
         done = await vulns.ledger(pool)
         rows = await pool.fetch("SELECT key, priority, response, closed_at FROM vuln_ledger ORDER BY key")
         await pool.close()

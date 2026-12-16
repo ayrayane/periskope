@@ -103,7 +103,7 @@ export default function Profiles() {
             <h2 id="assign-title">Affectation</h2>
             <p className="card-sub">Le profil d'un groupe vaut pour ses sous-groupes et ses projets ; celui d'un projet l'emporte</p>
             <div className="row-actions">
-              {instances.length > 1 && <Select label="Instance GitLab" hideLabel value={shownInstance} options={instances.map((i) => [i, i] as const)} onChange={setInstance} />}
+              {instances.length > 1 && <Select label="Workspace" hideLabel value={shownInstance} options={instances.map((i) => [i, i] as const)} onChange={setInstance} />}
               <label className="search"><span className="sr-only">Filtrer les groupes</span>
                 <input type="search" placeholder="Filtrer les groupes" value={filter} onChange={(e) => setFilter(e.target.value)} /></label>
             </div>

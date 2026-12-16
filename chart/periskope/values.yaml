@@ -1,4 +1,10 @@
-# Adding a GitLab instance is adding an entry here: the chart generates its collector, token and webhook.
+# The tenant: every workspace below. Its name heads the list of workspaces (empty: « Tous les workspaces »).
+tenant:
+  name: ""
+
+# A workspace: one GitLab with its own SonarQube, Dependency-Track, Harbor and Nexus. Adding a workspace is adding an entry here:
+# the chart generates its collector, token and webhook. A workspace that names no Dependency-Track, Harbor or Nexus uses the
+# global ones (dependencyTrack, signing), the global Dependency-Track belonging to dependencyTrack.instance.
 instances: []
 #  - slug: gl-prod                 # [a-z0-9-], used in queue names, URLs and Secret names
 #    name: GitLab production
@@ -17,6 +23,11 @@ instances: []
 #    # « Corriger dans GitLab »: Maintainers apply a fix with their own GitLab account, on click, after a preview.
 #    fixes: false
 #    oauthSecret: gitlab-oauth-gl-prod  # client_id / client_secret of a GitLab OAuth application (scope api, redirect https://<host>/api/v1/fixit/<slug>/callback)
+#    dtUrl: https://dtrack-prod.internal    # its Dependency-Track, read only (the API is under /api)
+#    dtApiKeySecret: dtrack-gl-prod         # default dtrack-<slug>; key apiKey, same team permissions as dependencyTrack.apiKeySecret
+#    harborHosts: [harbor-prod.internal]
+#    nexusUrl: https://nexus-prod.internal
+#    nexusRepositories: [maven-releases]
 
 image:
   repository: registry.example.com/periskope/periskope

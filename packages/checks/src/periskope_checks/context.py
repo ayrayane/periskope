@@ -171,9 +171,11 @@ def strip_disabled(ci: dict[str, Any]) -> dict[str, Any]:
 class Context:
     def __init__(self, gl: GitLab, path: str, project_id: int, branch: str, sha: str, *, enterprise: bool = True,
                  sonar: SonarQube | None = None, sonar_key: str | None = None, tracking: dict[str, Any] | None = None,
-                 now: datetime | None = None):
+                 now: datetime | None = None, stores: frozenset[str] = frozenset()):
         self.gl, self.path, self.project_id, self.branch, self.sha, self.enterprise = gl, path, project_id, branch, sha, enterprise
         self.sonar, self.sonar_key = sonar, sonar_key
+        # The hosts of the workspace's Harbor and Nexus (settings.stores).
+        self.stores = stores
         # What Periskope already keeps on the project, read by the collector: {dt, bricks, followed, ledger}; None when not read.
         # followed: the project's vulnerabilities are measured, i.e. a GitLab security report or Dependency-Track was read for it,
         # with or without findings. A clean project is followed (its ledger is empty and nothing in it is late); a project never

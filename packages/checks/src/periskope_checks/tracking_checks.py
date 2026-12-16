@@ -17,7 +17,7 @@ def unlinked(ctx: Context) -> Outcome | None:
     if ctx.tracking is None:
         return Outcome.unknown("suivi des versions non lu")
     if not ctx.tracking["dt"]:
-        return Outcome.unknown("Dependency-Track non relié à cette instance")
+        return Outcome.unknown("Dependency-Track non relié à ce workspace")
     return None
 
 

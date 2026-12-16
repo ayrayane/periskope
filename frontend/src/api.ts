@@ -278,7 +278,11 @@ export interface Me {
   manages?: string[];
   // The organisation's Vulnerability-Lookup, where each CVE links; null: the NVD.
   lookup_url?: string | null;
+  /** The tenant's name: every workspace is in it. */
+  tenant?: string | null;
 }
+/** The tenant, every workspace: its name when the chart gives one. */
+export const tenantLabel = (me?: Me) => me?.tenant || "Tous les workspaces";
 /** Who is signed in, asked the same way everywhere so that the pages share one answer. */
 export const meQuery = { queryKey: ["me"], queryFn: () => api<Me>("/me"), staleTime: 60_000 };
 

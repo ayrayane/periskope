@@ -323,7 +323,7 @@ async def alerts() -> None:
                 key = f"{r['slug']}:{source}"
                 if token_state == "refused":
                     await post(client, url, "token_refused", key,
-                               f"Periskope : le jeton {name} de l'instance {r['slug']} est refusé ; ses synchronisations et analyses échouent.",
+                               f"Periskope : le jeton {name} du workspace {r['slug']} est refusé ; ses synchronisations et analyses échouent.",
                                {"instance": r["slug"], "source": source})
                 elif token_state == "ok":
                     # Accepted again: the next refusal is a new incident, alerted again.

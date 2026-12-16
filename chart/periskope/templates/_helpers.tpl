@@ -27,6 +27,7 @@ env:
   - { name: PERISKOPE_TIMEZONE, value: {{ .Values.timezone | quote }} }
   - { name: PERISKOPE_NIGHTLY_TRIES, value: {{ .Values.scheduler.nightlyTries | default 3 | quote }} }
   - { name: PERISKOPE_API_DOCS, value: {{ .Values.api.docs | default false | quote }} }
+  - { name: PERISKOPE_TENANT_NAME, value: {{ .Values.tenant.name | quote }} }
   - { name: PERISKOPE_PUBLIC_URL, value: {{ printf "https://%s" .Values.host | quote }} }
   - { name: PERISKOPE_OIDC_ISSUER, value: {{ .Values.oidc.issuer | quote }} }
   - { name: PERISKOPE_OIDC_CLIENT_ID, value: {{ .Values.oidc.clientId | quote }} }
@@ -72,6 +73,7 @@ env:
 {{- end }}
 
 {{- /* True when at least one instance offers « Corriger dans GitLab ». */ -}}
+{{- define "periskope.anyStores" -}}{{ range .Values.instances }}{{ if or .harborHosts .nexusUrl }}true{{ end }}{{ end }}{{- end }}
 {{- define "periskope.anyFixes" -}}
 {{- range .Values.instances }}{{ if .fixes }}true{{ end }}{{ end -}}
 {{- end }}

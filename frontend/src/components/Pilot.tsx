@@ -87,13 +87,13 @@ export function HeatmapCard({ instance, namespace, env, instances }: Scope & { i
   const heat = useQuery({ queryKey: ["heatmap", qs], queryFn: () => api<Heatmap>(`/groups/heatmap?${qs}`), staleTime: 60_000 });
   const h = heat.data;
   if (!h || h.rows.length === 0) return null;
-  const level = !instance ? "Instance GitLab" : namespace ? "Sous-groupe" : "Groupe";
+  const level = !instance ? "Workspace" : namespace ? "Sous-groupe" : "Groupe";
   const label = (k: string) => (!instance ? instances.find((i) => i.slug === k)?.name ?? k : k || "Projets du groupe");
   const target = (k: string) => (!instance ? scopeUrl(k) : k ? scopeUrl(instance, namespace ? `${namespace}/${k}` : k) : null);
   return (
     <section className="card heat" aria-labelledby="heat-title">
       <h2 id="heat-title">Carte de chaleur</h2>
-      <p className="card-sub">Score moyen {!instance ? "de chaque instance GitLab" : namespace ? "de chaque sous-groupe" : "de chaque groupe"} dans chaque dimension DSOMM. <span className="no-print">Cliquez un nom pour y descendre.</span></p>
+      <p className="card-sub">Score moyen {!instance ? "de chaque workspace" : namespace ? "de chaque sous-groupe" : "de chaque groupe"} dans chaque dimension DSOMM. <span className="no-print">Cliquez un nom pour y descendre.</span></p>
       <div className="heat-scroll">
         <table aria-labelledby="heat-title" className="heat-table">
           <thead><tr><th scope="col">{level}</th>{h.dimensions.map((d) => <th scope="col" key={d} title={d}>{dimension(d)}</th>)}</tr></thead>

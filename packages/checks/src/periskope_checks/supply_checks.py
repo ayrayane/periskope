@@ -174,7 +174,7 @@ async def sandbox_detonation(ctx: Context) -> Outcome:
 async def deployments(ctx: Context) -> tuple[list[dict[str, Any]] | None, Outcome | None]:
     t = ctx.tracking or {}
     if not t.get("argocd"):
-        return None, Outcome.unknown("Argo CD n'est pas relié à cette instance : rien ne dit ce qui est déployé")
+        return None, Outcome.unknown("Argo CD n'est pas relié à ce workspace : rien ne dit ce qui est déployé")
     if not t.get("deployments"):
         # Not annotated is no way out: a project known to run in prod (a delivered version, or its topic) must have its application.
         prod = any(b.get("running") and b.get("env") == "prod" for b in t.get("bricks") or []) or "prod" in ((await ctx.project()) or {}).get("topics", [])
@@ -317,9 +317,8 @@ def sources(files: dict[str, str], ci: dict[str, Any] | None) -> dict[str, str]:
 
 @check("repo.allowed_sources", Depends.COMMIT, "Tirer dépendances, images de base et images de CI des seuls miroirs autorisés (Nexus, Harbor) : lock files, FROM et image: compris.")
 async def allowed_sources(ctx: Context) -> Outcome:
-    # The organisation's own Harbor and Nexus are sources by construction; supply.allowedSources only adds to them.
-    nexus = env("NEXUS_URL", "").split("://", 1)[-1].split("/", 1)[0]
-    allowed = sorted({h.strip().lower() for h in [*env("ALLOWED_SOURCES", "").split(","), *env("HARBOR_HOSTS", "").split(","), nexus] if h.strip()})
+    # The workspace's own Harbor and Nexus are sources by construction; supply.allowedSources only adds to them.
+    allowed = sorted({h.strip().lower() for h in env("ALLOWED_SOURCES", "").split(",") if h.strip()} | ctx.stores)
     if not allowed:
         return Outcome.unknown("ni Harbor ni Nexus connus (signing.harborHosts, signing.nexusUrl), ni source autorisée en plus (supply.allowedSources)")
     files, ci = await ctx.blobs(), await ctx.ci_jobs()

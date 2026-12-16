@@ -206,10 +206,11 @@ def sonar_transport(data: dict[str, Any]) -> httpx.MockTransport:
     return httpx.MockTransport(handle)
 
 
-def context(data: dict[str, Any], tmp: Path, enterprise: bool = True, sonar: bool = True) -> Context:
+def context(data: dict[str, Any], tmp: Path, enterprise: bool = True, sonar: bool = True, stores: frozenset[str] = frozenset()) -> Context:
     token = tmp / "token"
     token.write_text("glpat-test")
     data = copy.deepcopy(data)
     gl = GitLab("https://gitlab.test", token, transport=transport(data))
     sq = SonarQube("https://sonar.test", token, transport=sonar_transport(data)) if sonar else None
-    return Context(gl, "team/app", 7, "main", "abc123", enterprise=enterprise, sonar=sq, sonar_key="team_app", tracking=data["tracking"], now=NOW)
+    return Context(gl, "team/app", 7, "main", "abc123", enterprise=enterprise, sonar=sq, sonar_key="team_app", tracking=data["tracking"], now=NOW,
+                   stores=stores)

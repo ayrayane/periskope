@@ -2,12 +2,12 @@ apiVersion: v1
 kind: ConfigMap
 metadata: { name: periskope-instances }
 data:
-  # The instance registry: gitlab_instances is rewritten from it at every start.
+  # The workspace registry: gitlab_instances is rewritten from it at every start.
   instances.json: |
     [
     {{- range $n, $i := .Values.instances }}
       {{- if $n }},{{ end }}
-      {{ dict "slug" $i.slug "name" $i.name "url" $i.url "rate_per_min" ($i.ratePerMin | default 600) "enterprise" (ne $i.enterprise false) "sonar_url" $i.sonarUrl "sonar_key" ($i.sonarKey | default "path") "tracked_namespaces" ($i.trackedNamespaces | default list) "excluded_namespaces" ($i.excludedNamespaces | default list) "space_dormant" ($i.spaceDormant | default false) "fixes" ($i.fixes | default false) "ca_file" (ternary "/etc/periskope/ca/ca.crt" nil (ne $.Values.oidc.caConfigMap "")) | toJson }}
+      {{ dict "slug" $i.slug "name" $i.name "url" $i.url "rate_per_min" ($i.ratePerMin | default 600) "enterprise" (ne $i.enterprise false) "sonar_url" $i.sonarUrl "sonar_key" ($i.sonarKey | default "path") "tracked_namespaces" ($i.trackedNamespaces | default list) "excluded_namespaces" ($i.excludedNamespaces | default list) "space_dormant" ($i.spaceDormant | default false) "fixes" ($i.fixes | default false) "dt_url" $i.dtUrl "dt_key_secret" $i.dtApiKeySecret "harbor_hosts" ($i.harborHosts | default list) "nexus_url" $i.nexusUrl "nexus_repositories" ($i.nexusRepositories | default list) "ca_file" (ternary "/etc/periskope/ca/ca.crt" nil (ne $.Values.oidc.caConfigMap "")) | toJson }}
     {{- end }}
     ]
 ---

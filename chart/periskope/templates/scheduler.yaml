@@ -31,11 +31,14 @@ spec:
             {{- if .Values.dependencyTrack.url }}
             - { name: dtrack, mountPath: /var/run/secrets/periskope/periskope-dtrack, readOnly: true }
             {{- end }}
+            {{- range .Values.instances }}{{ if .dtUrl }}
+            - { name: dtrack-{{ .slug }}, mountPath: /var/run/secrets/periskope/{{ .dtApiKeySecret | default (printf "dtrack-%s" .slug) }}, readOnly: true }
+            {{- end }}{{ end }}
             {{- if .Values.argocd.url }}
             - { name: argocd, mountPath: /var/run/secrets/periskope/periskope-argocd, readOnly: true }
             - { name: cosign, mountPath: /var/run/secrets/periskope/periskope-cosign, readOnly: true }
             {{- end }}
-            {{- if or .Values.argocd.url .Values.signing.nexusUrl .Values.signing.harborHosts }}
+            {{- if or .Values.argocd.url .Values.signing.nexusUrl .Values.signing.harborHosts (include "periskope.anyStores" .) }}
             - { name: registries, mountPath: /var/run/secrets/periskope/periskope-registries, readOnly: true }
             {{- end }}
       volumes:
@@ -47,6 +50,9 @@ spec:
         # Key `url`: the Mattermost (or any JSON) incoming webhook. A URL with a token in it is a secret, never a value.
         - { name: alerts, secret: { secretName: {{ .Values.alerts.secret }} } }
         {{- end }}
+        {{- range .Values.instances }}{{ if .dtUrl }}
+        - { name: dtrack-{{ .slug }}, secret: { secretName: {{ .dtApiKeySecret | default (printf "dtrack-%s" .slug) }} } }
+        {{- end }}{{ end }}
         {{- if .Values.dependencyTrack.url }}
         # Key `apiKey`: a DT API key whose team has VIEW_PORTFOLIO, VIEW_VULNERABILITY and SYSTEM_CONFIGURATION_READ only (Periskope never writes to DT).
         - { name: dtrack, secret: { secretName: {{ .Values.dependencyTrack.apiKeySecret }} } }
@@ -57,7 +63,7 @@ spec:
         # Public keys only: Periskope verifies, it never signs. Optional, so the journal reads even before keys exist.
         - { name: cosign, secret: { secretName: {{ .Values.signing.cosignKeysSecret }}, optional: true } }
         {{- end }}
-        {{- if or .Values.argocd.url .Values.signing.nexusUrl .Values.signing.harborHosts }}
+        {{- if or .Values.argocd.url .Values.signing.nexusUrl .Values.signing.harborHosts (include "periskope.anyStores" .) }}
         - { name: registries, secret: { secretName: {{ .Values.signing.registriesSecret }}, optional: true } }
         {{- end }}
 ---

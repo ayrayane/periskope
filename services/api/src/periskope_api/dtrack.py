@@ -7,7 +7,7 @@ from functools import cmp_to_key
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from periskope_core.settings import env
+from periskope_core.settings import dtrack_of, instances
 from periskope_core.versions import below, fixed_in, package
 from periskope_db import Viewer
 from periskope_db import settings as hot
@@ -29,6 +29,11 @@ IN_FORCE = ("dt_findings f JOIN dt_projects b ON b.uuid = f.project",
 # The active delivered versions a brick b runs in, or « outside any » for a project in none.
 TREES = (f"coalesce((SELECT string_agg(t.name, ', ' ORDER BY t.name) FROM dt_members m JOIN dt_trees t ON t.uuid = m.tree"
          f" WHERE m.project = b.uuid AND t.active), '{OUTSIDE}')")
+
+
+def configured() -> bool:
+    """At least one workspace has its Dependency-Track."""
+    return any(dtrack_of(i) for i in instances().values())
 
 
 def router(state: dict[str, Any], current, scoped) -> APIRouter:
@@ -53,7 +58,7 @@ def router(state: dict[str, Any], current, scoped) -> APIRouter:
     @r.get("/dt/work")
     async def work(me: Me, instance: str | None = None, namespace: str | None = None, environment: Env = None) -> dict:
         """What DT says needs doing: running bricks without SBOM or deployed by tag, components without purl, lapsed exceptions, stale sources."""
-        if not env("DT_URL", ""):
+        if not configured():
             return {"configured": False}
         cond, params = visible(me, instance, namespace, environment)
         # One line per brick, with every active delivered version it runs in.
@@ -244,6 +249,6 @@ def router(state: dict[str, Any], current, scoped) -> APIRouter:
             f" FROM {IN_FORCE[0]} WHERE {IN_FORCE[1]} AND {STATUS} = 'exception' AND {cond}", *bparams)
         return {"months": [{"month": x["month"].date().isoformat(), "immediate_fixed": x["immediate_fixed"], "immediate_on_time": x["immediate_on_time"],
                             "days": {k: None if x[f"days_{k}"] is None else round(float(x[f"days_{k}"]), 1) for k in RESPONSES}, "overdue_stock": x["overdue_stock"]} for x in monthly],
-                "sbom": dict(sbom) if env("DT_URL", "") else None, "exceptions": dict(exc) if env("DT_URL", "") else None}
+                "sbom": dict(sbom) if configured() else None, "exceptions": dict(exc) if configured() else None}
 
     return r

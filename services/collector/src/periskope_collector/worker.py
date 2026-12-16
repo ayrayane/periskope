@@ -9,7 +9,7 @@ from arq.connections import RedisSettings
 from arq.worker import func
 from periskope_clients.gitlab import GitLab
 from periskope_clients.sonar import SonarQube
-from periskope_core.settings import env, instances, queue, secret
+from periskope_core.settings import env, instances, queue, secret, stores
 from periskope_db import connect, runs
 from periskope_db.bootstrap import bootstrap
 from prometheus_client import Counter, start_http_server
@@ -68,7 +68,8 @@ async def shutdown(ctx: dict[str, Any]) -> None:
 
 
 async def run_analysis(ctx: dict[str, Any], run_id: int) -> None:
-    await analyse(ctx["db"], ctx["gl"], run_id, enterprise=ctx["instance"].enterprise, sonar=ctx["sonar"])
+    await analyse(ctx["db"], ctx["gl"], run_id, enterprise=ctx["instance"].enterprise, sonar=ctx["sonar"],
+                  stores=stores(ctx["instance"]))
 
 
 async def analyse_project(ctx: dict[str, Any], project_id: int, trigger: str, requested_by: str | None = None) -> int | None:

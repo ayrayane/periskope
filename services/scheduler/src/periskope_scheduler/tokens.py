@@ -46,8 +46,8 @@ async def check(transport: httpx.AsyncBaseTransport | None = None) -> list[dict[
                 state = await tried(lambda: client.get(path), accepted)
         out.append({"source": source, "host": where, "state": state})
 
-    if dtrack.configured():
-        await one("dependency-track", host(env("DT_URL")), lambda: dtrack.client(**kw), "/v1/project?pageSize=1")
+    for url, key in sorted(set(dtrack.workspaces().values())):
+        await one("dependency-track", host(url), lambda url=url, key=key: dtrack.client(url, key, **kw), "/v1/project?pageSize=1")
     if argocd.configured():
         # Argo CD answers an unknown token on its session with 200 and loggedIn false.
         await one("argocd", host(env("ARGOCD_URL")), lambda: argocd.client(**kw), "/api/v1/session/userinfo", lambda r: bool(r.json().get("loggedIn")))
@@ -55,9 +55,8 @@ async def check(transport: httpx.AsyncBaseTransport | None = None) -> list[dict[
         logins = oci.credentials(secret("periskope-registries") / ".dockerconfigjson")
     except (OSError, ValueError, KeyError):
         logins = {}
-    nexus_url, _ = storage.nexus()
     registries = [("harbor", h, f"https://{h}", "/api/v2.0/projects?page_size=1") for h in sorted(storage.harbor_hosts())]
-    registries += [("nexus", host(nexus_url), nexus_url, "/service/rest/v1/repositories")] if nexus_url else []
+    registries += [("nexus", host(url), url, "/service/rest/v1/repositories") for url in sorted({url for url, _ in storage.nexus()})]
     for source, where, base, path in registries:
         # Without a login a registry answers anonymously: that proves nothing, so it is said missing, not ok.
         login = logins.get(where)

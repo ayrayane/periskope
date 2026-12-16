@@ -45,7 +45,7 @@ export const statusOf = (d: Pick<Decision, "status" | "expires_at">): Decision["
   d.status === "active" && new Date(d.expires_at) <= new Date() ? "expired" : d.status;
 
 export function scopeLabel(d: { scope: DecisionScope; instance: string | null; path: string | null }) {
-  return d.scope === "org" ? "toute l'organisation" : d.scope === "instance" ? `l'instance ${d.instance}`
+  return d.scope === "org" ? "tout le tenant" : d.scope === "instance" ? `le workspace ${d.instance}`
     : d.scope === "group" ? `le groupe ${d.path}` : `le projet ${d.path}`;
 }
 

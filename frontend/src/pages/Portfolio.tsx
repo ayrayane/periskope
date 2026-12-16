@@ -301,8 +301,8 @@ export default function Portfolio() {
             {gitlabUrl && !DEMO && <a className="gitlab-link" href={gitlabUrl} target="_blank" rel="noreferrer">Ouvrir dans GitLab ↗<span className="sr-only"> (nouvel onglet)</span></a>}
           </div>
           <p className="hero-sub">{instance
-            ? <>{namespace ? `Groupe ${namespace} et ses sous-groupes` : `Tous les groupes de l'instance ${inst?.name ?? instance}`}{inst && <> · <span className="mono">{new URL(inst.url).host}</span></>}. Un score de 100 veut dire que le projet atteint son niveau cible <Help term="score" label="le score" />.</>
-            : <>Toutes vos instances GitLab, analysées sur les pratiques DevSecOps (référentiel OWASP DSOMM). Choisissez une instance ou un groupe à gauche. Un score de 100 veut dire que le projet atteint son niveau cible <Help term="score" label="le score" />.</>}</p>
+            ? <>{namespace ? `Groupe ${namespace} et ses sous-groupes` : `Tous les groupes du workspace ${inst?.name ?? instance}`}{inst && <> · <span className="mono">{new URL(inst.url).host}</span></>}. Un score de 100 veut dire que le projet atteint son niveau cible <Help term="score" label="le score" />.</>
+            : <>Tous vos workspaces (un GitLab et ses outils : SonarQube, Dependency-Track, Harbor, Nexus), analysés sur les pratiques DevSecOps (référentiel OWASP DSOMM). Choisissez un workspace ou un groupe à gauche. Un score de 100 veut dire que le projet atteint son niveau cible <Help term="score" label="le score" />.</>}</p>
         </div>
         <ExportBar instance={instance} namespace={namespace} env={env} />
       </div>

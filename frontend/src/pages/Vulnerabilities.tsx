@@ -2,7 +2,7 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, DtWork, Feed, ProjectRow, Sla, Source, Summary, VulnByProject, VulnCoverage, VulnItem, VulnProject } from "../api";
+import { api, DtWork, Feed, meQuery, ProjectRow, Sla, Source, Summary, tenantLabel, VulnByProject, VulnCoverage, VulnItem, VulnProject } from "../api";
 import { Exceptions, QuickWins, Versions } from "../components/Dtrack";
 import { useScopeData } from "../components/GroupNav";
 import { EnvFilter, scopeQuery } from "../components/Pilot";
@@ -26,6 +26,7 @@ const COVERAGE: [VulnCoverage, string, string][] = [
 ];
 
 export default function Vulnerabilities() {
+  const me = useQuery(meQuery);
   const [params, setParams] = useSearchParams();
   const get = (k: string) => params.get(k) ?? undefined;
   const instance = get("instance"), namespace = get("namespace"), key = get("cve"), severity = get("severite") ?? "";
@@ -76,7 +77,7 @@ export default function Vulnerabilities() {
       <header className="page-head">
         <h1 tabIndex={-1}>Vulnérabilités</h1>
         <p className="muted">
-          {namespace ? `Groupe ${namespace}` : instance ? name(instance) : "Toutes les instances GitLab"}
+          {namespace ? `Groupe ${namespace}` : instance ? name(instance) : tenantLabel(me.data)}
           {/* Not the dashboard's « mesurés » (DSOMM analysis): only the projects whose vulnerabilities GitLab (Ultimate) or Dependency-Track report. */}
           {list.data && list.data.measured > 0 && <> · vulnérabilités connues pour {list.data.measured} projet{list.data.measured > 1 ? "s" : ""}{summary.data ? ` sur ${summary.data.total}` : ""} (GitLab Ultimate ou Dependency-Track)</>}
           {" "}· vulnérabilités ouvertes de la branche par défaut
@@ -136,8 +137,8 @@ export default function Vulnerabilities() {
           <span className="sr-only">{byProject ? "Rechercher un projet" : "Rechercher une CVE ou un titre"}</span>
           <input type="search" placeholder={byProject ? "Nom du projet" : "CVE ou titre"} value={search} onChange={(e) => setSearch(e.target.value)} />
         </label>
-        <Select label="Instance GitLab" hideLabel value={instance ?? ""} onChange={(v) => set({ instance: v || null, namespace: null, cve: null })}
-          options={[["", "Toutes les instances"], ...instances.map((i) => [i.slug, i.name] as const)]} />
+        <Select label="Workspace" hideLabel value={instance ?? ""} onChange={(v) => set({ instance: v || null, namespace: null, cve: null })}
+          options={[["", "Tous les workspaces"], ...instances.map((i) => [i.slug, i.name] as const)]} />
         {namespace && <button type="button" className="chip" onClick={() => set({ namespace: null, cve: null })} aria-label={`Retirer le filtre groupe ${namespace}`}>Groupe {namespace} ✕</button>}
         {!byProject && <Select label="Sévérité" hideLabel value={severity} onChange={(v) => set({ severite: v || null })} options={LEVELS} />}
         {!byProject && <button type="button" className="chip" aria-pressed={contested} onClick={() => set({ conteste: contested ? null : "1" })}
@@ -324,7 +325,7 @@ function Coverage({ s, bucket, onBucket, projects, loading, name }: {
                   <span className="muted small">{name(p.instance)}</span>
                 </li>
               ))}
-              {projects.next_cursor && <li className="muted small">Les 50 premiers seulement : choisissez une instance ou un groupe pour affiner.</li>}
+              {projects.next_cursor && <li className="muted small">Les 50 premiers seulement : choisissez un workspace ou un groupe pour affiner.</li>}
             </ul>
           ))}
           {bucket === "blind" && <p className="small">Pour corriger : publier un rapport CycloneDX dans les artefacts du pipeline (<code>artifacts:reports:cyclonedx</code>), par exemple avec l'analyse des dépendances de GitLab.</p>}

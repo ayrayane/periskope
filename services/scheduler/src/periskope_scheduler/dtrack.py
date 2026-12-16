@@ -10,7 +10,7 @@ from typing import Any
 import asyncpg
 import httpx
 import structlog
-from periskope_core.settings import env, secret
+from periskope_core.settings import dtrack_of, env, instances, secret
 from periskope_db import settings as hot
 from periskope_db.dt import SEVERITIES, is_exception, rebuild
 
@@ -23,15 +23,19 @@ DELIVERY = "version-livree"
 EXPIRES = re.compile(r"(?:expir\w*|échéance|until|jusqu'au)\D{0,15}(\d{4}-\d{2}-\d{2})", re.IGNORECASE)
 
 
+def workspaces() -> dict[str, tuple[str, str]]:
+    """Workspace slug → (URL, Secret name) of its Dependency-Track, for the workspaces that have one."""
+    return {slug: dt for slug, i in instances().items() if (dt := dtrack_of(i))}
+
+
 def configured() -> bool:
-    return bool(env("DT_URL", ""))
+    return bool(workspaces())
 
 
-def client(**kw: Any) -> httpx.AsyncClient:
+def client(url: str, key_secret: str, **kw: Any) -> httpx.AsyncClient:
     from periskope_scheduler.feeds import trust
-    key = (secret("periskope-dtrack") / "apiKey").read_text().strip()
-    return httpx.AsyncClient(base_url=env("DT_URL").rstrip("/") + "/api", headers={"X-Api-Key": key},
-                             timeout=httpx.Timeout(60, connect=10), verify=trust(), **kw)
+    key = (secret(key_secret) / "apiKey").read_text().strip()
+    return httpx.AsyncClient(base_url=url + "/api", headers={"X-Api-Key": key}, timeout=httpx.Timeout(60, connect=10), verify=trust(), **kw)
 
 
 async def pages(dt: httpx.AsyncClient, path: str, **params: Any) -> list[dict]:
@@ -98,16 +102,30 @@ async def link(db: asyncpg.Pool, instance: str) -> dict[str, int]:
     return {r["path"].lower(): r["id"] for r in await db.fetch("SELECT id, path FROM projects WHERE instance = $1", instance)}
 
 
-async def sync(db: asyncpg.Pool, dt: httpx.AsyncClient | None = None) -> dict[str, int]:
+async def sync(db: asyncpg.Pool) -> dict[str, int]:
+    """Each workspace's Dependency-Track in turn; one down leaves the others read, and its own rows as they were."""
+    done: dict[str, int] = {}
+    failed = None
+    for slug, (url, key) in workspaces().items():
+        try:
+            async with client(url, key) as c:
+                for k, v in (await sync_one(db, c, slug)).items():
+                    done[k] = done.get(k, 0) + v
+        except Exception as e:
+            log.exception("dt_sync_failed", instance=slug)
+            failed = e
+    if failed and not done:
+        raise failed
+    return done
+
+
+async def sync_one(db: asyncpg.Pool, dt: httpx.AsyncClient, instance: str) -> dict[str, int]:
     """Reads the delivered versions into dt_collections, their bricks and the DT projects of a GitLab path into dt_projects, which
     delivered versions hold which brick into dt_members, the findings of the versions that run (the bricks of the delivered versions,
     else the project's latest SBOM) into dt_findings, then rebuilds each project's open findings."""
-    if dt is None:
-        async with client() as c:
-            return await sync(db, c)
     conf = await hot.load(db)
-    projects = await link(db, env("DT_INSTANCE", ""))
-    known = {r["uuid"]: r for r in await db.fetch("SELECT uuid, bom_at, components, no_purl FROM dt_projects")}
+    projects = await link(db, instance)
+    known = {r["uuid"]: r for r in await db.fetch("SELECT uuid, bom_at, components, no_purl FROM dt_projects WHERE instance = $1", instance)}
     every = {p["uuid"]: p for p in await pages(dt, "/v1/project", excludeInactive="false")}
     # A delivered version: a DT project tagged « version-livree », named after the product, its version the delivery's. Its SBOM is
     # the chosen brick versions merged, each brick a component named and versioned as its own DT project.
@@ -155,46 +173,47 @@ async def sync(db: asyncpg.Pool, dt: httpx.AsyncClient | None = None) -> dict[st
         rows.append((p["uuid"], p["name"], p.get("version"), p.get("active", True), bom_at,
                      "deploiement-par-tag" in tags, components, no_purl, pid))
     async with db.acquire() as conn, conn.transaction():
-        await conn.execute("DELETE FROM dt_collections")
-        await conn.executemany("INSERT INTO dt_collections (uuid, name, version, active) VALUES ($1, $2, $3, $4)",
-                               [(k["uuid"], k["name"], k.get("version"), k.get("active", True)) for k in deliveries])
-        await conn.execute("DELETE FROM dt_projects WHERE NOT (uuid = ANY($1::text[]))", [r[0] for r in rows])
+        await conn.execute("DELETE FROM dt_collections WHERE instance = $1", instance)
+        await conn.executemany("INSERT INTO dt_collections (uuid, name, version, active, instance) VALUES ($1, $2, $3, $4, $5)",
+                               [(k["uuid"], k["name"], k.get("version"), k.get("active", True), instance) for k in deliveries])
+        await conn.execute("DELETE FROM dt_projects WHERE instance = $1 AND NOT (uuid = ANY($2::text[]))", instance, [r[0] for r in rows])
         await conn.executemany(
-            "INSERT INTO dt_projects (uuid, name, version, active, bom_at, by_tag, components, no_purl, project_id, synced_at)"
-            " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now()) ON CONFLICT (uuid) DO UPDATE SET name = $2, version = $3,"
-            " active = $4, bom_at = $5, by_tag = $6, components = $7, no_purl = $8, project_id = $9, synced_at = now()", rows)
+            "INSERT INTO dt_projects (uuid, name, version, active, bom_at, by_tag, components, no_purl, project_id, instance, synced_at)"
+            " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now()) ON CONFLICT (uuid) DO UPDATE SET name = $2, version = $3,"
+            " active = $4, bom_at = $5, by_tag = $6, components = $7, no_purl = $8, project_id = $9, instance = $10, synced_at = now()",
+            [(*r, instance) for r in rows])
         # Emptied with dt_collections above (cascade): which delivered versions hold which brick, as read now.
         await conn.executemany("INSERT INTO dt_members (tree, project) VALUES ($1, $2)", list(members))
         # Findings of the versions no longer read are dropped with the others: only what runs is kept.
-        await conn.execute("DELETE FROM dt_findings")
+        await conn.execute("DELETE FROM dt_findings f USING dt_projects d WHERE d.uuid = f.project AND d.instance = $1", instance)
         cols = ["project", "component", "vuln", "key", "cve", "severity", "title", "component_name", "component_version", "purl", "vector", "kev", "epss",
                 "state", "suppressed", "response", "justification", "detail", "analysed_at", "expires_on", "attributed_at", "source", "scope", "latest_version", "ghsa"]
         # A component in two places of one SBOM is one finding.
         records = list({(u, r["component"], r["vuln"]): tuple([u] + [r.get(c) for c in cols[1:]]) for u, rs in findings.items() for r in rs}.values())
         await conn.copy_records_to_table("dt_findings", records=records, columns=cols)
         await rebuild(conn)
-    await sources(db, dt)
-    log.info("dt_synced", deliveries=len(deliveries), projects=len(rows), read=len(findings), findings=sum(map(len, findings.values())))
+    await sources(db, dt, instance)
+    log.info("dt_synced", instance=instance, deliveries=len(deliveries), projects=len(rows), read=len(findings), findings=sum(map(len, findings.values())))
     return {"deliveries": len(deliveries), "projects": len(rows), "read": len(findings)}
 
 
-async def sources(db: asyncpg.Pool, dt: httpx.AsyncClient) -> None:
+async def sources(db: asyncpg.Pool, dt: httpx.AsyncClient, instance: str) -> None:
     """When each vulnerability source DT mirrors last completed; a source DT does not run (404) is left out."""
     for name in [n.strip() for n in env("DT_SOURCES", "nvd,github,osv").split(",") if n.strip()]:
         try:
             resp = await dt.get(f"/v2/vuln-data-sources/{name}/mirror-runs/latest")
             if resp.status_code == 404:
-                await db.execute("DELETE FROM dt_sources WHERE name = $1", name)
+                await db.execute("DELETE FROM dt_sources WHERE instance = $1 AND name = $2", instance, name)
                 continue
             resp.raise_for_status()
             run = resp.json()
         except httpx.HTTPError as e:
-            await db.execute("INSERT INTO dt_sources (name, error) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET error = $2, read_at = now()",
-                             name, type(e).__name__)
+            await db.execute("INSERT INTO dt_sources (instance, name, error) VALUES ($1, $2, $3) ON CONFLICT (instance, name) DO UPDATE SET error = $3,"
+                             " read_at = now()", instance, name, type(e).__name__)
             continue
         # The last completed run: a failed or running one keeps the previous date and says why.
         done = ms(run.get("completed_at")) if run.get("status") == "COMPLETED" else None
         await db.execute(
-            "INSERT INTO dt_sources (name, status, completed_at, error) VALUES ($1, $2, $3, $4) ON CONFLICT (name) DO UPDATE SET status = $2,"
-            " completed_at = COALESCE($3, dt_sources.completed_at), error = $4, read_at = now()",
-            name, run.get("status"), done, run.get("failure_reason"))
+            "INSERT INTO dt_sources (instance, name, status, completed_at, error) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (instance, name)"
+            " DO UPDATE SET status = $3, completed_at = COALESCE($4, dt_sources.completed_at), error = $5, read_at = now()",
+            instance, name, run.get("status"), done, run.get("failure_reason"))

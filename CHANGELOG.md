@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.15.0-skinless — 2026-12-16
+
+- Tenant and workspaces: a workspace is one GitLab with its own SonarQube, Dependency-Track, Harbor and Nexus; the tenant is every workspace. The interface says « workspace » where it said « instance », and « tenant » where it said « organisation »; the tenant's name (`tenant.name`) heads the list of workspaces (« Tous les workspaces » without one).
+- Each workspace may name its own Dependency-Track (`dtUrl`, `dtApiKeySecret`, default Secret `dtrack-<slug>`), Harbor hosts (`harborHosts`) and Nexus (`nexusUrl`, `nexusRepositories`). One left empty uses the global one (`dependencyTrack`, `signing`), the global Dependency-Track still belonging to `dependencyTrack.instance`: existing values work unchanged.
+- Dependency-Track is read workspace by workspace: the sync of one never removes what another's holds, and one DT down leaves the others read. The key check of the administration lists each workspace's DT, Harbor and Nexus.
+- « Sources autorisées » allows the Harbor and Nexus of the project's own workspace.
+- Migration 0021: the Dependency-Track tables gain the workspace; the rows already read are given to `dependencyTrack.instance`.
+
 ## 1.14.2-skinless — 2026-12-16
 
 - Header on one row: brand, search, the menu and the account; the page measures whether the menu fits and only then moves it below (an admin's longer menu moves sooner, from about 1400 px).

@@ -97,7 +97,8 @@ async def tracking(db: asyncpg.Pool, instance: str, project_id: int) -> dict[str
     }
 
 
-async def analyse(db: asyncpg.Pool, gl: GitLab, run_id: int, *, enterprise: bool, sonar: SonarQube | None = None) -> None:
+async def analyse(db: asyncpg.Pool, gl: GitLab, run_id: int, *, enterprise: bool, sonar: SonarQube | None = None,
+                  stores: frozenset[str] = frozenset()) -> None:
     run = await runs.claim(db, run_id)
     if run is None:
         return
@@ -106,7 +107,7 @@ async def analyse(db: asyncpg.Pool, gl: GitLab, run_id: int, *, enterprise: bool
     run_calls.set(calls)
     try:
         async with asyncio.timeout(RUN_TIMEOUT_S):
-            await _analyse(db, gl, run, enterprise, sonar, calls, bound)
+            await _analyse(db, gl, run, enterprise, sonar, stores, calls, bound)
     except SourceDown as e:
         bound.warning("run_failed", error=str(e))
         await runs.fail(db, run_id, str(e))
@@ -118,9 +119,10 @@ async def analyse(db: asyncpg.Pool, gl: GitLab, run_id: int, *, enterprise: bool
         raise
 
 
-async def _analyse(db: asyncpg.Pool, gl: GitLab, run: asyncpg.Record, enterprise: bool, sonar: SonarQube | None, calls: list[int], log: Any) -> None:
+async def _analyse(db: asyncpg.Pool, gl: GitLab, run: asyncpg.Record, enterprise: bool, sonar: SonarQube | None, stores: frozenset[str],
+                   calls: list[int], log: Any) -> None:
     ctx = Context(gl, run["path"], run["gitlab_id"], run["branch"], sha="", enterprise=enterprise, sonar=sonar, sonar_key=run["sonar_key"],
-                  tracking=await tracking(db, run["instance"], run["project_id"]))
+                  tracking=await tracking(db, run["instance"], run["project_id"]), stores=stores)
     project = await ctx.project()
     if project is None:
         raise SourceDown("projet introuvable ou illisible avec le jeton de service")

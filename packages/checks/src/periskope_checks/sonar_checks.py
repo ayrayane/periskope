@@ -18,7 +18,7 @@ SECURITY_METRICS = {"security_rating", "new_security_rating", "vulnerabilities",
 def unconfigured(ctx: Context) -> Outcome | None:
     """Never a failure: SonarQube absent for the instance or the project is said plainly."""
     if ctx.sonar is None:
-        return Outcome.unknown("SonarQube non configuré pour cette instance")
+        return Outcome.unknown("SonarQube non configuré pour ce workspace")
     if not ctx.sonar_key:
         return Outcome.unknown("SonarQube non configuré pour ce projet")
     return None

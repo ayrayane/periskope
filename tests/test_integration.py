@@ -761,8 +761,8 @@ def test_other_team_reaches_nothing(client, db, tmp_path):
         project_id = await pool.fetchval("SELECT id FROM projects WHERE gitlab_id = $1", gitlab_id)
         # A brick, with its SBOM, of a delivered version (a DT project tagged version-livree): the inventory of level 1 is measured.
         link = f"livree-{gitlab_id}"
-        await pool.execute("INSERT INTO dt_collections (uuid, name, version, active) VALUES ($1, 'CMS', '5.2.0', true)", link)
-        await pool.execute("INSERT INTO dt_projects (uuid, name, version, bom_at, project_id) VALUES ($1, 'app', '1.2', now(), $2)",
+        await pool.execute("INSERT INTO dt_collections (uuid, name, version, active, instance) VALUES ($1, 'CMS', '5.2.0', true, 'gl')", link)
+        await pool.execute("INSERT INTO dt_projects (uuid, name, version, bom_at, project_id, instance) VALUES ($1, 'app', '1.2', now(), $2, 'gl')",
                            f"dt-{gitlab_id}", project_id)
         await pool.execute("INSERT INTO dt_members (tree, project) VALUES ($1, $2)", link, f"dt-{gitlab_id}")
         # And its Argo CD application, deployed by digest: the deployment journal of level 1 is measured too.

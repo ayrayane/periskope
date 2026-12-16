@@ -106,6 +106,8 @@ def test_storage_policies_and_installer_report(client, database_url, tmp_path, m
     repository that refuses a redeploy. Argo CD: the environment annotation and the installer's report of the entry that runs."""
     from periskope_scheduler import argocd, storage
     monkeypatch.setenv("PERISKOPE_SECRETS_DIR", str(tmp_path))
+    (tmp_path / "instances.json").write_text('[{"slug": "gl", "name": "GitLab", "url": "https://gitlab.test"}]')
+    monkeypatch.setenv("PERISKOPE_INSTANCES_FILE", str(tmp_path / "instances.json"))
     monkeypatch.setenv("PERISKOPE_ARGOCD_INSTANCE", "gl")
     monkeypatch.setenv("PERISKOPE_HARBOR_HOSTS", "registry.test")
     monkeypatch.setenv("PERISKOPE_NEXUS_URL", "https://nexus.test")

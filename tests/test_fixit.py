@@ -134,7 +134,7 @@ def test_cve_issue(client, db, fixit):  # noqa: F811
         pool = await connect(os.environ["PERISKOPE_DATABASE_URL"])
         pid = await pool.fetchval("SELECT id FROM projects WHERE gitlab_id = 7")
         await pool.execute("DELETE FROM cve_issues; DELETE FROM vuln_ledger WHERE key = 'CVE-2021-44228'")
-        await pool.execute("INSERT INTO dt_projects (uuid, name, version, project_id) VALUES ('i-app', 'team-a/app', '1.2', $1)"
+        await pool.execute("INSERT INTO dt_projects (uuid, name, version, project_id, instance) VALUES ('i-app', 'team-a/app', '1.2', $1, 'gl')"
                            " ON CONFLICT (uuid) DO UPDATE SET project_id = $1", pid)
         await pool.execute(
             "INSERT INTO dt_findings (project, component, vuln, key, cve, severity, title, component_name, component_version, purl, ghsa)"

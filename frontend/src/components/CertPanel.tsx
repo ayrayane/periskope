@@ -165,7 +165,7 @@ export function DecisionForm({ c }: { c: CveContext }) {
       .filter((t) => proposable(t.instance, t.path!)),
     project: c.projects.filter((p) => proposable(p.instance, p.path)).map((p) => ({ instance: p.instance, path: p.path as string | null, label: p.path })),
   };
-  const scopes: [DecisionScope, string][] = ([["org", "Toute l'organisation"], ["instance", "Une instance"], ["group", "Un groupe"], ["project", "Un projet"]] as [DecisionScope, string][])
+  const scopes: [DecisionScope, string][] = ([["org", "Tout le tenant"], ["instance", "Un workspace"], ["group", "Un groupe"], ["project", "Un projet"]] as [DecisionScope, string][])
     .filter(([s]) => c.can_decide || (s !== "org" && s !== "instance" && targets[s].length > 0));
   const [direction, setDirection] = useState<Direction>("lower");
   // The narrowest scope by default: a decision for the whole park is chosen, never fallen into.
@@ -245,12 +245,12 @@ export function DecisionForm({ c }: { c: CveContext }) {
           <Segmented label="Portée" value={scope} onChange={(k) => { setScope(k); setTarget(0); }} options={scopes} />
           {scope !== "org" && (
             <div className="cert-target">
-              <Select label={scope === "instance" ? "Instance" : scope === "group" ? "Groupe" : "Projet"} hideLabel value={String(target)}
+              <Select label={scope === "instance" ? "Workspace" : scope === "group" ? "Groupe" : "Projet"} hideLabel value={String(target)}
                 options={targets[scope].map((t, i) => [String(i), t.label] as const)} onChange={(v) => setTarget(Number(v))} />
             </div>
           )}
           <p className="muted small">{inScope.length} projet{inScope.length > 1 ? "s" : ""} touché{inScope.length > 1 ? "s" : ""} parmi ceux que vous voyez.</p>
-          {(scope === "org" || scope === "instance") && <p className="banner small">Une décision pour {scope === "org" ? "toute l'organisation" : "toute une instance"} est lue par
+          {(scope === "org" || scope === "instance") && <p className="banner small">Une décision pour {scope === "org" ? "tout le tenant" : "tout un workspace"} est lue par
             toutes les équipes, commentaire compris.</p>}
         </fieldset>
         {direction !== "confirm" && direction !== "source" && (

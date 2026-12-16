@@ -52,7 +52,7 @@ def router(state: dict[str, Any], current, audit, project_row) -> APIRouter:
     def instance(slug: str) -> Instance:
         found = enabled(slug)
         if found is None:
-            raise HTTPException(404, "les corrections depuis Periskope ne sont pas activées pour cette instance")
+            raise HTTPException(404, "les corrections depuis Periskope ne sont pas activées pour ce workspace")
         return found
 
     def cipher() -> Fernet:
@@ -89,7 +89,7 @@ def router(state: dict[str, Any], current, audit, project_row) -> APIRouter:
         inst = instance(slug)
         f = FIXES.get(check)
         if f is None or (f.needs in NEEDS_LICENCE and not inst.enterprise):
-            raise HTTPException(404, "pas de correction automatique pour cette preuve sur cette instance")
+            raise HTTPException(404, "pas de correction automatique pour cette preuve sur ce workspace")
         return project, inst, f
 
     async def need_login(me: Viewer, slug: str) -> str:

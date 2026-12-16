@@ -97,13 +97,13 @@ export default function Admin() {
   return (
     <section aria-labelledby="admin-title" className="admin">
       <h1 id="admin-title" tabIndex={-1}>Administration</h1>
-      <p className="muted">Les instances, leurs quotas et le déploiement se règlent dans <code>periskope-deploy</code>, par merge request. Ici : l'état du service et les réglages à chaud.
+      <p className="muted">Les workspaces, leurs services (GitLab, SonarQube, Dependency-Track, Harbor, Nexus), leurs quotas et le déploiement se règlent dans <code>periskope-deploy</code>, par merge request. Ici : l'état du service et les réglages à chaud.
         Le contexte des applications (exposition, SSO, données, criticité) se règle dans les <Link to="/admin/profils">profils d'environnement</Link>.</p>
 
       <section className="group" aria-labelledby="a-instances">
-        <h2 id="a-instances">Instances GitLab</h2>
+        <h2 id="a-instances">Workspaces</h2>
         <table aria-labelledby="a-instances">
-          <thead><tr><th scope="col">Instance</th><th scope="col">Projets</th><th scope="col">Synchronisation</th><th scope="col">File</th><th scope="col">Collecteur</th><th scope="col">Jetons</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
+          <thead><tr><th scope="col">Workspace</th><th scope="col">Projets</th><th scope="col">Synchronisation</th><th scope="col">File</th><th scope="col">Collecteur</th><th scope="col">Jetons</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
           <tbody>
             {o.instances.map((i) => (
               <tr key={i.slug}>
@@ -120,7 +120,7 @@ export default function Admin() {
                     onClick={() => tokens.mutate(i.slug)}>{busy(i.slug) ? "Vérification…" : "Vérifier les jetons"}</button>
                   <button type="button" className="secondary" disabled={analyseAll.isPending} aria-label={`Analyser tous les projets de ${i.name}`}
                     onClick={() => confirm(`Analyser maintenant les ${i.tracked} projets suivis de ${i.name} ? Les analyses passent en file, au rythme du collecteur.${i.collector ? ""
-                      : "\n\nAucun collecteur ne tourne pour cette instance : rien ne sera analysé avant qu'il redémarre."}`) && analyseAll.mutate(i.slug)}>Analyser tout</button>
+                      : "\n\nAucun collecteur ne tourne pour ce workspace : rien ne sera analysé avant qu'il redémarre."}`) && analyseAll.mutate(i.slug)}>Analyser tout</button>
                 </div></td>
               </tr>
             ))}
@@ -139,7 +139,7 @@ export default function Admin() {
             return <span className={i?.collector ? "muted" : "error"}> {analyseAll.data.queued
               ? `${analyseAll.data.queued} analyses de ${i?.name} mises en file.`
               : `Les analyses de ${i?.name} sont déjà en file : rien d'ajouté.`}
-              {!i?.collector && " Aucun collecteur ne tourne pour cette instance : rien ne sera analysé avant qu'il redémarre."}</span>;
+              {!i?.collector && " Aucun collecteur ne tourne pour ce workspace : rien ne sera analysé avant qu'il redémarre."}</span>;
           })()}
           {analyseAll.isError && <span className="error">{(analyseAll.error as Error).message}</span>}
         </p>
@@ -337,7 +337,7 @@ export function Audit() {
     <section className="group" aria-labelledby="a-audit">
       <h2 id="a-audit">Journal d'audit</h2>
       <Select label="Action" value={action} onChange={setAction} options={[["", "toutes"], ["run", "lancements"], ["scope", "cadrage"],
-        ["project", "projets"], ["fix", "corrections dans GitLab"], ["settings", "réglages"], ["instance", "instances"],
+        ["project", "projets"], ["fix", "corrections dans GitLab"], ["settings", "réglages"], ["instance", "workspaces"],
         ["decision", "décisions sur les CVE"], ["profile", "profils d'exposition"]]} />
       {log.isError && <p className="error" role="alert">{(log.error as Error).message}</p>}
       {log.data && !rows.length ? <p className="muted">Aucune entrée.</p> : (

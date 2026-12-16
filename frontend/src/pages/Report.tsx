@@ -1,7 +1,7 @@
 // Committee report of a scope: everything on one printable page, saved as PDF from the browser's print dialog.
 import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
-import { api, DEMO, Indicators, ProjectRow, Summary } from "../api";
+import { api, DEMO, Indicators, meQuery, ProjectRow, Summary, tenantLabel } from "../api";
 import { ENVS, scopeQuery, HeatmapCard, TrendCard } from "../components/Pilot";
 import { useScopeData } from "../components/GroupNav";
 import { Skeleton, when } from "../components/status";
@@ -22,6 +22,7 @@ async function allProjects(qs: string): Promise<ProjectRow[]> {
 }
 
 export default function Report() {
+  const me = useQuery(meQuery);
   const [params] = useSearchParams();
   const instance = params.get("instance") ?? undefined, namespace = params.get("namespace") ?? undefined, env = params.get("env") ?? undefined;
   const qs = scopeQuery(instance, namespace, env);
@@ -31,7 +32,7 @@ export default function Report() {
   const projects = useQuery({ queryKey: ["report-projects", qs], queryFn: () => allProjects(qs) });
   const indicators = useQuery({ queryKey: ["indicators", qs], queryFn: () => api<Indicators>(`/indicators?${qs}${qs ? "&" : ""}months=6`) });
   const s = summary.data;
-  const scope = (namespace ? `Groupe ${namespace}${inst ? ` · ${inst.name}` : ""}` : inst ? inst.name : "Toutes les instances GitLab")
+  const scope = (namespace ? `Groupe ${namespace}${inst ? ` · ${inst.name}` : ""}` : inst ? inst.name : tenantLabel(me.data))
     + (env ? ` · Environnement : ${ENVS.find(([k]) => k === env)?.[1] ?? env}` : "");
   const today = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeStyle: "short" }).format(new Date());
 
@@ -96,7 +97,7 @@ export default function Report() {
             </table>
             {s.vulns.exposed.length > 0 && (
               <table aria-label="Projets les plus exposés" className="report-table">
-                <thead><tr><th scope="col">Projets les plus exposés</th><th scope="col">Instance</th><th scope="col">Critiques et hautes</th></tr></thead>
+                <thead><tr><th scope="col">Projets les plus exposés</th><th scope="col">Workspace</th><th scope="col">Critiques et hautes</th></tr></thead>
                 <tbody>{s.vulns.exposed.map((e) => <tr key={`${e.instance}/${e.path}`}><td>{e.path}</td><td>{instances.find((i) => i.slug === e.instance)?.name ?? e.instance}</td><td>{urgent(e.vulns)}</td></tr>)}</tbody>
               </table>
             )}
@@ -129,7 +130,7 @@ export default function Report() {
         <h2>Projets du périmètre</h2>
         {projects.isError ? <p className="error" role="alert">{(projects.error as Error).message}</p> : !projects.data ? <Skeleton lines={4} label="Chargement des projets…" /> : (
           <table aria-label="Projets du périmètre" className="report-table">
-            <thead><tr><th scope="col">Projet</th><th scope="col">Instance</th><th scope="col">Score</th><th scope="col">Couverture</th><th scope="col">Dernière analyse réussie</th><th scope="col">État</th></tr></thead>
+            <thead><tr><th scope="col">Projet</th><th scope="col">Workspace</th><th scope="col">Score</th><th scope="col">Couverture</th><th scope="col">Dernière analyse réussie</th><th scope="col">État</th></tr></thead>
             <tbody>
               {projects.data.map((p) => (
                 <tr key={p.id}>

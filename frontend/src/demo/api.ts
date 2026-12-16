@@ -33,8 +33,8 @@ export const INSTANCES = SITES.map((c, k) => ({
 const MESSAGES: Record<Status, (c: Check) => string> = {
   pass: (c) => `constaté : ${/^.[a-zà-ÿ]/.test(c.title) ? c.title.charAt(0).toLowerCase() + c.title.slice(1) : c.title}`,
   fail: (c) => `preuve manquante : ${/^.[a-zà-ÿ]/.test(c.title) ? c.title.charAt(0).toLowerCase() + c.title.slice(1) : c.title}`,
-  unknown: (c) => (c.source === "SonarQube" ? "SonarQube non configuré pour cette instance"
-    : c.source === "Dependency-Track" ? "Dependency-Track non relié à cette instance" : "source indisponible lors de l'analyse"),
+  unknown: (c) => (c.source === "SonarQube" ? "SonarQube non configuré pour ce workspace"
+    : c.source === "Dependency-Track" ? "Dependency-Track non relié à ce workspace" : "source indisponible lors de l'analyse"),
   not_applicable: () => "sans objet pour ce projet",
 };
 
@@ -406,7 +406,7 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
     }
   }
   if (method !== "GET") throw new DemoError(403, "Démo en lecture seule : aucune analyse ni modification n'est possible ici.");
-  if (p === "/me") return { sub: "demo", username: "demo", admin: false, reads_all: true, cert: true, namespaces: [], maintains: [], pending: [], lookup_url: "https://vulnerability.circl.lu" };
+  if (p === "/me") return { sub: "demo", username: "demo", admin: false, reads_all: true, cert: true, namespaces: [], maintains: [], pending: [], lookup_url: "https://vulnerability.circl.lu", tenant: "Groupe Démo" };
   if (p === "/instances") return INSTANCES.map(({ sonar, ...i }) => i);
   if (p === "/checks") return CHECKS.map((c) => ({ ...c, scope: null }));
   if (p === "/activities") return { version: "5.0.2", items: ACTIVITIES };

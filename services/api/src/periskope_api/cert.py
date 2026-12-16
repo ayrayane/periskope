@@ -290,13 +290,13 @@ def router(state: dict[str, Any], current, audit, scoped) -> APIRouter:
     async def check_scope(body: DecisionBody) -> None:
         if body.scope == "org":
             if body.instance or body.path:
-                raise HTTPException(422, "une décision pour toute l'organisation ne nomme ni instance ni chemin")
+                raise HTTPException(422, "une décision pour tout le tenant ne nomme ni workspace ni chemin")
             return
         if not body.instance or not await state["db"].fetchval("SELECT 1 FROM gitlab_instances WHERE slug = $1 AND enabled", body.instance):
             raise HTTPException(404, "instance introuvable")
         if body.scope == "instance":
             if body.path:
-                raise HTTPException(422, "une décision pour une instance ne nomme pas de chemin")
+                raise HTTPException(422, "une décision pour un workspace ne nomme pas de chemin")
             return
         if not body.path or not await exists(body.instance, body.path, body.scope):
             raise HTTPException(404, "groupe ou projet introuvable")

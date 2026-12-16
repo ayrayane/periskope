@@ -481,12 +481,10 @@ async def test_a_project_in_prod_without_its_argo_application_fails(tmp_path):
 
 
 async def test_harbor_and_nexus_are_allowed_sources_without_a_list(tmp_path, monkeypatch):
-    """The organisation's own Harbor and Nexus need no listing: supply.allowedSources only adds hosts."""
+    """The workspace's own Harbor and Nexus need no listing: supply.allowedSources only adds hosts."""
     monkeypatch.setenv("PERISKOPE_ALLOWED_SOURCES", "docker.io")
-    monkeypatch.setenv("PERISKOPE_HARBOR_HOSTS", "registry.test")
-    assert (await run_all(context(good(), tmp_path), ["repo.allowed_sources"]))["repo.allowed_sources"].status == CheckStatus.PASS
+    assert (await run_all(context(good(), tmp_path, stores=frozenset({"registry.test"})), ["repo.allowed_sources"]))["repo.allowed_sources"].status == CheckStatus.PASS
     monkeypatch.setenv("PERISKOPE_ALLOWED_SOURCES", "")
-    monkeypatch.setenv("PERISKOPE_HARBOR_HOSTS", "")
     assert (await run_all(context(good(), tmp_path), ["repo.allowed_sources"]))["repo.allowed_sources"].status == CheckStatus.UNKNOWN
 
 

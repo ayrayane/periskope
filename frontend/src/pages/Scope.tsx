@@ -18,7 +18,7 @@ export function ScopeEditor({ where, canEdit }: { where: Where; canEdit: boolean
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [reason, setReason] = useState("");
   const titles = useMemo(() => Object.fromEntries((checks.data ?? []).map((c) => [c.id, c.title])), [checks.data]);
-  const here = where.project ? "projet" : where.instance ? "instance" : "organisation";
+  const here = where.project ? "projet" : where.instance ? "workspace" : "tenant";
 
   const save = useMutation({
     mutationFn: (body: { decision: "retained" | "excluded"; ids: string[] }) =>
@@ -115,9 +115,9 @@ export default function ScopePage() {
       <div className="page-head">
         <h1 id="scope-title" tabIndex={-1}>Cadrage</h1>
         <Select label="Niveau" value={instance} onChange={setInstance}
-          options={[["", "Organisation"], ...(instances.data ?? []).map((i) => [i.slug, `Instance ${i.name}`] as const)]} />
+          options={[["", "Tenant"], ...(instances.data ?? []).map((i) => [i.slug, `Workspace ${i.name}`] as const)]} />
       </div>
-      <p className="muted">Une preuve ou une activité écartée sort du score, de la couverture et de la feuille de route. La décision la plus précise l'emporte : projet, puis instance, puis organisation. Les analyses passées ne changent pas.</p>
+      <p className="muted">Une preuve ou une activité écartée sort du score, de la couverture et de la feuille de route. La décision la plus précise l'emporte : projet, puis workspace, puis tenant. Les analyses passées ne changent pas.</p>
       <ScopeEditor key={instance} where={{ instance: instance || undefined }} canEdit={!!me.data?.admin} />
     </section>
   );
