@@ -3,6 +3,7 @@
 // screen tells the same story. Nothing leaves the browser; writes are refused (read-only demo).
 import catalog from "./catalog.json";
 import { certDemo } from "./cert";
+import { NVD } from "./nvd";
 
 type Status = "pass" | "fail" | "unknown" | "not_applicable";
 type Check = (typeof catalog.checks)[number];
@@ -330,14 +331,19 @@ function dtRoute(p: string, q: URLSearchParams): unknown {
     return { a: treeRow(a), b: treeRow(b), bricks: BRICKS.filter((x) => versionOf(x, a) !== versionOf(x, b)).map((x) => ({ name: brickName(x), a: versionOf(x, a), b: versionOf(x, b) })),
       only_a: fa.filter((x) => !kb.has(x.key)), only_b: fb.filter((x) => !ka.has(x.key)), both: fb.filter((x) => ka.has(x.key)) };
   }
+  const DEMO_FIX: Record<string, [string, string, string]> = {
+    "CVE-2021-44228": ["org.apache.logging.log4j:log4j-core", "2.14.1", "2.17.1"], "CVE-2023-44487": ["io.netty:netty-codec-http2", "4.1.84.Final", "4.1.100.Final"],
+  };
   const cve = /^\/dt\/cve\/(.+)$/.exec(p);
   if (cve) {
     const key = cve[1], places: Record<string, unknown>[] = [], fixed: Record<string, unknown>[] = [], ledger: Record<string, unknown>[] = [];
     for (const t of TREES) for (const x of BRICKS) {
       const f = dtFindings(x, t).find((v) => v.key === key);
       const row = { tree: t.name, env: t.env, tree_active: t.active, brick: brickName(x), version: versionOf(x, t), active: true };
-      if (f) places.push({ ...row, tree_uuid: t.uuid, instance: x.instance, path: x.path, component_name: key === "CVE-2021-44228" ? "org.apache.logging.log4j:log4j-core" : "dépendance",
-        component_version: key === "CVE-2021-44228" ? "2.14.1" : "1.0", title: f.title, severity: f.severity, vector: null, kev: KEV.has(key), epss: epssOf(key),
+      // The component and its fix, as the quick wins name them.
+      const [name, version, fixedIn] = DEMO_FIX[key] ?? ["dépendance", "1.0", null];
+      if (f) places.push({ ...row, tree_uuid: t.uuid, instance: x.instance, path: x.path, component_name: name, component_version: version,
+        fix: fixedIn ? "fixed" : "unknown", fixed_in: fixedIn, major: false, title: f.title, severity: f.severity, vector: null, kev: KEV.has(key), epss: epssOf(key),
         state: t.uuid === "t-prod" && x === BRICKS[0] ? "IN_TRIAGE" : null, analysis_response: t.uuid === "t-prod" && x === BRICKS[0] ? "UPDATE" : null,
         justification: null, detail: t.uuid === "t-prod" && x === BRICKS[0] ? "Patch ciblé livré hors cycle (log4j 2.17.1), version corrigée en qualification" : null,
         analysed_at: t.uuid === "t-prod" && x === BRICKS[0] ? iso(NOW - 2 * DAY) : null, expires_on: null, attributed_at: f.detected_at, status: "open", response: responseOf(f, t.uuid === "t-test" ? ["test"] : ["prod"]) });
@@ -347,7 +353,7 @@ function dtRoute(p: string, q: URLSearchParams): unknown {
       response: responseOf(f, x.topics), deadline_at: SLA[responseOf(f, x.topics)] ? iso(Date.parse(f.detected_at) + SLA[responseOf(f, x.topics)] * 3_600_000) : null });
     if (key === "CVE-2022-22965") ledger.push({ instance: BRICKS[0].instance, path: BRICKS[0].path, opened_at: iso(NOW - 300 * DAY), closed_at: iso(NOW - 250 * DAY), response: "immediate", deadline_at: iso(NOW - 293 * DAY) });
     if (!places.length && !ledger.length) throw new DemoError(404, "CVE introuvable.");
-    return { key, places, fixed_in: fixed, ledger, issues: ISSUES.filter((x) => x.key === key), issue_instances: [...new Set(ledger.map((l) => l.instance))] };
+    return { key, nvd: NVD[key] ?? null, places, fixed_in: fixed, ledger, issues: ISSUES.filter((x) => x.key === key), issue_instances: [...new Set(ledger.map((l) => l.instance))] };
   }
   if (p === "/dt/quickwins") {
     // The bricks that really carry the CVE: the project's own page then says the same.
@@ -406,7 +412,7 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
     }
   }
   if (method !== "GET") throw new DemoError(403, "Démo en lecture seule : aucune analyse ni modification n'est possible ici.");
-  if (p === "/me") return { sub: "demo", username: "demo", admin: false, reads_all: true, cert: true, namespaces: [], maintains: [], pending: [], lookup_url: "https://vulnerability.circl.lu", tenant: "Groupe Démo" };
+  if (p === "/me") return { sub: "demo", username: "demo", admin: false, reads_all: true, cert: true, namespaces: [], maintains: [], pending: [], lookup_url: null, tenant: "Groupe Démo" };
   if (p === "/instances") return INSTANCES.map(({ sonar, ...i }) => i);
   if (p === "/checks") return CHECKS.map((c) => ({ ...c, scope: null }));
   if (p === "/activities") return { version: "5.0.2", items: ACTIVITIES };

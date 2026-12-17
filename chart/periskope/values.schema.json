@@ -45,6 +45,7 @@
         "kevUrl": { "type": "string", "pattern": "^(https?://.*)?$" },
         "certfrUrl": { "type": "string", "pattern": "^(https?://.*)?$" },
         "lookupUrl": { "type": "string", "pattern": "^(https?://.*)?$" },
+        "nvdLink": { "type": "boolean" },
         "epssUrl": { "type": "string", "pattern": "^(https?://.*)?$" },
         "proxy": { "type": "string", "pattern": "^(https?://.*)?$" }
       }

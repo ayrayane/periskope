@@ -13,7 +13,8 @@ async def _init(conn: asyncpg.Connection) -> None:
 
 
 async def connect(url: str | None = None, **kw) -> asyncpg.Pool:
-    return await asyncpg.create_pool(url or os.environ["PERISKOPE_DATABASE_URL"], init=_init, **kw)
+    # No JIT: on these short queries its compilation (about a second at 10 000 projects) costs more than the query it speeds up.
+    return await asyncpg.create_pool(url or os.environ["PERISKOPE_DATABASE_URL"], init=_init, server_settings={"jit": "off"}, **kw)
 
 
 @dataclass(frozen=True)

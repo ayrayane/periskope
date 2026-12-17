@@ -10,12 +10,15 @@ import { branding } from "./lib/branding";
 import QuickFind from "./components/QuickFind";
 import { Glossary } from "./components/Help";
 import Portfolio from "./pages/Portfolio";
-import Project from "./pages/Project";
-import Run from "./pages/Run";
-import ScopePage from "./pages/Scope";
 import { RequireRights } from "./rights";
 
 // The admin screen is for a few people: loaded only when opened.
+const loadProject = () => import("./pages/Project");
+const Project = lazy(loadProject);
+// The page most opened after the dashboard: fetched once the browser is idle, so opening a project shows no loading step.
+(window.requestIdleCallback ?? ((f: () => void) => setTimeout(f, 1500)))(() => void loadProject());
+const Run = lazy(() => import("./pages/Run"));
+const ScopePage = lazy(() => import("./pages/Scope"));
 const Admin = lazy(() => import("./pages/Admin"));
 const Report = lazy(() => import("./pages/Report"));
 const Vulnerabilities = lazy(() => import("./pages/Vulnerabilities"));

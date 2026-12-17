@@ -8,11 +8,12 @@ import { api, Check, DEMO, DtWork, meQuery, ProjectRow, Summary } from "../api";
 import GroupNav, { ScopeCrumbs, useScopeData } from "../components/GroupNav";
 import { Help } from "../components/Help";
 import { ENVS, EnvFilter, ExportBar, HeatmapCard, scopeQuery, TrendCard } from "../components/Pilot";
+import { PracticeCell, Score, Skeleton, when } from "../components/status";
 import Radar from "../components/Radar";
-import { PracticeCell, PracticeCounts, Score, Skeleton, when } from "../components/status";
 import { dimension, practice } from "../labels";
 import { FAMILIES, FamilyIcon, familySlot } from "../components/Dsomm";
 import { span } from "../components/Vulns";
+import Welcome, { useWelcome } from "../components/Welcome";
 
 type Sort = "name" | "score" | "last_run";
 // What moves at a low maturity: the level-1 foundation, the trend, and what is not measured at all.
@@ -121,6 +122,7 @@ export default function Portfolio() {
   );
   // Rights still being read (the banner says so): an empty list is not yet « nothing in your scope ».
   const me = useQuery(meQuery);
+  const [welcome, setWelcome] = useWelcome();
   const reading = !!me.data?.pending?.length && !me.data.reads_all;
   const READING = "Vos droits GitLab sont encore en lecture : vos projets apparaîtront ici d'eux-mêmes.";
   const nothing = s?.total === 0 && <p className="empty">{reading ? READING : env ? "Aucun projet dans cet environnement." : "Aucun projet dans votre périmètre. Vous voyez les projets dont vous êtes membre dans GitLab."}</p>;
@@ -130,18 +132,18 @@ export default function Portfolio() {
       <div className="kpis" aria-label="Chiffres clés" role="group">
         <div className="kpi kpi-score">
           <Score score={s?.score ?? null} coverage={s?.coverage ?? null} size="lg" />
-          <span className="kpi-label">Score moyen <Help term="score" label="le score" /><br />{s ? `${s.measured} projet${s.measured > 1 ? "s" : ""} mesuré${s.measured > 1 ? "s" : ""} sur ${s.total}` : "…"}</span>
+          <span className="kpi-label">Score moyen <Help term="score" label="le score" /><br />{s ? `${s.measured} projet${s.measured > 1 ? "s" : ""} mesuré${s.measured > 1 ? "s" : ""} sur ${s.total}` : "– projets mesurés sur –"}</span>
         </div>
         {/* Green only when no evaluated project misses its foundation: a green 0 would read as good news. The count to complete is the filter's. */}
         {tile(tabUrl("inventaire", { foundation_missing: "true" }), !s?.measured ? "unknown" : s.foundation_missing === 0 ? "pass" : s.foundation_ok === 0 ? "fail" : "amber",
           s ? `${s.foundation_ok}` : "—", "Socle niveau 1 complet",
-          !s ? "" : s.foundation_ok === 0 && s.measured ? `aucun des ${s.measured} projets mesurés : ${s.foundation_missing} à compléter` : `${s.foundation_missing} à compléter sur ${s.measured} mesurés`)}
+          !s ? "– à compléter sur – mesurés" : s.foundation_ok === 0 && s.measured ? `aucun des ${s.measured} projets mesurés : ${s.foundation_missing} à compléter` : `${s.foundation_missing} à compléter sur ${s.measured} mesurés`)}
         {tile(tabUrl("inventaire", { trend: "up" }), "accent", s?.compared ? `${s.improving}` : "—", "En progrès sur 30 jours",
-          s?.compared ? `${s.declining} en recul · ${s.compared} comparables` : "historique de moins de 30 jours")}
+          s?.compared ? `${s.declining} en recul · ${s.compared} comparables` : !s ? "– en recul · – comparables" : "historique de moins de 30 jours")}
         {tile(tabUrl("analyse"), "fail", s?.practices ? `${Math.round(s.practices.missing)}` : "—", "Pratiques absentes par projet",
-          s?.practices ? `en moyenne, sur ${Math.round(s.practices.counted)} attendues` : "aucun projet analysé")}
+          s?.practices ? `en moyenne, sur ${Math.round(s.practices.counted)} attendues` : !s ? "en moyenne, sur – attendues" : "aucun projet analysé")}
         {tile(tabUrl("inventaire", { unmeasured: "true" }), "unknown", s ? `${s.unmeasured}` : "—", "Non mesurés",
-          s ? `${s.never} jamais analysés · ${s.failed} en échec` : "")}
+          s ? `${s.never} jamais analysés · ${s.failed} en échec` : "– jamais analysés · – en échec")}
       </div>
       {nothing}
       {s && s.total > 0 && (
@@ -163,13 +165,6 @@ export default function Portfolio() {
               </ul>
             </div>
           </section>
-          {s.practices && (
-            <section className="card practices-card" aria-labelledby="practices-title">
-              <h2 id="practices-title">Ce que veut dire le score moyen</h2>
-              <p className="card-sub">Pratiques attendues jusqu'au niveau cible, en moyenne par projet analysé</p>
-              <PracticeCounts p={s.practices} />
-            </section>
-          )}
           <Distribution s={s} />
           <TrendCard instance={instance} namespace={namespace} env={env} />
           <div className="heat-area"><HeatmapCard instance={instance} namespace={namespace} env={env} instances={instances} /></div>
@@ -298,14 +293,16 @@ export default function Portfolio() {
           {instance && <ScopeCrumbs instance={instance} namespace={namespace?.split("/").slice(0, -1).join("/") || undefined} instances={instances} />}
           <div className="title-row">
             <h1 id="portfolio-title" tabIndex={-1}>{title}</h1>
+            {!welcome && <button type="button" className="btn-soft" onClick={() => setWelcome(true)}>Par où commencer ?</button>}
             {gitlabUrl && !DEMO && <a className="gitlab-link" href={gitlabUrl} target="_blank" rel="noreferrer">Ouvrir dans GitLab ↗<span className="sr-only"> (nouvel onglet)</span></a>}
           </div>
           <p className="hero-sub">{instance
             ? <>{namespace ? `Groupe ${namespace} et ses sous-groupes` : `Tous les groupes du workspace ${inst?.name ?? instance}`}{inst && <> · <span className="mono">{new URL(inst.url).host}</span></>}. Un score de 100 veut dire que le projet atteint son niveau cible <Help term="score" label="le score" />.</>
-            : <>Tous vos workspaces (un GitLab et ses outils : SonarQube, Dependency-Track, Harbor, Nexus), analysés sur les pratiques DevSecOps (référentiel OWASP DSOMM). Choisissez un workspace ou un groupe à gauche. Un score de 100 veut dire que le projet atteint son niveau cible <Help term="score" label="le score" />.</>}</p>
+            : <>Tous vos projets GitLab, notés sur les pratiques DevSecOps (référentiel OWASP DSOMM) : 100 veut dire que le projet atteint son niveau cible <Help term="score" label="le score" />. À gauche, un workspace (un GitLab et ses outils) ou un groupe pour réduire la vue.</>}</p>
         </div>
         <ExportBar instance={instance} namespace={namespace} env={env} />
       </div>
+      {welcome && <Welcome s={s} analyse={tabUrl("analyse")} onClose={() => { setWelcome(false); document.getElementById("portfolio-title")?.focus(); }} />}
       <div className="tab-bar">
         <div role="tablist" aria-label="Vues du tableau de bord" className="tabs">
           {TABS.map(([key, label], i) => (

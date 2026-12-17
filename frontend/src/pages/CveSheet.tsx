@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { Where } from "../components/GroupNav";
-import { api, ApiError, CveSheet as Sheet, DtPlace, safeHref } from "../api";
+import { api, ApiError, CveSheet as Sheet, DtPlace, NvdRecord, safeHref } from "../api";
 import { DecisionForm, DecisionsCard, ProjectsCard, ThreatCard, useCveContext } from "../components/CertPanel";
 import { treeKind } from "../components/Dtrack";
 import { Skeleton } from "../components/status";
@@ -38,6 +38,7 @@ export default function CveSheet() {
           {first.kev && <span className="badge tone-fail kev" title="Au catalogue KEV de la CISA : exploitée dans la nature">Exploitée (KEV)</span>}{first.title && <span>{first.title}</span>}</>}
           <CveLink k={key} /></p>
       </header>
+      {q.data?.nvd && <NvdCard r={q.data.nvd} />}
       {c && (
         <div className="vulns-split cert-split">
           <div className="cert-col">
@@ -59,13 +60,15 @@ export default function CveSheet() {
             <p className="card-sub">Chaque version de brique où Dependency-Track trouve la CVE, et la décision prise dans Dependency-Track (fichier VEX du dépôt). La réponse qui s'applique, avec le profil et les décisions, est dans « Dans nos projets ».</p>
             {q.data.places.length === 0 ? <p className="muted">Dependency-Track ne la trouve dans aucune version visible : elle vient de GitLab (voir l'historique).</p> : (
               <table aria-labelledby="places-title" className="vuln-table">
-                <thead><tr><th scope="col">Version</th><th scope="col">Brique</th><th scope="col">Composant</th><th scope="col">État</th><th scope="col">Décision dans Dependency-Track</th></tr></thead>
+                <thead><tr><th scope="col">Version</th><th scope="col">Brique</th><th scope="col">Composant</th><th scope="col">Corriger</th><th scope="col">État</th><th scope="col">Décision dans Dependency-Track</th></tr></thead>
                 <tbody>
                   {q.data.places.map((p, i) => (
                     <tr key={i}>
                       <td>{p.tree}<span className="muted small vuln-title">{treeKind(p.env)}{!p.tree_active || !p.active ? " · ne tourne plus" : ""}</span></td>
                       <td>{p.path ? <Link to={`/p/${p.instance}/${p.path}?vue=vulnerabilites`}>{p.brick}</Link> : p.brick} {p.version}<Where instance={p.instance} path={p.path} /></td>
                       <td className="small">{p.component_name}@{p.component_version}</td>
+                      <td className="small">{p.fix === "fixed" ? <>→ <strong>{p.fixed_in}</strong>{p.major && <> <span className="badge tone-warn" title="Change de version majeure : l'API peut changer, à tester avant de livrer">majeure</span></>}</>
+                        : p.fix === "no_fix" ? <span className="t-fail">aucun correctif publié</span> : <span className="muted">—</span>}</td>
                       <td><span className={`badge ${STATUS[p.status][1]}`}>{STATUS[p.status][0]}</span>
                         {p.status === "exception" && p.expires_on && <span className="muted small vuln-title">jusqu'au {day(p.expires_on)}</span>}</td>
                       <td className="small">{p.analysis_response && ANSWER[p.analysis_response] ? `${ANSWER[p.analysis_response]}. ` : ""}{p.detail ?? (p.state && p.state !== "NOT_SET" ? p.state.toLowerCase() : "—")}
@@ -141,5 +144,23 @@ function Issue({ cve, instance, path, open, made, can }: { cve: string; instance
       <button type="button" className="secondary" onClick={() => create.mutate()} disabled={create.isPending}>{create.isPending ? "Création…" : "Créer l'issue"}</button>
       {create.isError && <span className="error small vuln-title" role="alert">{(create.error as Error).message}</span>}
     </>
+  );
+}
+
+/** The NVD record as Dependency-Track mirrors it: what the CVE is, without leaving Periskope nor needing Internet. */
+function NvdCard({ r }: { r: NvdRecord }) {
+  return (
+    <section className="card nvd-card" aria-labelledby="nvd-title">
+      <h2 id="nvd-title">Fiche NVD</h2>
+      <p className="card-sub">Copie de la NVD tenue par Dependency-Track{r.published ? ` · publiée le ${day(r.published)}` : ""}{r.updated ? ` · modifiée le ${day(r.updated)}` : ""}</p>
+      {r.description ? <p className="nvd-text">{r.description}</p> : <p className="muted">Pas encore de description à la NVD.</p>}
+      {r.cwes.length > 0 && <p className="small"><strong>Faiblesse :</strong> {r.cwes.map((c) => c.name ? `${c.id} · ${c.name}` : c.id).join(" ; ")}</p>}
+      {r.references.length > 0 && (
+        <details className="nvd-refs">
+          <summary>Références ({r.references.length})</summary>
+          <ul>{r.references.map((u) => <li key={u}><a href={safeHref(u)} target="_blank" rel="noreferrer">{u}<span className="sr-only"> (nouvel onglet)</span></a></li>)}</ul>
+        </details>
+      )}
+    </section>
   );
 }

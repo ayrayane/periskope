@@ -90,7 +90,8 @@ async def test_run_lifecycle_and_reuse(db, tmp_path):
     # Project, report types, approvals, tokens: what the live checks read again.
     # Plus what the supply-chain and organisation checks read again: the last pipelines' jobs, their three reports, the group's security
     # project, the merged MRs' pipelines, the rebuild report.
-    assert row["gitlab_calls"] == ctx.gl.calls - calls <= 12
+    # 13: the security policies are read again, a policy added since makes the scanners judged again at the same commit.
+    assert row["gitlab_calls"] == ctx.gl.calls - calls <= 13
 
     # Seen on the lab: a fixed check must not keep its stale result because the commit did not move.
     from periskope_collector import analysis

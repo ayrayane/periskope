@@ -1,6 +1,6 @@
 // Navigation by GitLab instance, then group and subgroup, as GitLab itself nests them. Counts and scores roll up to parents.
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, Group, Instance, meQuery, tenantLabel } from "../api";
 
@@ -57,8 +57,8 @@ export default function GroupNav({ instance, namespace }: { instance?: string; n
   const { instances, groups } = useScopeData();
   const scopeUrl = useScopeUrl();
   const [open, setOpen] = useState<Set<string>>(new Set());
-  // The current group's ancestors open by themselves, so a shared link lands on a visible entry.
-  useEffect(() => {
+  // The current group's ancestors open by themselves, so a shared link lands on a visible entry; before paint, so the tree does not jump.
+  useLayoutEffect(() => {
     if (!instance) return;
     const segs = namespace?.split("/") ?? [];
     setOpen((o) => new Set([...o, instance, ...segs.map((_, i) => `${instance}:${segs.slice(0, i + 1).join("/")}`)]));

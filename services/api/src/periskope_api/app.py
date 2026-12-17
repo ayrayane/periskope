@@ -8,6 +8,7 @@ import io
 import json
 import re
 import time
+from collections import Counter
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -184,6 +185,8 @@ async def me_(me: Me) -> dict:
             "pending": sorted(me.pending),
             # Where each CVE links: the organisation's Vulnerability-Lookup, else the NVD.
             "lookup_url": env("LOOKUP_URL", "").rstrip("/") or None,
+            # Without Internet (chart vulnFeeds.nvdLink: false), no link to nvd.nist.gov: the sheet shows DT's copy of the NVD record.
+            "nvd_link": env("NVD_LINK", "true") != "false",
             # The tenant's name (chart tenant.name), at the head of the workspaces.
             "tenant": env("TENANT_NAME", "") or None}
 
@@ -381,6 +384,8 @@ async def projects_summary(me: Me, instance: str | None = None, namespace: str |
     envs = await state["db"].fetchrow(
         f"SELECT {', '.join(f"count(*) FILTER (WHERE '{e}' = ANY(p.topics)) AS {e}" for e in ENVS)}, count(*) FILTER (WHERE {NO_ENV}) AS none,"
         f" count(*) AS total FROM projects p WHERE {every}", *every_params)
+    # Each project's foundation and its score 30 days ago are computed once: OFFSET 0 keeps the subquery from being inlined into every
+    # count that reads them.
     row = await state["db"].fetchrow(
         # analysed: projects with at least one run, whatever its outcome. measured: whose last analysis succeeded, the complement of
         # unmeasured; the average score, coverage and score bands are theirs, so the headline never mixes a stale score in.
@@ -391,12 +396,13 @@ async def projects_summary(me: Me, instance: str | None = None, namespace: str |
         f" count(*) FILTER (WHERE s.score >= 50 AND s.score < 75 AND NOT {UNMEASURED}) AS mid,"
         f" count(*) FILTER (WHERE s.score < 50 AND NOT {UNMEASURED}) AS low,"
         # The foundation over the measured projects only, as the headline: a failed analysis is counted in unmeasured, not here.
-        f" count(*) FILTER (WHERE {FOUNDATION} AND NOT {UNMEASURED}) AS foundation_ok, count(*) FILTER (WHERE {FOUNDATION_MISSING}) AS foundation_missing,"
+        f" count(*) FILTER (WHERE s.foundation AND NOT {UNMEASURED}) AS foundation_ok, count(*) FILTER (WHERE s.statuses IS NOT NULL AND NOT {UNMEASURED} AND NOT s.foundation) AS foundation_missing,"
         f" count(*) FILTER (WHERE {UNMEASURED}) AS unmeasured,"
-        f" count(*) FILTER (WHERE s.score > {BEFORE} + 1) AS improving, count(*) FILTER (WHERE s.score < {BEFORE} - 1) AS declining,"
-        f" count({BEFORE}) AS compared,"
-        f" count(s.vulns) AS vulns_measured, {', '.join(f'sum({vuln(k)}) AS vulns_{k}' for k in SEVERITIES)}"
-        f" FROM projects p LEFT JOIN project_status s ON s.project_id = p.id WHERE {where}", *params)
+        f" count(*) FILTER (WHERE s.score > s.before + 1) AS improving, count(*) FILTER (WHERE s.score < s.before - 1) AS declining,"
+        f" count(s.before) AS compared,"
+        f" count(s.vulns) AS vulns_measured, count(s.statuses) AS with_statuses, {', '.join(f'sum({vuln(k)}) AS vulns_{k}' for k in SEVERITIES)}"
+        f" FROM (SELECT s.*, {FOUNDATION} AS foundation, {BEFORE} AS before FROM projects p LEFT JOIN project_status s ON s.project_id = p.id"
+        f" WHERE {where} OFFSET 0) s", *params)
     # The open vulnerabilities of the scope, and the projects most exposed (critical first, then high).
     exposed = await state["db"].fetch(
         f"SELECT p.instance, p.path, s.vulns FROM projects p JOIN project_status s ON s.project_id = p.id"
@@ -407,20 +413,21 @@ async def projects_summary(me: Me, instance: str | None = None, namespace: str |
     dims = await state["db"].fetch(
         "SELECT d.key AS dimension, avg(d.value::text::float) AS score FROM projects p JOIN project_state s ON s.project_id = p.id,"
         f" jsonb_each(s.by_dimension) d WHERE {where} AND jsonb_typeof(d.value) = 'number' GROUP BY d.key ORDER BY d.key", *params)
-    # Every practice missing somewhere in the scope, most missing first, each counted only up to its project's target level.
-    n, lv = len(params) + 1, len(params) + 2
-    gaps = await state["db"].fetch(
-        "SELECT d.key AS activity, max(lv.level) AS level,"
-        " count(*) FILTER (WHERE d.value->>'status' IN ('not_implemented', 'partial')) AS missing,"
-        " count(*) FILTER (WHERE d.value->>'status' IN ('implemented', 'not_implemented', 'partial')) AS measured"
-        f" FROM projects p JOIN project_state s ON s.project_id = p.id, jsonb_each(s.statuses) d, unnest(${n}::text[], ${lv}::int[]) AS lv(name, level)"
-        f" WHERE {where} AND lv.name = d.key AND lv.level <= p.target_level"
-        " GROUP BY d.key HAVING count(*) FILTER (WHERE d.value->>'status' IN ('not_implemented', 'partial')) > 0"
-        " ORDER BY missing DESC, level, d.key", *params, NAMES, LEVELS)
+    # Each practice of the scope up to its project's target level, counted by status in one pass over the statuses: the practices missing
+    # somewhere (most missing first), and the average practices per analysed project by status, what the mean score stands for.
     n = len(params) + 1
-    avg = await state["db"].fetchrow(
-        f"SELECT count(x) AS projects, {', '.join(f'avg((x->>{k!r})::float) AS {k}' for k in ('done', 'partial', 'missing', 'unknown', 'counted'))}"
-        f" FROM (SELECT {practices(n)} AS x FROM projects p JOIN project_state s ON s.project_id = p.id WHERE {where}) t", *params, NAMES, LEVELS)
+    st = "d.value->>'status'"
+    per = await state["db"].fetch(
+        f"SELECT d.key AS activity, max(lv.level) AS level, count(*) FILTER (WHERE {st} = 'implemented') AS done,"
+        f" count(*) FILTER (WHERE {st} = 'partial') AS partial, count(*) FILTER (WHERE {st} = 'not_implemented') AS not_done,"
+        f" count(*) FILTER (WHERE {st} = 'unknown') AS unknown, count(*) FILTER (WHERE {st} NOT IN ('not_applicable', 'out_of_scope')) AS counted"
+        f" FROM projects p JOIN project_state s ON s.project_id = p.id, jsonb_each(s.statuses) d, unnest(${n}::text[], ${n + 1}::int[]) AS lv(name, level)"
+        f" WHERE {where} AND lv.name = d.key AND lv.level <= p.target_level GROUP BY d.key", *params, NAMES, LEVELS)
+    gaps = sorted(({"activity": g["activity"], "level": g["level"], "missing": g["partial"] + g["not_done"], "measured": g["done"] + g["partial"] + g["not_done"]}
+                   for g in per if g["partial"] + g["not_done"]), key=lambda g: (-g["missing"], g["level"], g["activity"]))
+    analysed = row.pop("with_statuses")
+    practices_avg = {"projects": analysed, **{k: sum(g[c] for g in per) / analysed for k, c in (
+        ("done", "done"), ("partial", "partial"), ("missing", "not_done"), ("unknown", "unknown"), ("counted", "counted"))}} if analysed else None
     r = await rules(state["db"])
     late = await state["db"].fetch(
         f"SELECT {r.response} AS response, count(*) AS n, count(*) FILTER (WHERE {overdue(r)}) AS overdue,"
@@ -435,9 +442,9 @@ async def projects_summary(me: Me, instance: str | None = None, namespace: str |
         f" WHERE {where} AND s.score IS NOT NULL ORDER BY s.score, p.path LIMIT 3", *params)
     return {**row, "envs": dict(envs), "dimensions": {d["dimension"]: d["score"] for d in dims},
             # Each absent practice with its DSOMM family (dimension), the grouping of the profile.
-            "gaps": [{**dict(g), "dimension": ACTIVITIES[g["activity"]].dimension} for g in gaps], "lowest": [dict(r) for r in lowest],
+            "gaps": [{**g, "dimension": ACTIVITIES[g["activity"]].dimension} for g in gaps], "lowest": [dict(r) for r in lowest],
             # Average practices per analysed project, by status: what the mean score stands for.
-            "practices": dict(avg) if avg["projects"] else None,
+            "practices": practices_avg,
             "vuln_coverage": {b: 0 for b in ("reporting", "clean", "blind", "unmeasured")} | {c["bucket"]: c["n"] for c in cover},
             # None when no project of the scope is measured (GitLab without Ultimate): unknown, not zero.
             "vulns": {**vulns, "total": sum(vulns.values()), "projects": measured, "exposed": [dict(e) for e in exposed],
@@ -618,12 +625,13 @@ async def export_csv(me: Me, filters: Annotated[ListFilters, Depends()], instanc
         buf.truncate()
         # A server-side cursor: the whole scope never sits in memory at once.
         async with state["db"].acquire() as conn, conn.transaction():
+            n = 0
             async for r in conn.cursor(sql, *params, prefetch=200):
+                n += 1
                 # Practices the current referential no longer has (until re-analysis after an upgrade) are left out.
                 statuses = {name: v for name, v in (r["statuses"] or {}).items() if name in ACTIVITIES}
                 if not detail:
-                    counts = {k: sum(1 for name, v in statuses.items() if v.get("status") == k and ACTIVITIES[name].level <= r["target_level"])
-                              for k in ("implemented", "partial", "not_implemented", "unknown")}
+                    counts = Counter(v.get("status") for name, v in statuses.items() if ACTIVITIES[name].level <= r["target_level"])
                     w.writerow([cell(x) for x in (r["instance"], r["namespace_path"], r["path"], " ".join(e for e in ENVS if e in r["topics"]), r["target_level"],
                                 None if r["score"] is None else round(r["score"], 1), None if r["coverage"] is None else round(r["coverage"], 1),
                                 r["last_success_at"].isoformat() if r["last_success_at"] else None, r["last_error"],
@@ -635,9 +643,12 @@ async def export_csv(me: Me, filters: Annotated[ListFilters, Depends()], instanc
                         proof = " | ".join(f"{c.title} : {results[c.id].get('message', '')}" for c in by_activity.get(name, []) if c.id in results)
                         w.writerow([cell(x) for x in (r["instance"], r["namespace_path"], r["path"], labels.dimension(a.dimension), labels.practice(name), a.level,
                                     "oui" if a.level <= r["target_level"] else "non", STATUS_FR.get(v.get("status"), v.get("status")), proof)])
-                yield buf.getvalue()
-                buf.seek(0)
-                buf.truncate()
+                # A chunk per 200 projects, not one per row: the response is then several times faster.
+                if n % 200 == 0:
+                    yield buf.getvalue()
+                    buf.seek(0)
+                    buf.truncate()
+        yield buf.getvalue()
 
     name = "periskope-" + "-".join(x for x in (instance, namespace, environment, "detail" if detail else "projets") if x) + ".csv"
     name = re.sub(r"[^A-Za-z0-9._-]", "_", name)  # query text never reaches the header as is

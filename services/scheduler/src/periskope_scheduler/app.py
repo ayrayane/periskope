@@ -20,7 +20,7 @@ from periskope_db import connect, decisions, environment, runs, vulns
 from periskope_db import settings as hot
 from periskope_db.bootstrap import bootstrap
 
-from periskope_scheduler import argocd, dtrack, feeds, lookup, storage, tokens
+from periskope_scheduler import argocd, dtrack, feeds, storage, tokens
 
 log = structlog.get_logger()
 TZ = ZoneInfo(env("TIMEZONE", "Europe/Paris"))
@@ -176,11 +176,6 @@ async def dt_sync() -> None:
         return
     # New findings and vectors: scored again in their project's environment.
     log.info("environment", **await environment.refresh(state["db"]))
-    if lookup.configured():
-        try:
-            await lookup.refresh(state["db"])
-        except Exception:
-            log.exception("lookup_failed")
 
 
 async def argocd_sync() -> None:

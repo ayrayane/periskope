@@ -171,6 +171,9 @@ def transport(data: dict[str, Any]) -> httpx.MockTransport:
                 files = {i["path"]: "" for i in data.get("tree") or [] if i["type"] == "blob"} | data["blobs"]
                 blobs = [{"path": p, "rawSize": len(t), "rawTextBlob": t} for p, t in files.items() if p in wanted]
                 return httpx.Response(200, json={"data": {"project": {"repository": {"blobs": {"nodes": blobs}}}}})
+            if "scanExecutionPolicies" in query:
+                pol = data.get("policies")
+                return httpx.Response(200, json={"data": {"project": None if pol is None else {k: {"nodes": pol.get(k, [])} for k in ("scan", "pipeline", "approval")}}})
             if "...ran" in body["query"]:
                 ran = data["ran"] is not None and {"nodes": [{"jobs": {"nodes": [{"name": n} if isinstance(n, str) else n for n in data["ran"]], "pageInfo": {"hasNextPage": data["cut"]}}}]}
                 return httpx.Response(200, json={"data": {"project": {"any": ran, "branch": ran, "tags": ran} if ran else None}})

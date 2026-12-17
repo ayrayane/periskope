@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import statistics
+from collections.abc import Callable
 from datetime import datetime, timedelta
 
 from periskope_core.models import Outcome
@@ -28,25 +29,50 @@ async def ci_match(ctx: Context, pattern: str) -> list[str] | None:
     return [name for name, job in jobs.items() if rx.search(name) or rx.search(str(job.get("extends", ""))) or rx.search(str(job.get("image", ""))) or rx.search(str(job.get("script", "")))]
 
 
+async def enforcers(ctx: Context, kind: str, keep: Callable[[dict], bool]) -> list[str]:
+    """« policy (by whom) » for each enabled security policy of that kind, the project's or one its groups or instance enforce."""
+    return [f"« {p['name']} » ({p['by']})" for p in ((await ctx.policies()) or {}).get(kind, []) if keep(p["yaml"])]
+
+
+async def approval_setting(ctx: Context, key: str) -> list[str]:
+    """The merge request approval policies that turn this setting on (prevent_approval_by_author…): enforced, whatever the project says.
+    shortcut: a policy's branches are taken to include the default branch, as they almost always do (default or protected branches)."""
+    return await enforcers(ctx, "approval", lambda y: (y.get("approval_settings") or {}).get(key) is True)
+
+
 async def ci_ran(ctx: Context, pattern: str, ok: str, absent: str) -> Outcome:
     """A scanner counts when its job is declared and really ran in the last pipelines: a job that rules, a manual start
-    or an earlier failure always skip proves nothing. A failed scanner job ran (it may fail because it found something)."""
+    or an earlier failure always skip proves nothing. A failed scanner job ran (it may fail because it found something).
+    Declared counts the repository's CI and what the administrators enforce outside it: a scan execution policy of the project, its
+    groups or the instance, whose jobs GitLab adds to each pipeline, and a pipeline execution policy's jobs, seen once they ran."""
     jobs = await ci_match(ctx, pattern)
     if jobs is None:
         return Outcome.unknown("CI illisible")
-    if not jobs:
-        return Outcome.fail(absent)
+    rx = re.compile(pattern, re.IGNORECASE)
+    by = await enforcers(ctx, "scan", lambda y: any(rx.search(str(a.get("scan", ""))) for a in y.get("actions") or [] if isinstance(a, dict)))
+    pipeline_by = await enforcers(ctx, "pipeline", lambda y: True)
     ran = await ctx.ran_jobs()
+    # Jobs no repository file declares that ran all the same, counted only when a policy injects jobs: else a lookalike name
+    # (« semgrep-sast-report ») would pass for the scanner.
+    injected = sorted(n for n in (ran[0] if ran and (by or pipeline_by) else ()) if rx.search(n)
+                      and not any(n == j or n.startswith((f"{j} ", f"{j}:")) for j in jobs))
+    if not jobs and not by and not injected:
+        return Outcome.fail(absent)
     if ran is None:
-        out = Outcome.unknown("jobs des pipelines illisibles", jobs=jobs)
+        out = Outcome.unknown("jobs des pipelines illisibles", jobs=jobs, policies=by)
     else:
         names, cut = ran
         # « job 1/3 » (parallel) and « job: [a, b] » (matrix) are runs of « job ».
         done = [j for j in jobs if any(re.fullmatch(re.escape(j) + r"( \d+/\d+|: \[.*\])?", n) for n in names)]
+        if injected or (done and by):
+            # Without a scan policy naming it, the job came from a pipeline execution policy.
+            by = by or pipeline_by
+            return Outcome.ok(f"{ok}, imposée hors du dépôt par {', '.join(by)}", jobs=done + injected, policies=by)
         if done:
             return Outcome.ok(ok, jobs=done)
-        out = (Outcome.unknown("job déclaré, exécution non retrouvée dans la partie lue des pipelines", jobs=jobs) if cut
-               else Outcome.fail("job déclaré mais jamais exécuté dans les derniers pipelines", jobs=jobs))
+        declared = "imposé par " + ", ".join(by) if by and not jobs else "déclaré"
+        out = (Outcome.unknown(f"job {declared}, exécution non retrouvée dans la partie lue des pipelines", jobs=jobs, policies=by) if cut
+               else Outcome.fail(f"job {declared} mais jamais exécuté dans les derniers pipelines", jobs=jobs, policies=by))
     # The first pipeline of a new job may still be running: the next run looks again, even at the same commit.
     out.pending = True
     return out
@@ -135,7 +161,7 @@ async def injection_open(ctx: Context) -> Outcome:
     return await open_vulns(ctx, {"CWE-89", "CWE-78", "CWE-77"}, {"sast", "dast"})
 
 
-@check("gitlab.secret_detection", Depends.COMMIT, "Inclure le template ou le composant Secret-Detection dans la CI, et vérifier que son job s'exécute.")
+@check("gitlab.secret_detection", Depends.COMMIT, "Inclure le template ou le composant Secret-Detection dans la CI, et vérifier que son job s'exécute Un administrateur peut aussi l'imposer à tout un groupe par une politique d'exécution de scan.")
 async def secret_detection(ctx: Context) -> Outcome:
     return await ci_ran(ctx, r"secret[_-]detection|gitleaks|trufflehog|detect-secrets",
                         "détection de secrets exécutée dans la CI", "aucun job de détection de secrets")
@@ -209,12 +235,17 @@ async def approvals_required(ctx: Context) -> Outcome:
     settings, rule = await ctx.approvals(), await ctx.default_rule()
     if settings is None:
         return Outcome.unknown("réglages d'approbation illisibles")
-    required = max([settings.get("approvals_before_merge") or 0] + [r["approvalsRequired"] for r in nodes(rule, "approvalRules") or []])
+    # An approval policy on every merge request (rule any_merge_request) requires its approvals whatever the project's own rules.
+    policies = ((await ctx.policies()) or {}).get("approval", [])
+    by_policy = [a.get("approvals_required") or 0 for p in policies if any(r.get("type") == "any_merge_request" for r in p["yaml"].get("rules") or [] if isinstance(r, dict))
+                 for a in p["yaml"].get("actions") or [] if isinstance(a, dict) and a.get("type") == "require_approval"]
+    required = max([settings.get("approvals_before_merge") or 0] + [r["approvalsRequired"] for r in nodes(rule, "approvalRules") or []] + by_policy)
     if required < 1:
         return Outcome.fail("aucune approbation requise")
-    if settings.get("merge_requests_author_approval"):
+    author_blocked = await approval_setting(ctx, "prevent_approval_by_author")
+    if settings.get("merge_requests_author_approval") and not author_blocked:
         return Outcome.fail("l'auteur peut approuver sa propre MR", required=required)
-    return Outcome.ok(f"{required} approbation(s) requise(s), auteur exclu", required=required)
+    return Outcome.ok(f"{required} approbation(s) requise(s), auteur exclu" + (f" (imposé par {', '.join(author_blocked)})" if author_blocked else ""), required=required)
 
 
 @check("gitlab.protected_branch_no_push", Depends.SETTINGS, "Protéger la branche par défaut avec « Allowed to push : No one ».")
@@ -225,6 +256,8 @@ async def protected_branch_no_push(ctx: Context) -> Outcome:
     push = [a["accessLevel"] for a in nodes(rule["branchProtection"], "pushAccessLevels") or []]
     if push and all(level == NO_ONE for level in push):
         return Outcome.ok("push direct interdit")
+    if by := await approval_setting(ctx, "prevent_pushing_and_force_pushing"):
+        return Outcome.ok(f"push direct interdit par {', '.join(by)}", policies=by)
     return Outcome.fail("push direct autorisé sur la branche par défaut", push_levels=push)
 
 
@@ -337,6 +370,8 @@ async def no_force_push(ctx: Context) -> Outcome:
     if rule is None or not rule.get("branchProtection"):
         return Outcome.fail("branche par défaut non protégée")
     if rule["branchProtection"]["allowForcePush"]:
+        if by := await approval_setting(ctx, "prevent_pushing_and_force_pushing"):
+            return Outcome.ok(f"force push interdit par {', '.join(by)}", policies=by)
         return Outcome.fail("force push autorisé", allow_force_push=True)
     return Outcome.ok("force push interdit", allow_force_push=False)
 
@@ -356,6 +391,8 @@ async def secret_push_protection(ctx: Context) -> Outcome:
 async def reset_approvals_on_push(ctx: Context) -> Outcome:
     if not ctx.enterprise:
         return Outcome.unknown("règles d'approbation indisponibles (GitLab sans licence Premium)")
+    if by := await approval_setting(ctx, "remove_approvals_with_new_commit"):
+        return Outcome.ok(f"approbations réinitialisées à chaque push, imposé par {', '.join(by)}", policies=by)
     settings = await ctx.approvals()
     if settings is None or "reset_approvals_on_push" not in settings:
         return Outcome.unknown("réglages d'approbation illisibles")
@@ -388,7 +425,7 @@ async def approved_mrs(ctx: Context) -> Outcome:
     return out(f"{len(ok)}/{len(humans)} MR approuvées par un tiers", share=round(share, 2))
 
 
-@check("gitlab.sast", Depends.COMMIT, "Inclure le template ou le composant SAST dans la CI, et vérifier que son job s'exécute.")
+@check("gitlab.sast", Depends.COMMIT, "Inclure le template ou le composant SAST dans la CI, et vérifier que son job s'exécute Un administrateur peut aussi l'imposer à tout un groupe par une politique d'exécution de scan.")
 async def sast(ctx: Context) -> Outcome:
     return await ci_ran(ctx, r"(^|[-_])sast($|[-_])|semgrep|sonar|bandit|gosec|spotbugs|codeql",
                         "analyse statique exécutée dans la CI", "aucune analyse statique dans la CI")

@@ -39,6 +39,7 @@ env:
   - { name: PERISKOPE_EPSS_URL, value: {{ .Values.vulnFeeds.epssUrl | quote }} }
   - { name: PERISKOPE_CERTFR_URL, value: {{ .Values.vulnFeeds.certfrUrl | quote }} }
   - { name: PERISKOPE_LOOKUP_URL, value: {{ .Values.vulnFeeds.lookupUrl | quote }} }
+  - { name: PERISKOPE_NVD_LINK, value: {{ .Values.vulnFeeds.nvdLink | quote }} }
   - { name: PERISKOPE_FEEDS_PROXY, value: {{ .Values.vulnFeeds.proxy | quote }} }
   - { name: PERISKOPE_DT_URL, value: {{ .Values.dependencyTrack.url | quote }} }
   - { name: PERISKOPE_DT_INSTANCE, value: {{ .Values.dependencyTrack.instance | default (first .Values.instances).slug | quote }} }

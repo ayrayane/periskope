@@ -975,7 +975,6 @@ dependencies = [
     { name = "periskope-db" },
     { name = "periskope-fixes" },
     { name = "pyjwt", extra = ["crypto"] },
-    { name = "structlog" },
     { name = "uvicorn" },
 ]
 
@@ -988,7 +987,6 @@ requires-dist = [
     { name = "periskope-db", editable = "packages/db" },
     { name = "periskope-fixes", editable = "packages/fixes" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.10" },
-    { name = "structlog", specifier = ">=24.4" },
     { name = "uvicorn", specifier = ">=0.32" },
 ]
 
@@ -1015,14 +1013,10 @@ version = "0.1.0"
 source = { editable = "packages/clients" }
 dependencies = [
     { name = "httpx", extra = ["http2"] },
-    { name = "periskope-core" },
 ]
 
 [package.metadata]
-requires-dist = [
-    { name = "httpx", extras = ["http2"], specifier = ">=0.28" },
-    { name = "periskope-core", editable = "packages/core" },
-]
+requires-dist = [{ name = "httpx", extras = ["http2"], specifier = ">=0.28" }]
 
 [[package]]
 name = "periskope-collector"

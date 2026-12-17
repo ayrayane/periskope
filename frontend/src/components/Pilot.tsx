@@ -40,7 +40,7 @@ export function TrendCard({ instance, namespace, env }: Scope) {
   const trend = useQuery({ queryKey: ["trend", qs], queryFn: () => api<Trend>(`/projects/trend?${qs}`), staleTime: 60_000 });
   const t = trend.data;
   const pts = t?.months ?? [];
-  const W = 340, H = 124, P = 26;
+  const W = 680, H = 124, P = 26;
   const x = (i: number) => P + (i / Math.max(1, pts.length - 1)) * (W - 2 * P);
   const y = (v: number) => P + (1 - v / 100) * (H - 2 * P);
   const line = pts.map((m, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(m.score).toFixed(1)}`).join("");
@@ -144,7 +144,7 @@ export function ExportBar({ instance, namespace, env }: Scope) {
   };
   return (
     <div className="export-bar" role="group" aria-label="Exports">
-      <Link className="btn-ink" to={`/rapport${qs ? `?${qs}` : ""}`}>Rapport du périmètre</Link>
+      <Link className="btn-soft" to={`/rapport${qs ? `?${qs}` : ""}`}>Rapport du périmètre</Link>
       <button type="button" className="btn-soft" disabled={!!busy} onClick={() => get(false)}>{busy === "projets" ? "Export…" : "CSV des projets"}</button>
       <button type="button" className="btn-soft" disabled={!!busy} onClick={() => get(true)}>{busy === "detail" ? "Export…" : "CSV détaillé (justifications)"}</button>
       {error && <span className="error" role="alert">{error}</span>}

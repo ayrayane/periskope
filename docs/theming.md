@@ -25,7 +25,6 @@ the rules of the theming work. `frontend/src/theme.test.ts` checks them.
 - Every `@theme` block is `static`: all tokens are in the output, used by a utility or not, so a theme or a `var()` can always read them.
 - A component class must not be a Tailwind utility name: `.table` would also get `display: table`. The four that exist (`grid`,
   `ring`, `sr-only`, `table`) are blocked with `@source not inline(…)` in `globals.css`; the test lists any new one.
-- `cn()` (`src/lib/utils.ts`, clsx and tailwind-merge) joins class names; its token lists follow `tokens.css` (the test checks).
 
 ## Checking a change
 

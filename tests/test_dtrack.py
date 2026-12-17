@@ -65,6 +65,18 @@ SOURCES = {"nvd": {"status": "COMPLETED", "completed_at": ms(NOW - timedelta(day
            "osv": {"status": "FAILED", "completed_at": ms(NOW), "failure_reason": "miroir injoignable"}}   # never completed: no date, stale
 
 
+NVD_LOG4J = {"vulnId": "CVE-2021-44228", "source": "NVD", "description": "Apache Log4j2 JNDI features do not protect against attacker controlled LDAP.",
+             "published": ms(datetime(2021, 12, 10, tzinfo=UTC)), "cwes": [{"cweId": 917, "name": "Expression Language Injection"}],
+             "references": "* [https://logging.apache.org/log4j/2.x/security.html](https://logging.apache.org/log4j/2.x/security.html)\n* [https://x.test/a](https://x.test/a)\n"}
+
+
+# DT's GitHub advisory: its affected components give the version that fixes each package line (an npm line DT also lists is ignored).
+GHSA_LOG4J = {"vulnId": "GHSA-jfh8-c2jp-5v3q", "source": "GITHUB", "affectedComponents": [
+    {"identityType": "PURL", "identity": "pkg:maven/org.example/log4j-core", "versionType": "RANGE", "versionStartIncluding": "0.9", "versionEndExcluding": "1.5"},
+    {"identityType": "CPE", "identity": "cpe:2.3:a:apache:log4j:*:*:*:*:*:*:*:*", "versionType": "RANGE", "versionEndExcluding": "9"}]}
+ASKED: list[str] = []
+
+
 def fake_dt(findings=FINDINGS):
     def handle(req: httpx.Request) -> httpx.Response:
         assert req.headers["X-Api-Key"] == "k"
@@ -85,6 +97,14 @@ def fake_dt(findings=FINDINGS):
             return page(findings[path.rsplit("/", 1)[1]])
         if path == "/api/v1/analysis":
             return httpx.Response(200, json=TRAILS[q["vulnerability"]]) if q["vulnerability"] in TRAILS else httpx.Response(404)
+        if path == "/api/v1/vulnerability/source/NVD/vuln/CVE-2021-44228":
+            return httpx.Response(200, json=NVD_LOG4J)
+        if path.startswith("/api/v1/vulnerability/source/GITHUB/vuln/"):
+            ASKED.append(path.rsplit("/", 1)[1])
+            return httpx.Response(404)
+        if path.startswith("/api/v1/vulnerability/source/OSV/vuln/"):
+            # Only DT's OSV mirror holds the advisory here: read there once GitHub's says 404.
+            return httpx.Response(200, json=GHSA_LOG4J) if path.endswith("GHSA-jfh8-c2jp-5v3q") else httpx.Response(404)
         if path.startswith("/api/v2/vuln-data-sources/"):
             name = path.split("/")[4]
             return httpx.Response(200, json=SOURCES[name]) if name in SOURCES else httpx.Response(404)
@@ -172,29 +192,30 @@ def test_trees_merge_and_access(dt_env, database_url):
     assert [(e["key"], e["expired"], e["expires_on"]) for e in exc["exceptions"]] == [("CVE-2099-0003", True, "2026-01-01")]
     assert [(e["key"], e["justification"]) for e in exc["not_concerned"]] == [("CVE-2099-0002", "CODE_NOT_REACHABLE")]
     # Quick wins: one update per component version, the exploited CVE first; exceptions, VEX and mystery's brick left out. The GitHub
-    # advisory DT names, read from Vulnerability-Lookup, gives the version that fixes it; without one, the latest release is the target.
-    from periskope_scheduler import lookup
-    osv = {"id": "GHSA-jfh8-c2jp-5v3q", "aliases": ["CVE-2021-44228"], "affected": [{"package": {"ecosystem": "Maven", "name": "org.example:log4j-core"},
-           "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0.9"}, {"fixed": "1.5"}]}], "ecosystem_specific": {"x": 1}}]}
-    asked = []
-    vl = httpx.AsyncClient(base_url="https://vl.test", transport=httpx.MockTransport(
-        lambda r: asked.append(r.url.path) or (httpx.Response(200, json=osv) if r.url.path.endswith("GHSA-jfh8-c2jp-5v3q") else httpx.Response(404))))
+    # advisory DT names, read from DT's own GitHub mirror, gives the version that fixes it; without one, the latest release is the target.
+    from periskope_scheduler import dtrack
 
-    async def read_lookup():
+    async def read_advisories():
         pool = await connect(database_url)
         await pool.execute("DELETE FROM vuln_osv")
-        out = await lookup.refresh(pool, vl), await lookup.refresh(pool, vl)
+        ASKED.clear()
+        async with fake_dt() as dt:
+            out = await dtrack.advisories(pool, dt, "gl"), await dtrack.advisories(pool, dt, "gl")
         await pool.close()
         return out
-    # jackson's advisory is unknown there: an answer as well, not asked again within the week.
-    assert asyncio.run(read_lookup()) == ({"read": 2, "failed": 0}, {"read": 0, "failed": 0})
-    assert asked == ["/api/vulnerability/GHSA-aaaa-bbbb-cccc", "/api/vulnerability/GHSA-jfh8-c2jp-5v3q"]
+    # jackson's advisory is unknown to DT: an answer as well, not asked again within the week.
+    assert asyncio.run(read_advisories()) == ({"read": 2, "failed": 0}, {"read": 0, "failed": 0})
+    assert ASKED == ["GHSA-aaaa-bbbb-cccc", "GHSA-jfh8-c2jp-5v3q"]
     wins = api.get("/api/v1/dt/quickwins").json()
     assert [(w["component"], w["version"], w["latest"], w["target"], w["cves"], w["fixed"], w["exploited"]) for w in wins] == [
         ("org.example:log4j-core", "1.0", "2.0", "1.5", 1, 1, 1), ("org.example:jackson", "1.0", "2.0", None, 1, 0, 0),
         ("org.example:xstream", "1.0", "2.0", None, 1, 0, 0), ("org.example:commons-text", "1.0", "2.0", None, 1, 0, 0)]
     assert wins[0]["keys"] == [{"key": "CVE-2021-44228", "severity": "critical", "exploited": True, "fix": "fixed", "fixed_in": "1.5"}]
-    assert wins[0]["projects"] == [{"instance": "gl", "path": "team-a/app", "brick": "team-a/app"}]
+    assert wins[0]["projects"] == [{"instance": "gl", "path": "team-a/app", "brick": "team-a/app"}] and wins[0]["major"] is False
+    # The CVE sheet names the same update for each place: 1.0 → 1.5, within the major version.
+    assert {(p["component_version"], p["fix"], p["fixed_in"], p["major"]) for p in api.get("/api/v1/dt/cve/CVE-2021-44228").json()["places"]} == {("1.0", "fixed", "1.5", False)}
+    from periskope_api.dtrack import major
+    assert major("1.9.2", "2.0.1") and not major("2.14.1", "2.17.1") and not major("1.0", None) and not major("v1", "2")
 
     # Another team: nothing of team-a, not even that a version holds a CVE; its own project, in no aggregate, counts its latest SBOM.
     api.who["v"] = Viewer(f"s-{uuid.uuid4().hex}", "bob", namespaces=frozenset({("gl", "team-ab")}))
@@ -342,3 +363,26 @@ def test_checks_read_the_stored_trees_and_ledger(dt_env, database_url, tmp_path)
                     "ledger.kpi_targets": CheckStatus.NOT_APPLICABLE}
     # Dependency-Track follows no project of that instance: not measured, never a failure.
     assert {elsewhere[i] for i in ("dt.prod_component", "dt.prod_artifact", "dt.prod_dependencies", "dt.same_artifact")} == {CheckStatus.UNKNOWN}
+
+
+def test_the_cve_sheet_carries_dt_nvd_record(dt_env, database_url):
+    """Without Internet, the sheet describes the CVE from DT's NVD mirror; a CVE DT's NVD does not know is an answer, not asked again."""
+    from periskope_scheduler import dtrack
+    asyncio.run(setup(database_url))
+
+    async def read():
+        pool = await connect(database_url)
+        await pool.execute("DELETE FROM vuln_nvd")
+        async with fake_dt() as dt:
+            out = await dtrack.nvd(pool, dt, "gl"), await dtrack.nvd(pool, dt, "gl")
+        await pool.close()
+        return out
+    first, again = asyncio.run(read())
+    assert first["failed"] == 0 and first["read"] >= 2 and again == {"read": 0, "failed": 0}
+    api = dt_env
+    api.who["v"] = Viewer(f"s-{uuid.uuid4().hex}", "alice", namespaces=frozenset({("gl", "team-a")}))
+    assert api.get("/api/v1/dt/cve/CVE-2021-44228").json()["nvd"] == {
+        "description": NVD_LOG4J["description"], "published": "2021-12-10T00:00:00+00:00", "updated": None,
+        "cwes": [{"id": "CWE-917", "name": "Expression Language Injection"}],
+        "references": ["https://logging.apache.org/log4j/2.x/security.html", "https://x.test/a"]}
+    assert api.get("/api/v1/dt/cve/CVE-2099-0004").json()["nvd"] is None

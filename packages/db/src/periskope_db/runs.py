@@ -8,8 +8,6 @@ import asyncpg
 from periskope_core.catalog import CATALOG_VERSION
 from periskope_core.referential import REFERENTIAL_VERSION
 
-EVIDENCE_DAYS = 14
-
 
 class AlreadyActive(Exception):
     def __init__(self, run_id: int):

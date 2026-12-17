@@ -168,7 +168,7 @@ export function QuickWins({ qs }: { qs: URLSearchParams }) {
   return (
     <section className="card" aria-labelledby="qw-title">
       <h2 id="qw-title">Gains rapides</h2>
-      <p className="card-sub">Chaque ligne est une version de dépendance qui porte des CVE ouvertes dans ce qui tourne, et la plus petite version qui les corrige toutes (avis de sécurité lus dans Vulnerability-Lookup). Une dépendance transitive se met à jour par celle qui l'apporte.</p>
+      <p className="card-sub">Chaque ligne est une version de dépendance qui porte des CVE ouvertes dans ce qui tourne, et la plus petite version qui les corrige toutes (avis GitHub lus dans Dependency-Track). Une montée majeure peut casser l'API : elle se planifie avec des tests. Une dépendance transitive se met à jour par celle qui l'apporte.</p>
       {wins.length === 0 ? <p className="muted">Aucune CVE ouverte sur une dépendance.</p> : (
         <table aria-labelledby="qw-title" className="vuln-table">
           <thead><tr><th scope="col">Dépendance</th><th scope="col">Mise à jour</th><th scope="col">CVE retirées</th><th scope="col">Projets</th></tr></thead>
@@ -179,7 +179,7 @@ export function QuickWins({ qs }: { qs: URLSearchParams }) {
               return (
                 <tr key={`${w.component}@${w.version}`}>
                   <td><strong>{name}</strong>{group && <span className="muted small vuln-title">{group}</span>}</td>
-                  <td>{w.target ? <>{w.version} → <strong>{w.target}</strong><span className="muted small vuln-title">
+                  <td>{w.target ? <>{w.version} → <strong>{w.target}</strong>{w.major && <> <span className="badge tone-warn" title="Change de version majeure : l'API peut changer, à tester avant de livrer">majeure</span></>}<span className="muted small vuln-title">
                       corrige {w.fixed === w.cves ? (w.cves > 1 ? `les ${w.cves} CVE` : "la CVE") : `${w.fixed} des ${w.cves} CVE`}{w.no_fix > 0 ? `, ${w.no_fix} sans correctif publié` : ""}
                       {w.latest && w.latest !== w.target ? ` · dernière : ${w.latest}` : ""}</span></>
                     : w.latest && w.latest !== w.version ? <>{w.version} → <strong>{w.latest}</strong><span className="muted small vuln-title">dernière version connue, correctif non vérifié</span></>

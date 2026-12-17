@@ -112,8 +112,12 @@ export interface DtCompare { a: DtVersion["tree"]; b: DtVersion["tree"]; bricks:
 export interface DtPlace { tree_uuid: string; tree: string; env: string | null; tree_active: boolean; brick: string; version: string | null; active: boolean; instance: string | null; path: string | null;
   component_name: string | null; component_version: string | null; title: string | null; severity: keyof Vulns; vector: string | null; kev: boolean; epss: number | null;
   state: string | null; analysis_response: string | null; justification: string | null; detail: string | null; analysed_at: string | null; expires_on: string | null; attributed_at: string | null;
-  status: "open" | "not_concerned" | "exception" | "resolved"; response: Response }
-export interface CveSheet { key: string; places: DtPlace[]; fixed_in: { tree: string; env: string | null; tree_active: boolean; brick: string; version: string | null; active: boolean }[];
+  status: "open" | "not_concerned" | "exception" | "resolved"; response: Response;
+  // The version of the component that fixes it (GitHub advisory in DT), and whether reaching it crosses a major version.
+  fix?: "fixed" | "no_fix" | "unknown"; fixed_in?: string | null; major?: boolean }
+/** The NVD record from Dependency-Track's own mirror: readable without Internet. */
+export interface NvdRecord { description: string | null; published: string | null; updated: string | null; cwes: { id: string; name: string | null }[]; references: string[] }
+export interface CveSheet { key: string; nvd?: NvdRecord | null; places: DtPlace[]; fixed_in: { tree: string; env: string | null; tree_active: boolean; brick: string; version: string | null; active: boolean }[];
   ledger: { instance: string; path: string; opened_at: string; closed_at: string | null; response: Response | null; deadline_at: string | null }[];
   // GitLab issues opened from Periskope to fix it, and the instances where one can be opened with one's own GitLab account.
   issues?: { instance: string; path: string; iid: number; url: string }[]; issue_instances?: string[] }
@@ -121,8 +125,8 @@ export interface DtException { key: string; title: string | null; severity: keyo
   detail: string | null; analysed_at: string | null; expires_on: string | null; expired: boolean | null; brick: string; version: string | null; tree: string; instance: string | null; path: string | null }
 /** One update with its gain: a component version carrying open CVEs in what runs, the version that fixes them, the latest release DT knows. */
 export interface DtQuickWin { component: string; version: string | null; latest: string | null; cves: number; exploited: number; critical: number; high: number;
-  // The first version that fixes every CVE whose fix is known (Vulnerability-Lookup), how many it fixes, and how many have no fix yet.
-  target: string | null; fixed: number; no_fix: number;
+  // The first version that fixes every CVE whose fix is known (GitHub advisories in Dependency-Track), how many it fixes, and how many have no fix yet.
+  target: string | null; fixed: number; no_fix: number; major?: boolean;
   keys: { key: string; severity: keyof Vulns; exploited: boolean; fix: "fixed" | "no_fix" | "unknown"; fixed_in: string | null }[]; projects: { instance: string | null; path: string | null; brick: string }[] }
 type DtBrickRef = { uuid: string; name: string; version: string | null; components: number | null; no_purl: number | null; tree: string; instance: string | null; path: string | null };
 /** What Dependency-Track says needs doing in the scope (null fields when DT is not configured). */
@@ -278,6 +282,8 @@ export interface Me {
   manages?: string[];
   // The organisation's Vulnerability-Lookup, where each CVE links; null: the NVD.
   lookup_url?: string | null;
+  // False without Internet: no link to nvd.nist.gov.
+  nvd_link?: boolean;
   /** The tenant's name: every workspace is in it. */
   tenant?: string | null;
 }

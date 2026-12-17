@@ -11,6 +11,7 @@ import asyncpg
 import httpx
 import structlog
 from periskope_core.settings import dtrack_of, env, instances, secret
+from periskope_core.versions import package
 from periskope_db import settings as hot
 from periskope_db.dt import SEVERITIES, is_exception, rebuild
 
@@ -68,7 +69,7 @@ def finding_row(f: dict) -> dict:
         "component_name": ":".join(filter(None, (c.get("group"), c.get("name")))), "component_version": c.get("version"), "purl": c.get("purl"),
         # The newest release DT's repository analysis found (Maven Central, npm… or the Nexus proxy that mirrors them).
         "latest_version": c.get("latestVersion"),
-        # Its GitHub advisories: their OSV records say which version fixes each package line (lookup.py).
+        # Its GitHub advisories: their affected ranges in DT say which version fixes each package line (advisories below).
         "ghsa": sorted({x for x in [v.get("vulnId"), *(al.get("ghsaId") for al in v.get("aliases") or [])] if str(x or "").startswith("GHSA-")}) or None,
         "vector": v.get("cvssV3Vector") or v.get("cvssV4Vector"), "kev": bool(v.get("isKev") or v.get("kev")), "epss": v.get("epssScore"),
         "state": a.get("state"), "suppressed": bool(a.get("isSuppressed")),
@@ -111,6 +112,12 @@ async def sync(db: asyncpg.Pool) -> dict[str, int]:
             async with client(url, key) as c:
                 for k, v in (await sync_one(db, c, slug)).items():
                     done[k] = done.get(k, 0) + v
+                try:
+                    await nvd(db, c, slug)
+                    await advisories(db, c, slug)
+                except Exception:
+                    # The sheets and quick wins keep last week's records.
+                    log.exception("dt_records_failed", instance=slug)
         except Exception as e:
             log.exception("dt_sync_failed", instance=slug)
             failed = e
@@ -217,3 +224,91 @@ async def sources(db: asyncpg.Pool, dt: httpx.AsyncClient, instance: str) -> Non
             "INSERT INTO dt_sources (instance, name, status, completed_at, error) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (instance, name)"
             " DO UPDATE SET status = $3, completed_at = COALESCE($4, dt_sources.completed_at), error = $5, read_at = now()",
             instance, name, run.get("status"), done, run.get("failure_reason"))
+
+
+RECORDS_PER_RUN = 500
+RECORDS_KEEP_DAYS = 7
+URL = re.compile(r"https?://[^\s)\]>]+")
+
+
+def nvd_record(v: dict) -> dict:
+    """What the CVE sheet shows of DT's NVD record: DT writes the references as Markdown, kept as their bare addresses."""
+    def when(x: Any) -> str | None:
+        d = ms(x)
+        return d.isoformat() if d else (x if isinstance(x, str) else None)
+    return {"description": (v.get("description") or "").strip() or None, "published": when(v.get("published")), "updated": when(v.get("updated")),
+            "cwes": [{"id": f"CWE-{c['cweId']}", "name": c.get("name")} for c in v.get("cwes") or [] if isinstance(c, dict) and c.get("cweId")],
+            "references": list(dict.fromkeys(URL.findall(v.get("references") or "")))}
+
+
+async def nvd(db: asyncpg.Pool, dt: httpx.AsyncClient, instance: str) -> dict[str, int]:
+    """The NVD record of the workspace's CVEs from DT's NVD mirror, so a sheet reads without Internet. A record read (or known absent)
+    stays a week; one that failed is tried again at the next sync."""
+    keys = [r["key"] for r in await db.fetch(
+        "SELECT DISTINCT f.key FROM dt_findings f JOIN dt_projects b ON b.uuid = f.project WHERE b.instance = $1 AND f.cve EXCEPT"
+        f" SELECT key FROM vuln_nvd WHERE error IS NULL AND fetched_at > now() - interval '{RECORDS_KEEP_DAYS} days' ORDER BY 1 LIMIT {RECORDS_PER_RUN}", instance)]
+    read = failed = 0
+    for k in keys:
+        try:
+            resp = await dt.get(f"/v1/vulnerability/source/NVD/vuln/{k}")
+            # Not in DT's NVD mirror (a GitHub advisory alone): an answer too.
+            if resp.status_code != 404:
+                resp.raise_for_status()
+            record, error = (nvd_record(resp.json() or {}) if resp.status_code != 404 else None), None
+            read += 1
+        except (httpx.HTTPError, ValueError) as e:
+            record, error = None, f"HTTP {e.response.status_code}" if isinstance(e, httpx.HTTPStatusError) else type(e).__name__
+            failed += 1
+        await db.execute("INSERT INTO vuln_nvd (key, record, error) VALUES ($1, $2, $3) ON CONFLICT (key) DO UPDATE SET"
+                         " record = CASE WHEN excluded.error IS NULL THEN excluded.record ELSE vuln_nvd.record END, error = excluded.error, fetched_at = now()",
+                         k, record, error)
+    log.info("dt_nvd_read", instance=instance, read=read, failed=failed)
+    return {"read": read, "failed": failed}
+
+
+def affected(v: dict) -> list[dict]:
+    """DT's affected components of an advisory (one per package and range) as OSV writes them, for versions.fixed_in: a range ending
+    before a version gives that version as the fix; a range without an end has no fix yet.
+    shortcut: a range starting after a version (versionStartExcluding) is read as starting at it; GitHub ranges rarely use it."""
+    out = []
+    for c in v.get("affectedComponents") or []:
+        pkg = package(c.get("identity")) if c.get("identityType") == "PURL" else None
+        if not pkg:
+            continue
+        entry = {"package": {"ecosystem": pkg[0], "name": pkg[1]}}
+        if c.get("versionType") == "EXACT":
+            entry["versions"] = [c["version"]] if c.get("version") else []
+        else:
+            start = c.get("versionStartIncluding") or c.get("versionStartExcluding") or "0"
+            end = ({"fixed": c["versionEndExcluding"]} if c.get("versionEndExcluding")
+                   else {"last_affected": c["versionEndIncluding"]} if c.get("versionEndIncluding") else None)
+            entry["ranges"] = [{"type": "ECOSYSTEM", "events": [{"introduced": start}, *([end] if end else [])]}]
+        out.append(entry)
+    return out
+
+
+async def advisories(db: asyncpg.Pool, dt: httpx.AsyncClient, instance: str) -> dict[str, int]:
+    """The affected ranges of the GitHub advisories the workspace's findings name, from DT's GitHub mirror, else its OSV mirror (which
+    carries the GHSA too): the version that fixes each CVE (quick wins, CVE sheet), without Internet. Kept a week; one that failed is
+    tried again at the next sync."""
+    ids = [r["id"] for r in await db.fetch(
+        "SELECT DISTINCT unnest(f.ghsa) AS id FROM dt_findings f JOIN dt_projects b ON b.uuid = f.project WHERE b.instance = $1 EXCEPT"
+        f" SELECT id FROM vuln_osv WHERE error IS NULL AND fetched_at > now() - interval '{RECORDS_KEEP_DAYS} days' ORDER BY 1 LIMIT {RECORDS_PER_RUN}", instance)]
+    read = failed = 0
+    for i in ids:
+        try:
+            for source in ("GITHUB", "OSV"):
+                resp = await dt.get(f"/v1/vulnerability/source/{source}/vuln/{i}")
+                if resp.status_code != 404:
+                    break
+            if resp.status_code != 404:
+                resp.raise_for_status()
+            rows, error = (affected(resp.json() or {}) if resp.status_code != 404 else []), None
+            read += 1
+        except (httpx.HTTPError, ValueError) as e:
+            rows, error = None, f"HTTP {e.response.status_code}" if isinstance(e, httpx.HTTPStatusError) else type(e).__name__
+            failed += 1
+        await db.execute("INSERT INTO vuln_osv (id, affected, error) VALUES ($1, $2, $3) ON CONFLICT (id) DO UPDATE SET"
+                         " affected = coalesce(excluded.affected, vuln_osv.affected), error = excluded.error, fetched_at = now()", i, rows, error)
+    log.info("dt_advisories_read", instance=instance, read=read, failed=failed)
+    return {"read": read, "failed": failed}

@@ -2,37 +2,103 @@
 import { useEffect, useId, useRef, useState } from "react";
 
 export const GLOSSARY = {
-  score: "Part des pratiques DevSecOps (référentiel DSOMM) en place jusqu'au niveau cible du projet. 100 = niveau cible atteint. Une pratique partielle compte pour moitié ; ce qui n'a pas pu être mesuré ne fait pas baisser le score.",
-  couverture: "Part des pratiques que Periskope a réussi à mesurer. Une couverture basse veut dire que le score repose sur peu d'éléments : il manque une source (SonarQube, rapports CI…).",
-  cible: "Niveau DSOMM (1 à 5) que le projet doit atteindre. Seules les pratiques jusqu'à ce niveau comptent dans le score.",
+  // Organisation and scope
+  tenant: "L'ensemble de vos workspaces, sous un seul nom. C'est la vue la plus large du tableau de bord.",
+  workspace: "Un GitLab et les outils qui l'accompagnent : SonarQube, Dependency-Track, Harbor et Nexus. Chaque workspace est analysé avec ses propres outils.",
+  groupe: "Un groupe GitLab et tous ses sous-groupes. Choisir un groupe à gauche du tableau de bord ramène tous les chiffres à ses projets.",
+  perimetre: "Les projets que vous voyez : ceux dont vous êtes membre dans GitLab, ou tout un workspace si vous le gérez. Periskope reprend les droits de GitLab, il n'en donne aucun de plus.",
+  environnement: "Production, Test ou Développement, d'après le topic GitLab du projet (prod, test ou dev). Un projet sans aucun de ces topics est « non classé ».",
+  cadrage: "Ce qu'un administrateur retire de l'analyse, avec une raison : un contrôle ou une pratique, pour un projet, un groupe ou un workspace. Une pratique retirée est « écartée » et ne compte plus dans le score.",
+  journal: "Qui a fait quoi dans Periskope : décisions sur les CVE, profils, cadrage, lancements d'analyse, réglages. En lecture seule.",
+  // DevSecOps maturity
+  dsomm: "OWASP DevSecOps Maturity Model : un référentiel public de pratiques DevSecOps rangées par dimension et par niveau, de 1 (base) à 5 (avancé).",
+  dimension: "Les cinq familles du référentiel DSOMM : Construction et déploiement, Culture et organisation, Mise en œuvre, Collecte d'informations, Tests et vérification.",
   activite: "Une pratique DevSecOps du référentiel OWASP DSOMM, par exemple « branche protégée » ou « scan de secrets ». Chacune a un niveau de 1 (base) à 5 (avancé).",
+  cible: "Niveau DSOMM (1 à 5) que le projet doit atteindre. Seules les pratiques jusqu'à ce niveau comptent dans le score.",
+  socle: "Les pratiques de niveau 1 du référentiel DSOMM : le minimum (code versionné, pipeline, branche protégée, revue de code, détection de secrets…). Un projet a son socle quand toutes sont en place.",
   preuve: "Un contrôle automatique que Periskope fait dans GitLab, le dépôt ou SonarQube. Les preuves décident si une pratique est en place.",
   statuts: "En place : toutes les preuves sont réunies. Partielle : une partie seulement. Absente : aucune. Indéterminée : impossible à vérifier (source muette). Sans objet : ne concerne pas ce projet. Écartée : retirée du périmètre par un administrateur.",
-  socle: "Les pratiques de niveau 1 du référentiel DSOMM : le minimum (code versionné, pipeline, branche protégée, revue de code, détection de secrets…). Un projet a son socle quand toutes sont en place.",
-  dsomm: "OWASP DevSecOps Maturity Model : un référentiel public de pratiques DevSecOps rangées par dimension et par niveau, de 1 (base) à 5 (avancé).",
+  score: "Part des pratiques DevSecOps (référentiel DSOMM) en place jusqu'au niveau cible du projet. 100 = niveau cible atteint. Une pratique partielle compte pour moitié ; ce qui n'a pas pu être mesuré ne fait pas baisser le score.",
+  couverture: "Part des pratiques que Periskope a réussi à mesurer. Une couverture basse veut dire que le score repose sur peu d'éléments : il manque une source (SonarQube, rapports CI…).",
+  tendance: "En progrès ou en recul : le score d'aujourd'hui comparé à celui d'il y a 30 jours. Un projet qui n'a pas encore 30 jours d'historique n'est pas comparable.",
+  corriger: "Sous chaque pratique absente, les étapes concrètes pour la mettre en place dans GitLab. Certaines se corrigent directement : « Corriger dans GitLab » montre d'abord le changement, puis l'applique avec votre propre compte.",
+  // GitLab and CI/CD
+  pipeline: "La suite de jobs que GitLab CI lance à chaque push : construction, tests, scans de sécurité, déploiement. Sans pipeline, aucun contrôle automatique ne tourne.",
+  mr: "Merge request : la demande de fusionner une branche dans une autre. C'est là que se font la revue de code, les approbations et les contrôles du pipeline avant fusion.",
+  branche_protegee: "Une branche (souvent main) sur laquelle on ne peut pas pousser directement ni réécrire l'historique : tout passe par une merge request.",
+  approbation: "L'accord d'une autre personne sur une merge request avant sa fusion. C'est la preuve qu'une revue de code a eu lieu.",
+  commit_signe: "Un commit accompagné d'une signature (GPG, SSH ou certificat X.509) qui prouve qui l'a écrit. GitLab l'affiche « Verified ».",
+  rapports_ci: "Les résultats que publient les jobs de sécurité du pipeline (SAST, secrets, dépendances, conteneurs, DAST). Periskope les lit pour savoir si un scan tourne vraiment, pas seulement s'il est déclaré.",
+  sast: "Static Application Security Testing : l'analyse du code source à la recherche de failles (injection, mauvaise cryptographie…), sans l'exécuter.",
+  dast: "Dynamic Application Security Testing : l'attaque automatique de l'application en marche, de l'extérieur, comme le ferait un attaquant.",
+  secrets: "La recherche de mots de passe, jetons ou clés laissés dans le code ou l'historique Git. Un secret poussé une fois reste dans l'historique : il faut le révoquer.",
+  // Tools
+  sonarqube: "L'outil d'analyse de qualité et de sécurité du code. Sa « quality gate » dit si le code passe le seuil fixé (bugs, failles, couverture de tests).",
+  dependency_track: "L'outil qui reçoit les SBOM des projets et y trouve les CVE connues, version par version. Periskope en tire les vulnérabilités des dépendances.",
+  harbor: "Le registre d'images de conteneurs du workspace. Il scanne les images et peut en refuser une trop vulnérable.",
+  nexus: "Le dépôt de paquets du workspace (npm, Maven, PyPI…), qui sert de miroir contrôlé aux registres publics.",
+  source_autorisee: "Les registres d'où un projet a le droit de tirer images et paquets : le Harbor et le Nexus de son workspace, plus ceux que l'organisation autorise. Une image venue d'ailleurs est signalée.",
+  // Vulnerabilities
+  cve: "Common Vulnerabilities and Exposures : l'identifiant public d'une faille connue, par exemple CVE-2021-44228 (Log4Shell).",
+  cvss: "Common Vulnerability Scoring System : la note de gravité d'une faille, de 0 à 10 (critique à partir de 9). Periskope l'ajuste au contexte du projet grâce à son profil d'exposition.",
   ssvc: "Stakeholder-Specific Vulnerability Categorization : une méthode (CISA) qui décide de l'urgence d'une faille d'après son exploitation, l'exposition du projet et son impact, plutôt que sa seule sévérité. Elle donne quatre réponses : Immédiat, Hors cycle, Planifié, Différé, chacune avec son délai.",
+  delai: "Chaque réponse SSVC a un délai de correction. Passé ce délai, la vulnérabilité est « hors délai » et le tableau de bord la compte comme telle.",
   kev: "Known Exploited Vulnerabilities : le catalogue de la CISA des failles exploitées dans la nature. Une CVE au KEV est attaquée aujourd'hui.",
-  epss: "Exploit Prediction Scoring System : la probabilité qu'une CVE soit exploitée dans les 30 jours, publiée chaque jour par FIRST. Au-dessus de 10 %, l'exploitation est jugée probable.",
+  epss: "Exploit Prediction Scoring System : la probabilité qu'une CVE soit exploitée dans les 30 jours, publiée chaque jour par FIRST. Au-dessus de 10 %, l'exploitation est jugée probable.",
+  certfr: "Les avis et alertes du CERT-FR (ANSSI). Une CVE visée par une alerte CERT-FR est signalée dans les listes.",
   sbom: "Software Bill of Materials : la liste des composants et versions d'un logiciel (format CycloneDX). Sans SBOM, aucun outil ne peut dire quelles CVE touchent le projet : son zéro ne prouve rien.",
+  version_livree: "Une version d'un produit suivie dans Dependency-Track, avec ses composants tels qu'ils sont déployés. Elle dit quelles CVE touchent ce qui tourne vraiment.",
+  profil: "Un type d'environnement décrit une fois par la cellule cyber (exposition, SSO, données, criticité) et attribué à des groupes ou des projets. Il ajuste la gravité de chaque CVE à son contexte.",
+  arbitrer: "Ce que la règle automatique ne tranche pas seule, et que la cellule cyber décide : nouvelle exploitation, proposition d'une équipe, décision qui arrive à échéance, sources en désaccord sur le CVSS.",
   vex: "Vulnerability Exploitability eXchange : un fichier qui déclare qu'une CVE ne touche pas le produit (code jamais appelé, protégé…) ou qu'un risque est accepté jusqu'à une date. C'est ainsi qu'on déclare un faux positif.",
   couverture_vulns: "Part des projets dont on connaît vraiment les vulnérabilités : ceux qui en remontent, et ceux qui publient un SBOM sans CVE trouvée. Les autres ont un zéro qui ne prouve rien.",
   chiffres: "Le score (sur 100) dit quelle part des pratiques attendues jusqu'au niveau cible est en place : 100 = niveau cible atteint. La couverture dit quelle part Periskope a pu vérifier : basse, le score repose sur peu d'éléments.",
 } as const;
+type Term = keyof typeof GLOSSARY;
 
-/** Every term of the glossary on one page, reached from the header. */
+// The glossary page, by theme: the name shown, then the terms in reading order. « chiffres » is only a pop-up, score and coverage together.
+const SECTIONS: { title: string; terms: [Term, string][] }[] = [
+  { title: "Organisation et périmètre", terms: [["tenant", "Tenant"], ["workspace", "Workspace"], ["groupe", "Groupe"], ["perimetre", "Périmètre"], ["environnement", "Environnement"], ["cadrage", "Cadrage"], ["journal", "Journal"]] },
+  { title: "Maturité DevSecOps", terms: [["dsomm", "DSOMM"], ["dimension", "Dimension"], ["activite", "Pratique"], ["cible", "Niveau cible"], ["socle", "Socle niveau 1"], ["preuve", "Preuve"],
+    ["statuts", "États d'une pratique"], ["score", "Score"], ["couverture", "Couverture"], ["tendance", "En progrès, en recul"], ["corriger", "Comment corriger"]] },
+  { title: "GitLab et CI/CD", terms: [["pipeline", "Pipeline"], ["mr", "Merge request"], ["branche_protegee", "Branche protégée"], ["approbation", "Approbation"], ["commit_signe", "Commit signé"],
+    ["rapports_ci", "Rapports de sécurité CI"], ["sast", "SAST"], ["dast", "DAST"], ["secrets", "Détection de secrets"]] },
+  { title: "Outils du workspace", terms: [["sonarqube", "SonarQube"], ["dependency_track", "Dependency-Track"], ["harbor", "Harbor"], ["nexus", "Nexus"], ["source_autorisee", "Source autorisée"]] },
+  { title: "Vulnérabilités", terms: [["cve", "CVE"], ["cvss", "CVSS"], ["ssvc", "SSVC (réponse)"], ["delai", "Délai, hors délai"], ["kev", "KEV (exploitée)"], ["epss", "EPSS"], ["certfr", "CERT-FR"],
+    ["sbom", "SBOM"], ["version_livree", "Version livrée"], ["profil", "Profil d'exposition"], ["arbitrer", "À arbitrer"], ["vex", "VEX, exception, faux positif"], ["couverture_vulns", "Couverture de l'analyse des vulnérabilités"]] },
+];
+const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
+/** Every term of the glossary on one page, reached from the header: by theme, with a search. */
 export function Glossary() {
-  const NAMES: Record<keyof typeof GLOSSARY, string> = { score: "Score", couverture: "Couverture", cible: "Niveau cible", activite: "Pratique", preuve: "Preuve",
-    statuts: "États d'une pratique", socle: "Socle niveau 1", dsomm: "DSOMM", ssvc: "SSVC (réponse)", kev: "KEV (exploitée)", epss: "EPSS",
-    sbom: "SBOM", vex: "VEX, exception, faux positif", couverture_vulns: "Couverture de l'analyse des vulnérabilités", chiffres: "Score et couverture" };
+  const [q, setQ] = useState("");
+  const shown = SECTIONS.map((s) => ({ ...s, terms: s.terms.filter(([k, name]) => fold(`${name} ${GLOSSARY[k]}`).includes(fold(q.trim()))) })).filter((s) => s.terms.length);
+  const count = shown.reduce((a, s) => a + s.terms.length, 0);
   return (
-    <article>
-      <h1 tabIndex={-1}>Glossaire</h1>
-      <dl className="glossary">{(Object.keys(GLOSSARY) as (keyof typeof GLOSSARY)[]).filter((k) => k !== "chiffres").map((k) => <div key={k}><dt>{NAMES[k]}</dt><dd>{GLOSSARY[k]}</dd></div>)}</dl>
+    <article className="glossary-page">
+      <header className="page-head">
+        <h1 tabIndex={-1}>Glossaire</h1>
+        <p className="muted">Les mots de Periskope, de GitLab et de la sécurité, expliqués simplement. Le même mot veut toujours dire la même chose, ici comme dans les bulles « ? » des pages.</p>
+      </header>
+      <div className="glossary-tools">
+        <input type="search" className="glossary-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Chercher un mot : SBOM, socle, pipeline…" aria-label="Chercher dans le glossaire" />
+        <nav aria-label="Thèmes du glossaire" className="glossary-themes">
+          {SECTIONS.map((s, i) => <a key={s.title} href={`#theme-${i}`} onClick={(e) => { e.preventDefault(); document.getElementById(`theme-${i}`)?.scrollIntoView({ behavior: "smooth" }); }}>{s.title}</a>)}
+        </nav>
+      </div>
+      <p className="sr-only" role="status">{q ? `${count} terme${count > 1 ? "s" : ""}` : ""}</p>
+      {shown.length === 0 && <p className="empty">Aucun terme ne contient « {q} ».</p>}
+      {shown.map((s) => { const i = SECTIONS.findIndex((x) => x.title === s.title); return (
+        <section key={s.title} id={`theme-${i}`} aria-labelledby={`theme-${i}-title`} className="glossary-section">
+          <h2 id={`theme-${i}-title`}>{s.title} <span className="muted small">{s.terms.length}</span></h2>
+          <dl className="glossary">{s.terms.map(([k, name]) => <div key={k} id={`terme-${k}`}><dt>{name}</dt><dd>{GLOSSARY[k]}</dd></div>)}</dl>
+        </section>
+      ); })}
     </article>
   );
 }
 
-export function Help({ term, label }: { term: keyof typeof GLOSSARY; label?: string }) {
+export function Help({ term, label }: { term: Term; label?: string }) {
   const [open, setOpen] = useState(false);
   const [at, setAt] = useState({ top: 0, left: 0 });
   const id = useId();

@@ -89,10 +89,11 @@ export function Response({ r }: { r?: string | null }) {
   return x ? <span className={`badge ${x.tone}`} title={x.why}>{x.label}</span> : <span className="muted small">—</span>;
 }
 
-/** A CVE's page outside Periskope: the organisation's Vulnerability-Lookup (every source side by side), else the NVD. */
+/** A CVE's page outside Periskope: the organisation's Vulnerability-Lookup (every source side by side), else the NVD when there is Internet. */
 export function CveLink({ k }: { k: string }) {
-  const base = useQuery(meQuery).data?.lookup_url;
-  if (!base && !k.startsWith("CVE-")) return null;
+  const me = useQuery(meQuery).data;
+  const base = me?.lookup_url;
+  if (!base && (!k.startsWith("CVE-") || me?.nvd_link === false)) return null;
   return <a href={base ? `${base}/vuln/${encodeURIComponent(k)}` : `https://nvd.nist.gov/vuln/detail/${encodeURIComponent(k)}`} target="_blank" rel="noreferrer">
     {base ? "Vulnerability-Lookup" : "Fiche NVD"}<span className="sr-only"> (nouvel onglet)</span></a>;
 }

@@ -239,9 +239,10 @@ async def test_all_pass_on_good_project(tmp_path):
 async def test_good_project_stays_under_call_budget(tmp_path):
     ctx = context(good(), tmp_path)
     await run_all(ctx)
-    # GraphQL project + report types + blobs + executed jobs, approvals, tokens, CI lint, tree, then the supply chain: jobs, three reports,
-    # commits and their signatures, the group's attestation. The spec's ceiling is 15; commit signatures are reused while the commit stays.
-    assert ctx.gl.calls <= 17
+    # GraphQL project + report types + blobs + executed jobs + security policies, approvals, tokens, CI lint, tree, then the supply chain:
+    # jobs, three reports, commits and their signatures, the group's attestation. The spec's ceiling is 15; commit signatures are reused
+    # while the commit stays, and the policies are asked of GitLab Ultimate only.
+    assert ctx.gl.calls <= 18
 
 
 async def test_unreadable_reports_only_touch_the_checks_that_need_them(tmp_path):
@@ -501,3 +502,37 @@ async def test_ledger_checks_follow_a_measured_project_findings_or_not(tmp_path)
                                                         "ledger.kpi_targets": CheckStatus.NOT_APPLICABLE}
     assert CheckStatus.UNKNOWN not in (await statuses(followed=True)).values()
     assert set((await statuses(followed=False)).values()) == {CheckStatus.UNKNOWN}
+
+
+def policy(name, body, source=None):
+    import yaml
+    return {"name": name, "enabled": True, "yaml": yaml.safe_dump(body), "source": source or {"inherited": True, "namespace": {"fullPath": "acme"}}}
+
+
+async def test_scans_and_settings_the_administrators_enforce(tmp_path):
+    """What a group or the instance enforces counts: a scan execution policy's jobs, absent from the repository's CI, and the approval
+    settings of a merge request approval policy, whatever the project's own settings say."""
+    data = good()
+    ci({"test": {"script": ["pytest"]}})(data)
+    data["ran"] = ["test", "secret-detection-0"]
+    data["policies"] = {"scan": [policy("Scans obligatoires", {"actions": [{"scan": "secret_detection"}], "rules": [{"type": "pipeline", "branches": ["*"]}]}),
+                                 policy("SAST central", {"actions": [{"scan": "sast"}]}, source={"inherited": True, "namespace": {"fullPath": "securite-centrale"}})],
+                        "approval": [policy("Revue", {"rules": [{"type": "any_merge_request", "branch_type": "default"}],
+                                                      "actions": [{"type": "require_approval", "approvals_required": 2}],
+                                                      "approval_settings": {"prevent_approval_by_author": True, "prevent_pushing_and_force_pushing": True,
+                                                                            "remove_approvals_with_new_commit": True}})]}
+    set_(("approvals", "merge_requests_author_approval"), True)(data)
+    set_(("approvals", "approvals_before_merge"), 0)(data)
+    set_(("approvals", "reset_approvals_on_push"), False)(data)
+    rule(allowForcePush=True)(data)
+    out = await run_all(context(data, tmp_path), ["gitlab.secret_detection", "gitlab.sast", "gitlab.approvals_required", "gitlab.no_force_push",
+                                                   "gitlab.reset_approvals_on_push"])
+    assert out["gitlab.secret_detection"].status == CheckStatus.PASS and "« Scans obligatoires » (le groupe acme)" in out["gitlab.secret_detection"].message
+    # Enforced by the instance but never seen in a pipeline: the policy proves nothing until its job runs.
+    assert out["gitlab.sast"].status == CheckStatus.FAIL and "imposé par « SAST central » (le groupe securite-centrale)" in out["gitlab.sast"].message
+    assert out["gitlab.approvals_required"].status == CheckStatus.PASS and "2 approbation(s)" in out["gitlab.approvals_required"].message
+    assert all(out[c].status == CheckStatus.PASS and "« Revue »" in out[c].message for c in ("gitlab.no_force_push", "gitlab.reset_approvals_on_push"))
+    # Without the policies (GitLab without Ultimate, or older), the project's own settings decide, as before.
+    data["policies"] = None
+    out = await run_all(context(data, tmp_path), ["gitlab.secret_detection", "gitlab.approvals_required", "gitlab.no_force_push"])
+    assert {o.status for o in out.values()} == {CheckStatus.FAIL}

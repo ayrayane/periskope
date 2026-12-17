@@ -1,10 +1,9 @@
 // @vitest-environment node
 // The theme's rules (docs/theming.md), checked on the sources: a component carries no style value, every var() names a token,
-// a theme only redefines tokens that exist, cn() knows every token, and no component class is also a Tailwind utility.
+// a theme only redefines tokens that exist, and no component class is also a Tailwind utility.
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { THEME_TOKENS } from "./lib/utils";
 
 const root = join(__dirname, "..");
 const read = (path: string) => readFile(join(root, path), "utf8");
@@ -39,18 +38,6 @@ test("dark mode and a fork theme only redefine tokens that exist", async () => {
   for (const file of ["theme/theme.dark.css", "theme/theme.demo.css"]) {
     expect([...defined(await read(file))].filter((v) => !tokens.has(v)), file).toEqual([]);
   }
-});
-
-test("cn() knows every token of the theme", async () => {
-  const tokens = [...defined(await read("theme/tokens.css"))];
-  const names = (prefix: string) => tokens.filter((t) => t.startsWith(prefix) && !t.endsWith("-*")).map((t) => t.slice(prefix.length)).sort();
-  expect([...THEME_TOKENS.text].sort()).toEqual(names("--text-"));
-  expect([...THEME_TOKENS.radius].sort()).toEqual(names("--radius-"));
-  expect([...THEME_TOKENS.shadow].sort()).toEqual(names("--shadow-"));
-  expect([...THEME_TOKENS.container].sort()).toEqual(names("--container-"));
-  expect([...THEME_TOKENS.fontWeight].sort()).toEqual(names("--font-weight-"));
-  expect([...THEME_TOKENS.borderWidth].sort()).toEqual(names("--border-width-"));
-  expect([...THEME_TOKENS.duration].sort()).toEqual(names("--transition-duration-"));
 });
 
 test("no component class is also a Tailwind utility, unless it is never generated", async () => {

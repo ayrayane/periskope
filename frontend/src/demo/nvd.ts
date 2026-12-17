@@ -1,0 +1,36 @@
+// The demo's NVD records, as Dependency-Track's NVD mirror holds them (abridged descriptions, the main references).
+const R = (published: string, cwes: [string, string][], description: string, references: string[]) =>
+  ({ published: `${published}T00:00:00Z`, updated: null, cwes: cwes.map(([id, name]) => ({ id, name })), description, references });
+
+export const NVD: Record<string, ReturnType<typeof R>> = {
+  "CVE-2021-44228": R("2021-12-10", [["CWE-917", "Improper Neutralization of Special Elements used in an Expression Language Statement"], ["CWE-502", "Deserialization of Untrusted Data"]],
+    "Apache Log4j2 2.0-beta9 through 2.15.0 (excluding security releases 2.12.2, 2.12.3, and 2.3.1) JNDI features used in configuration, log messages, and parameters do not protect against attacker controlled LDAP and other JNDI related endpoints. An attacker who can control log messages or log message parameters can execute arbitrary code loaded from LDAP servers when message lookup substitution is enabled.",
+    ["https://logging.apache.org/log4j/2.x/security.html", "https://www.cisa.gov/known-exploited-vulnerabilities-catalog"]),
+  "CVE-2022-22965": R("2022-04-01", [["CWE-94", "Improper Control of Generation of Code ('Code Injection')"]],
+    "A Spring MVC or Spring WebFlux application running on JDK 9+ may be vulnerable to remote code execution (RCE) via data binding. The specific exploit requires the application to run on Tomcat as a WAR deployment.",
+    ["https://tanzu.vmware.com/security/cve-2022-22965"]),
+  "CVE-2022-42889": R("2022-10-13", [["CWE-94", "Improper Control of Generation of Code ('Code Injection')"]],
+    "Apache Commons Text performs variable interpolation, allowing properties to be dynamically evaluated and expanded. Versions 1.5 through 1.9 include interpolation defaults that could result in arbitrary code execution or contact with remote servers if untrusted configuration values are used. Users are recommended to upgrade to 1.10.0.",
+    ["https://lists.apache.org/thread/n2bd4vdsgkqh2tm14l1wyc3jyol7s1om"]),
+  "CVE-2024-3094": R("2024-03-29", [["CWE-506", "Embedded Malicious Code"]],
+    "Malicious code was discovered in the upstream tarballs of xz, starting with version 5.6.0. The liblzma build process extracts a prebuilt object file from a disguised test file, which modifies specific functions in the liblzma code and can intercept and modify data interaction with this library.",
+    ["https://www.openwall.com/lists/oss-security/2024/03/29/4"]),
+  "CVE-2023-44487": R("2023-10-10", [["CWE-400", "Uncontrolled Resource Consumption"]],
+    "The HTTP/2 protocol allows a denial of service (server resource consumption) because request cancellation can reset many streams quickly, as exploited in the wild in August through October 2023.",
+    ["https://www.cisa.gov/news-events/alerts/2023/10/10/http2-rapid-reset-vulnerability-cve-2023-44487"]),
+  "CVE-2023-4863": R("2023-09-12", [["CWE-787", "Out-of-bounds Write"]],
+    "Heap buffer overflow in libwebp in Google Chrome prior to 116.0.5845.187 and libwebp 1.3.2 allowed a remote attacker to perform an out of bounds memory write via a crafted HTML page.", []),
+  "CVE-2024-21626": R("2024-01-31", [["CWE-403", "Exposure of File Descriptor to Unintended Control Sphere"]],
+    "runc is a CLI tool for spawning and running containers on Linux. In runc 1.1.11 and earlier, due to an internal file descriptor leak, an attacker could cause a newly-spawned container process to have a working directory in the host filesystem namespace, allowing for a container escape. Fixed in 1.1.12.",
+    ["https://github.com/opencontainers/runc/security/advisories/GHSA-xr7r-f8xq-vfvv"]),
+  "CVE-2021-23337": R("2021-02-15", [["CWE-94", "Improper Control of Generation of Code ('Code Injection')"]],
+    "Lodash versions prior to 4.17.21 are vulnerable to Command Injection via the template function.", []),
+  "CVE-2022-24999": R("2022-11-26", [["CWE-1321", "Improperly Controlled Modification of Object Prototype Attributes ('Prototype Pollution')"]],
+    "qs before 6.10.3, as used in Express before 4.17.3 and other products, allows attackers to cause a Node process hang because an __ proto__ key can be used.", []),
+  "CVE-2023-26136": R("2023-07-01", [["CWE-1321", "Improperly Controlled Modification of Object Prototype Attributes ('Prototype Pollution')"]],
+    "Versions of the package tough-cookie before 4.1.3 are vulnerable to Prototype Pollution due to improper handling of Cookies when using CookieJar in rejectPublicSuffixes=false mode.", []),
+  "CVE-2024-28849": R("2024-03-14", [["CWE-200", "Exposure of Sensitive Information to an Unauthorized Actor"]],
+    "follow-redirects is an open source, drop-in replacement for Node's http and https modules. When using axios, the Proxy-Authorization header is kept across hosts when redirecting. Fixed in 1.15.6.", []),
+  "CVE-2020-8908": R("2020-12-10", [["CWE-732", "Incorrect Permission Assignment for Critical Resource"]],
+    "A temp directory creation vulnerability exists in all versions of Guava, allowing an attacker with access to the machine to potentially access data in a temporary directory created by the Guava API com.google.common.io.Files.createTempDir().", []),
+};

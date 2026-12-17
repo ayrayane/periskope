@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
@@ -82,6 +84,22 @@ query($path: ID!, $ref: String!, $paths: [String!]!) {
   project(fullPath: $path) { repository { blobs(ref: $ref, paths: $paths) { nodes { path rawSize rawTextBlob } } } }
 }
 """
+
+
+# The security policies that apply to the project, its own and those its groups enforce (a centralized policy comes from the group
+# the instance designates): scans and CI jobs injected into every pipeline, merge request approval settings. Ultimate only, apart
+# from the main query: a GitLab that lacks one of these fields rejects this query alone.
+POLICY_FIELDS = "nodes { name enabled yaml source { ... on GroupSecurityPolicySource { inherited namespace { fullPath } } ... on ProjectSecurityPolicySource { project { fullPath } } } }"
+POLICY_QUERY = """
+query($path: ID!) {
+  project(fullPath: $path) {
+    scan: scanExecutionPolicies(relationship: INHERITED, includeUnscoped: false, first: 50) { %s }
+    pipeline: pipelineExecutionPolicies(relationship: INHERITED, includeUnscoped: false, first: 50) { %s }
+    approval: approvalPolicies(relationship: INHERITED, includeUnscoped: false, first: 50) { %s }
+  }
+}
+""" % ((POLICY_FIELDS,) * 3)
+POLICY_KINDS = ("scan", "pipeline", "approval")
 
 
 # Jobs that really ran (succeeded or failed; skipped, manual and cancelled ones did not) in the last pipelines of any ref
@@ -213,6 +231,39 @@ class Context:
             return {} if not lint.get("valid") and any("does not exist" in e or "Please provide content" in e for e in lint.get("errors", [])) else None
         # Never executed: read in safe mode, size capped by GitLab's own limit.
         return strip_disabled(yaml.safe_load(merged) or {})
+
+    @once
+    async def policies(self) -> dict[str, list[dict[str, Any]]] | None:
+        """Enabled security policies by kind (scan, pipeline, approval), each with its parsed YAML and who enforces it; None when
+        unreadable (GitLab without Ultimate, or older than these fields)."""
+        if not self.enterprise:
+            return None
+        project = ((await self.gl.graphql(POLICY_QUERY, path=self.path)) or {}).get("project")
+        if not project or any(project.get(k) is None for k in POLICY_KINDS):
+            return None
+        out: dict[str, list[dict[str, Any]]] = {}
+        for kind in POLICY_KINDS:
+            out[kind] = []
+            for p in nodes(project, kind) or []:
+                if not p.get("enabled"):
+                    continue
+                src = p.get("source") or {}
+                by = (f"le groupe {src['namespace']['fullPath']}" if src.get("namespace")
+                      else f"le projet de politiques {src['project']['fullPath']}" if src.get("project") else "une politique")
+                try:
+                    body = yaml.safe_load(p.get("yaml") or "") or {}
+                except yaml.YAMLError:
+                    body = {}
+                out[kind].append({"name": p["name"], "by": by, "yaml": body if isinstance(body, dict) else {}})
+        return out
+
+    async def policies_digest(self) -> str:
+        """What the scanner checks read of the policies, as a short hash ("" without any): a policy added or removed by an
+        administrator changes the result at the same commit."""
+        p = await self.policies()
+        if not p or not (p["scan"] or p["pipeline"]):
+            return ""
+        return hashlib.sha256(json.dumps([p["scan"], p["pipeline"]], sort_keys=True, default=str).encode()).hexdigest()[:16]
 
     @once
     async def ran_jobs(self) -> tuple[set[str], bool] | None:

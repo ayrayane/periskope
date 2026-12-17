@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.16.0-skinless — 2026-12-17
+
+- What the GitLab administrators enforce counts (GitLab Ultimate): the security policies of the project and of its groups are read. A scan a scan execution policy enforces (secret detection, SAST, container scanning…) counts as declared though absent from `.gitlab-ci.yml`, and passes once its job ran; a pipeline execution policy's jobs likewise. A merge request approval policy's settings apply whatever the project's own: author excluded, push and force push blocked, approvals removed on each commit, approvals required on every MR. The evidence names the policy and the group enforcing it; a policy added or removed judges the scanners again at the same commit. One more GitLab call per analysis, on Ultimate only.
+- The version that fixes a CVE comes from Dependency-Track's own GitHub (else OSV) mirror, without Internet: Vulnerability-Lookup is no longer read (`vulnFeeds.lookupUrl` only changes where a CVE links). The CVE sheet gains « Corriger », the target version of each affected component; an update that crosses a major version is marked « majeure », in the quick wins too.
+- The CVE sheet shows the NVD record that Dependency-Track mirrors (description, weaknesses, dates, references), read after each DT sync (migration 0022). `vulnFeeds.nvdLink: false` drops the link to nvd.nist.gov, dead without Internet.
+- Faster at 10 000 projects: the dashboard summary from 8.5 s to 1 s, the CSV export from 4.1 s to 1.2 s. PostgreSQL's JIT is off on every connection (its compilation cost more than these queries); the summary reads the practices in one pass; the export streams by 200 rows. The first page loads 385 kB of script instead of 455 kB: the project, run and scope pages load on demand, the project page is fetched once the browser is idle.
+- First visit: « Par où commencer », three steps drawn from the scope's figures (open your project, add what is missing most, treat the urgent vulnerabilities); hidden on request, reopened from the dashboard's title.
+- The glossary: 46 terms in five themes, search ignoring accents, a card and an anchor per term.
+- Less repetition: the dashboard drops « Ce que veut dire le score moyen » (the tile says it), the project sheet its second row of dimension links. Fewer layout shifts on the Vulnérabilités page and the score tile.
+- Removed: `cn()` with clsx and tailwind-merge, the scheduler's Vulnerability-Lookup reader, two unused Python dependencies.
+
 ## 1.15.0-skinless — 2026-12-16
 
 - Tenant and workspaces: a workspace is one GitLab with its own SonarQube, Dependency-Track, Harbor and Nexus; the tenant is every workspace. The interface says « workspace » where it said « instance », and « tenant » where it said « organisation »; the tenant's name (`tenant.name`) heads the list of workspaces (« Tous les workspaces » without one).

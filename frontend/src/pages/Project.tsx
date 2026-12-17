@@ -9,13 +9,13 @@ import FixGuide from "../components/FixGuide";
 import FixIt, { type FixOffer } from "../components/FixIt";
 import GroupNav, { ScopeCrumbs, useScopeData } from "../components/GroupNav";
 import { Help } from "../components/Help";
-import Radar from "../components/Radar";
 import { compareBy, SortTh, StatusFilter, useSort } from "../components/TableTools";
 import { ActivityBadge, CheckBadge, CheckMark, PracticeCounts, RUN_LABEL, Score, Skeleton, TRIGGER, when } from "../components/status";
 import { ProjectBricks } from "../components/Dtrack";
 import { Age, Exploitation, NOT_MEASURED, Response, SevTag, total, VulnBar } from "../components/Vulns";
 import { ScopeEditor } from "./Scope";
 import { dimension as dimLabel, practice } from "../labels";
+import Radar from "../components/Radar";
 
 const TABS = [
   ["activites", "Activités"],
@@ -241,7 +241,8 @@ function Activities({ project, checks, results, activities }: { project: P; chec
     const measured = counted.filter((a) => project.statuses?.[a.name] && project.statuses[a.name].status !== "unknown");
     return counted.length ? Math.round((100 * measured.length) / counted.length) : 0;
   };
-  const summary = useQuery({ queryKey: ["projects-summary"], queryFn: () => api<Summary>("/projects/summary"), staleTime: 30_000 });
+  // The perimeter's average beside the project on the radar: the same query as the dashboard, shared from its cache.
+  const summary = useQuery({ queryKey: ["projects-summary", ""], queryFn: () => api<Summary>("/projects/summary?"), staleTime: 30_000 });
   const sorted = [...byDimension].sort();
   const anchor = (d: string) => `dim-${d.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
   // Opens on what is left to do: the practices already in place are one click away.
@@ -279,7 +280,6 @@ function Activities({ project, checks, results, activities }: { project: P; chec
         ]} />
         <label className="chip"><input type="checkbox" checked={inTarget} onChange={(e) => setInTarget(e.target.checked)} />
           Jusqu'au niveau cible {project.target_level} seulement</label>
-        <nav className="dim-jump" aria-label="Aller à une dimension">{sorted.filter(([, list]) => list.some(keep)).map(([d]) => <a key={d} href={`#${anchor(d)}`}>{dimLabel(d)}</a>)}</nav>
       </div>
       {sorted.filter(([, list]) => list.some(keep)).length === 0 && <p className="empty">Aucune pratique ne correspond à ce filtre.</p>}
       {sorted.filter(([, list]) => list.some(keep)).map(([dimension, list]) => {

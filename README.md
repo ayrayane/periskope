@@ -200,4 +200,6 @@ Periskope itself calls only GitLab, Keycloak and the two feed URLs: no CDN, no w
 5. **Dependency-Track**: its own mirrors of NVD, GitHub and OSV (daily copy in Nexus); Periskope only needs DT's URL.
 6. **KEV and EPSS**: the daily Nexus copy above (`{date}` URLs, filled by a scheduled job on a runner that has Internet). Without it, Periskope works and the response ignores exploitation.
 
-The only link out is « Fiche NVD » on a CVE (nvd.nist.gov, opened in the user's browser): dead without Internet, nothing else depends on it.
+7. **NVD records**: each CVE sheet shows the NVD record (description, weaknesses, dates, references) that DT keeps in its own NVD
+   mirror, read after each DT sync. Set `vulnFeeds.nvdLink: false` to drop the link to nvd.nist.gov, dead without Internet; leave
+   `vulnFeeds.lookupUrl` empty unless an internal Vulnerability-Lookup exists.

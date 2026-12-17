@@ -13,12 +13,10 @@
     "@fontsource-variable/plus-jakarta-sans": "5.3.0",
     "@tanstack/react-query": "5.59.20",
     "@tanstack/react-virtual": "3.10.9",
-    "clsx": "2.1.1",
     "oidc-client-ts": "3.1.0",
     "react": "18.3.1",
     "react-dom": "18.3.1",
-    "react-router-dom": "7.18.7",
-    "tailwind-merge": "3.7.0"
+    "react-router-dom": "7.18.7"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",

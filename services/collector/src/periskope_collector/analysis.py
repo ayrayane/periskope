@@ -138,8 +138,10 @@ async def _analyse(db: asyncpg.Pool, gl: GitLab, run: asyncpg.Record, enterprise
     if sonar_id and (prior_sonar := await runs.reusable_sonar(db, run["project_id"], sonar_id)):
         # Same SonarQube analysis as a previous run: its SonarQube checks stand.
         reuse |= {i: prior_sonar for i, r in REGISTRY.items() if r.depends_on == Depends.SONAR}
+    # The security policies a group or the instance enforces count in the scanner checks: changed, those are judged again.
+    policies = await ctx.policies_digest()
     reused_ids = {i for i, source in reuse.items()
-                  if (r := source["results"].get(i, {})).get("engine") == ENGINE_VERSION and not r.get("pending")}
+                  if (r := source["results"].get(i, {})).get("engine") == ENGINE_VERSION and not r.get("pending") and r.get("policies", "") == policies}
     outcomes = await run_all(ctx, [i for i in REGISTRY if i not in reused_ids])
     approvals, tokens = await ctx.approvals(), await ctx.access_tokens()
     s_hash = settings_hash(project, approvals, tokens)
@@ -147,7 +149,7 @@ async def _analyse(db: asyncpg.Pool, gl: GitLab, run: asyncpg.Record, enterprise
     # The step to take travels with the result: the API never imports the checks.
     results: dict[str, Any] = {
         i: {"status": o.status, "message": o.message, "engine": ENGINE_VERSION, **({"action": REGISTRY[i].action} if o.status != CheckStatus.PASS else {}),
-            **({"pending": True} if o.pending else {})}
+            **({"pending": True} if o.pending else {}), **({"policies": policies} if policies else {})}
         for i, o in outcomes.items()
     }
     for i in reused_ids:

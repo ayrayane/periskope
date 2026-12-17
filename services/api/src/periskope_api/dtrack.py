@@ -3,6 +3,7 @@ DT's work items, and the indicators for management. A viewer sees only the brick
 
 No `from __future__ import annotations` here: FastAPI resolves the closure-local dependencies from real annotations."""
 
+import re
 from functools import cmp_to_key
 from typing import Annotated, Any, Literal
 
@@ -29,6 +30,26 @@ IN_FORCE = ("dt_findings f JOIN dt_projects b ON b.uuid = f.project",
 # The active delivered versions a brick b runs in, or « outside any » for a project in none.
 TREES = (f"coalesce((SELECT string_agg(t.name, ', ' ORDER BY t.name) FROM dt_members m JOIN dt_trees t ON t.uuid = m.tree"
          f" WHERE m.project = b.uuid AND t.active), '{OUTSIDE}')")
+
+
+def fix(osv: dict[str, list], purl: str | None, version: str | None, ghsa: list[str] | None) -> tuple[str, str | None]:
+    """The fix of one finding: the first of its GitHub advisories (affected ranges read from DT's mirror) that covers the package
+    and version in use says ("fixed", version), ("no_fix", None) or, when none does, ("unknown", None)."""
+    pkg = package(purl)
+    for g in ghsa or []:
+        if pkg and version and g in osv and (verdict := fixed_in(osv[g], *pkg, version))[0] != "unknown":
+            return verdict
+    return "unknown", None
+
+
+def major(current: str | None, target: str | None) -> bool:
+    """The update crosses a major version (1.x → 2.x): it may break the API, so it is planned with tests, not merged blind."""
+    a, b = (re.match(r"\d+", v or "") for v in (current, target))
+    return bool(a and b and int(b[0]) > int(a[0]))
+
+
+async def osv_records(db, ids) -> dict[str, list]:
+    return {r["id"]: r["affected"] for r in await db.fetch("SELECT id, affected FROM vuln_osv WHERE id = ANY($1) AND affected IS NOT NULL", sorted(ids))}
 
 
 def configured() -> bool:
@@ -137,7 +158,7 @@ def router(state: dict[str, Any], current, scoped) -> APIRouter:
 
     @r.get("/dt/cve/{key}")
     async def cve(key: str, me: Me) -> dict:
-        """The follow-up sheet of a CVE: every running version where DT found it with its analysis (in a delivered version, else outside any), the
+        """The follow-up sheet of a CVE: its NVD record, every running version where DT found it with its analysis (in a delivered version, else outside any), the
         declared versions of those bricks that no longer carry it, and the ledger of the projects (opened, closed, deadline)."""
         cond, params = visible(me)
         db = state["db"]
@@ -148,7 +169,7 @@ def router(state: dict[str, Any], current, scoped) -> APIRouter:
         places = await db.fetch(
             f"SELECT * FROM (SELECT DISTINCT ON (t.uuid, b.uuid, f.component) t.env AS tree_env,"
             f" t.uuid AS tree_uuid, coalesce(t.name, '{OUTSIDE}') AS tree, CASE WHEN t.uuid IS NULL THEN 'none' END AS env, coalesce(t.active, true) AS tree_active, b.name AS brick, b.version, b.active, p.instance, p.path,"
-            f" f.component_name, f.component_version, f.title, f.severity, f.vector, f.source, f.scope, f.kev OR k.cve IS NOT NULL AS kev, coalesce(ep.score, e.score, f.epss) AS epss,"
+            f" f.component_name, f.component_version, f.purl, f.ghsa, f.title, f.severity, f.vector, f.source, f.scope, f.kev OR k.cve IS NOT NULL AS kev, coalesce(ep.score, e.score, f.epss) AS epss,"
             f" f.state, f.response AS analysis_response, f.justification, f.detail, f.analysed_at, f.expires_on, f.attributed_at,"
             f" {STATUS} AS status, {response} AS response"
             f" FROM dt_findings f JOIN dt_projects b ON b.uuid = f.project LEFT JOIN dt_bricks m ON m.uuid = b.uuid LEFT JOIN dt_trees t ON t.uuid = m.root"
@@ -170,7 +191,17 @@ def router(state: dict[str, Any], current, scoped) -> APIRouter:
         from periskope_api.fixit import enabled  # fixit reads this module's STATUS
         issues = await db.fetch(f"SELECT p.instance, p.path, i.iid, i.url FROM cve_issues i JOIN projects p ON p.id = i.project_id"
                                 f" WHERE i.key = ${len(lparams)} AND {where}", *lparams)
-        return {"key": key, "places": [{k: v for k, v in dict(x).items() if k != "tree_env"} for x in places], "fixed_in": [dict(x) for x in fixed],
+        # The NVD record from DT's mirror (scheduler dtrack.nvd): the sheet describes the CVE without Internet.
+        nvd = await db.fetchval("SELECT record FROM vuln_nvd WHERE key = $1", key)
+        # Each place with the version of its component that fixes the CVE: the update to plan.
+        osv = await osv_records(db, {g for x in places for g in x["ghsa"] or []})
+        rows = []
+        for x in places:
+            row = {k: v for k, v in dict(x).items() if k not in ("tree_env", "purl", "ghsa")}
+            row["fix"], row["fixed_in"] = fix(osv, x["purl"], x["component_version"], x["ghsa"])
+            row["major"] = major(x["component_version"], row["fixed_in"])
+            rows.append(row)
+        return {"key": key, "nvd": nvd, "places": rows, "fixed_in": [dict(x) for x in fixed],
                 "ledger": [dict(x) for x in ledger], "issues": [dict(x) for x in issues],
                 "issue_instances": sorted({x["instance"] for x in ledger if enabled(x["instance"])})}
 
@@ -203,22 +234,18 @@ def router(state: dict[str, Any], current, scoped) -> APIRouter:
             f" FROM {IN_FORCE[0]} LEFT JOIN projects p ON p.id = b.project_id {JOIN_FEEDS}"
             f" WHERE {IN_FORCE[1]} AND {STATUS} = 'open' AND f.component_name <> '' AND {cond}"
             f" GROUP BY f.component_name, f.component_version ORDER BY exploited DESC, critical DESC, high DESC, cves DESC, min({SEV}), component LIMIT 100", *params)
-        ids = sorted({g for x in rows for k in x["keys"] for g in k.get("ghsa") or []})
-        osv = {r["id"]: r["affected"] for r in await db.fetch("SELECT id, affected FROM vuln_osv WHERE id = ANY($1) AND affected IS NOT NULL", ids)}
+        osv = await osv_records(db, {g for x in rows for k in x["keys"] for g in k.get("ghsa") or []})
         out = []
         for x in rows:
             w = dict(x)
-            pkg = package(w.pop("purl"))
+            purl = w.pop("purl")
             for k in w["keys"]:
-                k["fix"], k["fixed_in"] = "unknown", None
-                for g in k.pop("ghsa", None) or []:
-                    if pkg and w["version"] and g in osv and (verdict := fixed_in(osv[g], *pkg, w["version"]))[0] != "unknown":
-                        k["fix"], k["fixed_in"] = verdict
-                        break
+                k["fix"], k["fixed_in"] = fix(osv, purl, w["version"], k.pop("ghsa", None))
             known = [k["fixed_in"] for k in w["keys"] if k["fix"] == "fixed"]
             # The smallest version that fixes them all: the highest of their fixed versions.
             w["target"] = max(known, key=cmp_to_key(lambda a, b: -1 if below(a, b) else 1 if below(b, a) else 0)) if known else None
             w["fixed"], w["no_fix"] = len(known), sum(1 for k in w["keys"] if k["fix"] == "no_fix")
+            w["major"] = major(w["version"], w["target"])
             out.append(w)
         return out
 
