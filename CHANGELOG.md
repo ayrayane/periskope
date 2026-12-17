@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.16.1-skinless — 2026-12-17
+
+- Administration: each workspace lists its connected services in one place, GitLab, SonarQube, Dependency-Track, Harbor and Nexus with the state of their key; a workspace without SonarQube or Dependency-Track says « non relié ». The scheduler's key check names the workspaces each Dependency-Track, Harbor and Nexus serves (Argo CD: the whole tenant), and what to renew names each Dependency-Track's own Secret (`dtrack-<slug>`), never its key.
+
 ## 1.16.0-skinless — 2026-12-17
 
 - What the GitLab administrators enforce counts (GitLab Ultimate): the security policies of the project and of its groups are read. A scan a scan execution policy enforces (secret detection, SAST, container scanning…) counts as declared though absent from `.gitlab-ci.yml`, and passes once its job ran; a pipeline execution policy's jobs likewise. A merge request approval policy's settings apply whatever the project's own: author excluded, push and force push blocked, approvals removed on each commit, approvals required on every MR. The evidence names the policy and the group enforcing it; a policy added or removed judges the scanners again at the same commit. One more GitLab call per analysis, on Ultimate only.

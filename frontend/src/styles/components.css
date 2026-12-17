@@ -934,3 +934,6 @@ a.button-link { display: inline-flex; align-items: center; min-height: var(--min
 .welcome-steps li > :is(.btn-ink, .btn-soft) { margin-top: auto; }
 .welcome-foot { margin: --spacing(7) 0 0; }
 @media (max-width: 1100px) { .welcome-steps { grid-template-columns: 1fr; } }
+
+/* Administration: a workspace's services, one badge per line. */
+.services { list-style: none; margin: 0 0 --spacing(2); padding: 0; display: grid; gap: --spacing(2); justify-items: start; }

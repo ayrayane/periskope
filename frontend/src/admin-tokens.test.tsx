@@ -61,3 +61,22 @@ test("« Vérifier les clés » asks the scheduler, then shows each source and w
   expect(screen.getByText("Renouveler la clé apiKey du secret periskope-dtrack.")).toBeTruthy();
   expect(screen.getByText(/Ajouter l'identifiant de cet hôte dans le secret periskope-registries : sans lui, l'accès anonyme ne prouve rien/)).toBeTruthy();
 });
+
+test("each workspace lists its own services: its Dependency-Track and Harbor, or that it has none", async () => {
+  vi.stubGlobal("fetch", async (url: string) => {
+    const sources = { checked_at: "2026-12-14T09:00:00Z", sources: [
+      { source: "dependency-track", host: "dt-devex.local", state: "ok", workspaces: ["gl"], secret: "dtrack-gl" },
+      { source: "harbor", host: "harbor.local", state: "refused", workspaces: ["gl"] }, { source: "argocd", host: "argo.local", state: "ok", workspaces: [] }] };
+    const other = { ...instance(BEFORE, "ok", "ok"), slug: "gl-2", name: "GitLab Brest", sonar_token: null };
+    const body = url.includes("/overview") ? { instances: [instance(BEFORE, "ok", "ok"), other], sources, scheduler: true, runs_24h: [], active: [], failures_24h: [] }
+      : url.includes("/settings") ? { values: {}, changed: {} } : { items: [] };
+    return { ok: true, status: 200, json: async () => body };
+  });
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><Admin /></MemoryRouter></QueryClientProvider>);
+  const [toulon, brest] = (await screen.findAllByRole("list")).filter((l) => l.classList.contains("services"));
+  expect(toulon.textContent).toContain("Dependency-Track : accepté");
+  expect(toulon.textContent).toContain("Harbor : refusé");
+  expect(brest.textContent).toContain("SonarQube : non relié");
+  expect(brest.textContent).toContain("Dependency-Track : non relié");
+  expect(screen.getByText("tout le tenant")).toBeTruthy();
+});

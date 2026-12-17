@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
-from periskope_core.settings import env, secret
+from periskope_core.settings import env, harbor_hosts, instances, nexus_of, secret
 
 from periskope_scheduler import argocd, dtrack, oci, storage
 
@@ -32,11 +32,14 @@ async def tried(call: Callable[[], Awaitable[httpx.Response]], accepted: Callabl
 
 
 async def check(transport: httpx.AsyncBaseTransport | None = None) -> list[dict[str, Any]]:
-    """Each configured source with its state: ok, refused, unknown, or missing (no key mounted, or no login for that host)."""
+    """Each configured source with its state (ok, refused, unknown, or missing: no key mounted, or no login for that host) and the
+    workspaces it serves: a Dependency-Track, Harbor or Nexus may serve several; Argo CD serves the tenant (no workspace)."""
     kw: dict[str, Any] = {"transport": transport} if transport else {}
     out: list[dict[str, Any]] = []
+    every = instances().values()
 
-    async def one(source: str, where: str, make: Callable[[], httpx.AsyncClient], path: str, accepted: Callable[[httpx.Response], bool] = lambda r: True) -> None:
+    async def one(source: str, where: str, make: Callable[[], httpx.AsyncClient], path: str, accepted: Callable[[httpx.Response], bool] = lambda r: True,
+                  workspaces: list[str] | None = None, **named: str) -> None:
         try:
             client = make()
         except OSError:
@@ -44,10 +47,12 @@ async def check(transport: httpx.AsyncBaseTransport | None = None) -> list[dict[
         else:
             async with client:
                 state = await tried(lambda: client.get(path), accepted)
-        out.append({"source": source, "host": where, "state": state})
+        out.append({"source": source, "host": where, "state": state, "workspaces": workspaces or [], **named})
 
-    for url, key in sorted(set(dtrack.workspaces().values())):
-        await one("dependency-track", host(url), lambda url=url, key=key: dtrack.client(url, key, **kw), "/v1/project?pageSize=1")
+    dts = dtrack.workspaces()
+    for url, key in sorted(set(dts.values())):
+        await one("dependency-track", host(url), lambda url=url, key=key: dtrack.client(url, key, **kw), "/v1/project?pageSize=1",
+                  workspaces=sorted(s for s, dt in dts.items() if dt == (url, key)), secret=key)  # the Secret's name, never its key
     if argocd.configured():
         # Argo CD answers an unknown token on its session with 200 and loggedIn false.
         await one("argocd", host(env("ARGOCD_URL")), lambda: argocd.client(**kw), "/api/v1/session/userinfo", lambda r: bool(r.json().get("loggedIn")))
@@ -55,9 +60,11 @@ async def check(transport: httpx.AsyncBaseTransport | None = None) -> list[dict[
         logins = oci.credentials(secret("periskope-registries") / ".dockerconfigjson")
     except (OSError, ValueError, KeyError):
         logins = {}
-    registries = [("harbor", h, f"https://{h}", "/api/v2.0/projects?page_size=1") for h in sorted(storage.harbor_hosts())]
-    registries += [("nexus", host(url), url, "/service/rest/v1/repositories") for url in sorted({url for url, _ in storage.nexus()})]
-    for source, where, base, path in registries:
+    registries = [("harbor", h, f"https://{h}", "/api/v2.0/projects?page_size=1", sorted(i.slug for i in every if h in harbor_hosts(i)))
+                  for h in sorted(storage.harbor_hosts())]
+    registries += [("nexus", host(url), url, "/service/rest/v1/repositories", sorted(i.slug for i in every if nexus_of(i)[0] == url))
+                   for url in sorted({url for url, _ in storage.nexus()})]
+    for source, where, base, path, served in registries:
         # Without a login a registry answers anonymously: that proves nothing, so it is said missing, not ok.
         login = logins.get(where)
 
@@ -66,7 +73,7 @@ async def check(transport: httpx.AsyncBaseTransport | None = None) -> list[dict[
                 raise FileNotFoundError
             from periskope_scheduler.feeds import trust
             return httpx.AsyncClient(base_url=base, auth=login, timeout=httpx.Timeout(30, connect=10), verify=trust(), **kw)
-        await one(source, where, make, path)
+        await one(source, where, make, path, workspaces=served)
     return out
 
 

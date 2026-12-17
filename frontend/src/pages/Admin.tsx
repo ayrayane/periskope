@@ -19,7 +19,8 @@ interface Overview {
   sources?: { checked_at: string; sources: Source[] } | null;
   scheduler?: boolean;
 }
-interface Source { source: keyof typeof SOURCE; host: string; state: State }
+// The workspaces a key serves (a Dependency-Track, Harbor or Nexus may serve several); none: the tenant's (Argo CD).
+interface Source { source: keyof typeof SOURCE; host: string; state: State; workspaces?: string[]; secret?: string }
 type State = "ok" | "refused" | "unknown" | "missing";
 interface Token { state: Exclude<State, "missing">; checked_at: string | null }
 const TOKEN: Record<State, [string, string]> = { ok: ["accepté", "tone-pass"], refused: ["refusé", "tone-fail"], unknown: ["non vérifié", "tone-muted"],
@@ -38,6 +39,23 @@ function TokenState({ source, t }: { source: string; t: Token }) {
   return <span className={`badge ${TOKEN[t.state][1]}`} title={t.checked_at ? `vérifié ${when(t.checked_at)}` : "jamais vérifié"}>{source} : {TOKEN[t.state][0]}</span>;
 }
 type Instance = Overview["instances"][number];
+
+/** A workspace's services in one place: its GitLab and SonarQube (the collector's tokens), its Dependency-Track, Harbor and Nexus (the
+ *  scheduler's keys). A workspace without SonarQube or Dependency-Track says so: its checks of that tool stay unknown. */
+function Services({ i, sources }: { i: Instance; sources: Source[] | null }) {
+  const mine = (sources ?? []).filter((x) => x.workspaces?.includes(i.slug));
+  // Never checked, or checked by a scheduler older than the workspaces: unknown, not « non relié ».
+  const known = sources !== null && sources.every((x) => x.workspaces);
+  const missing = (label: string) => <span className="badge tone-muted" title="Aucun service de ce type pour ce workspace (periskope-deploy)">{label} : non relié</span>;
+  return (
+    <ul className="services">
+      <li><TokenState source="GitLab" t={i.token} /></li>
+      <li>{i.sonar_token ? <TokenState source="SonarQube" t={i.sonar_token} /> : missing("SonarQube")}</li>
+      {known && !mine.some((x) => x.source === "dependency-track") && <li>{missing("Dependency-Track")}</li>}
+      {mine.map((x) => <li key={`${x.source}/${x.host}`}><span className={`badge ${TOKEN[x.state][1]}`} title={x.host}>{SOURCE[x.source]?.[0] ?? x.source} : {TOKEN[x.state][0]}</span></li>)}
+    </ul>
+  );
+}
 // The secret each collector reads its token from (periskope-deploy): what to renew when the source refuses it.
 const SECRET = (slug: string) => ({ GitLab: `gitlab-token-${slug}`, SonarQube: `sonar-token-${slug}` });
 
@@ -103,7 +121,7 @@ export default function Admin() {
       <section className="group" aria-labelledby="a-instances">
         <h2 id="a-instances">Workspaces</h2>
         <table aria-labelledby="a-instances">
-          <thead><tr><th scope="col">Workspace</th><th scope="col">Projets</th><th scope="col">Synchronisation</th><th scope="col">File</th><th scope="col">Collecteur</th><th scope="col">Jetons</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
+          <thead><tr><th scope="col">Workspace</th><th scope="col">Projets</th><th scope="col">Synchronisation</th><th scope="col">File</th><th scope="col">Collecteur</th><th scope="col">Services connectés</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
           <tbody>
             {o.instances.map((i) => (
               <tr key={i.slug}>
@@ -112,8 +130,8 @@ export default function Admin() {
                 <td>{when(i.last_sync_at)}{i.oldest_overdue && <><br /><span className="error small">en retard depuis {when(i.oldest_overdue)}</span></>}</td>
                 <td>{i.queued}</td>
                 <td>{i.collector ? <span className="badge tone-pass">actif · {i.collector.j_ongoing ?? 0} en cours</span> : <span className="badge tone-fail">aucun collecteur</span>}</td>
-                <td><TokenState source="GitLab" t={i.token} />{i.sonar_token && <><br /><TokenState source="SonarQube" t={i.sonar_token} /></>}
-                  <br /><span className="muted small">{i.token.checked_at ? `vérifiés ${when(i.token.checked_at)}` : "jamais vérifiés"}</span></td>
+                <td><Services i={i} sources={o.sources?.sources ?? null} />
+                  <span className="muted small">{i.token.checked_at ? `jetons vérifiés ${when(i.token.checked_at)}` : "jetons jamais vérifiés"}</span></td>
                 <td><div className="row-actions">
                   <button type="button" className="secondary" disabled={sync.isPending} aria-label={`Synchroniser ${i.name}`} onClick={() => sync.mutate(i.slug)}>Synchroniser</button>
                   <button type="button" className="secondary" disabled={busy(i.slug)} aria-label={`Vérifier les jetons de ${i.name}`}
@@ -147,18 +165,19 @@ export default function Admin() {
 
       <section className="group" aria-labelledby="a-sources">
         <h2 id="a-sources">Clés du scheduler</h2>
-        <p className="muted small">Dependency-Track, Argo CD, Harbor et Nexus : le scheduler les essaie chaque heure, d'un appel en lecture.{" "}
+        <p className="muted small">Dependency-Track, Harbor et Nexus de chaque workspace, et Argo CD : le scheduler les essaie chaque heure, d'un appel en lecture.{" "}
           {o.sources ? `Dernière vérification ${when(o.sources.checked_at)}.` : "Jamais vérifiées."}</p>
         {o.sources && (!o.sources.sources.length ? <p className="muted">Aucune de ces sources n'est configurée.</p> : (
           <table aria-labelledby="a-sources">
-            <thead><tr><th scope="col">Source</th><th scope="col">Hôte</th><th scope="col">Clé</th><th scope="col">À faire</th></tr></thead>
+            <thead><tr><th scope="col">Source</th><th scope="col">Hôte</th><th scope="col">Workspaces</th><th scope="col">Clé</th><th scope="col">À faire</th></tr></thead>
             <tbody>{o.sources.sources.map((x) => (
               <tr key={`${x.source}/${x.host}`}>
                 <td>{SOURCE[x.source]?.[0] ?? x.source}</td><td><code>{x.host}</code></td>
+                <td className="small">{!x.workspaces ? "—" : x.workspaces.length ? x.workspaces.map((s) => o.instances.find((i) => i.slug === s)?.name ?? s).join(", ") : "tout le tenant"}</td>
                 <td><span className={`badge ${TOKEN[x.state][1]}`}>{TOKEN[x.state][0]}</span></td>
-                <td className="small">{x.state === "refused" ? `Renouveler ${SOURCE[x.source]?.[1]}.`
+                <td className="small">{x.state === "refused" ? `Renouveler ${x.secret ? `la clé apiKey du secret ${x.secret}` : SOURCE[x.source]?.[1]}.`
                   : x.state === "missing" ? (x.source === "harbor" || x.source === "nexus"
-                    ? `Ajouter ${SOURCE[x.source][1]} : sans lui, l'accès anonyme ne prouve rien.` : `Monter ${SOURCE[x.source]?.[1]}.`)
+                    ? `Ajouter ${SOURCE[x.source][1]} : sans lui, l'accès anonyme ne prouve rien.` : `Monter ${x.secret ? `la clé apiKey du secret ${x.secret}` : SOURCE[x.source]?.[1]}.`)
                   : x.state === "unknown" ? <span className="muted">La source n'a pas répondu : réessayer plus tard.</span> : <span className="muted">Rien.</span>}</td>
               </tr>
             ))}</tbody>

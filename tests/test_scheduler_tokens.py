@@ -71,10 +71,16 @@ async def test_each_workspace_with_its_own_dependency_track_harbor_and_nexus(sou
         seen.append((r.url.host, r.headers.get("X-Api-Key")))
         return httpx.Response(200, json={"loggedIn": True} if r.url.host == "argo.test" else [])
 
-    found = {(x["source"], x["host"]) for x in await tokens.check(httpx.MockTransport(answer))}
-    assert {("dependency-track", "dt.test"), ("dependency-track", "dt-2.test"), ("harbor", "harbor-2.test"), ("nexus", "nexus-2.test"),
-            ("harbor", "harbor.test"), ("nexus", "nexus.test")} <= found
+    checked = await tokens.check(httpx.MockTransport(answer))
+    # Each key names the workspaces it serves, so the administration shows each workspace with its own services; Argo CD serves the tenant.
+    found = {(x["source"], x["host"]): x["workspaces"] for x in checked}
+    assert found == {("dependency-track", "dt.test"): ["gl"], ("dependency-track", "dt-2.test"): ["gl-2"], ("argocd", "argo.test"): [],
+                     ("harbor", "harbor.test"): ["gl"], ("harbor", "other.test"): ["gl"], ("harbor", "harbor-2.test"): ["gl-2"],
+                     ("nexus", "nexus.test"): ["gl"], ("nexus", "nexus-2.test"): ["gl-2"]}
     assert ("dt-2.test", "dt-key-2") in seen and ("dt.test", "dt-key") in seen
+    # What to renew names each Dependency-Track's own Secret; its content never leaves the scheduler.
+    assert {x["host"]: x["secret"] for x in checked if x["source"] == "dependency-track"} == {"dt.test": "periskope-dtrack", "dt-2.test": "dtrack-gl-2"}
+    assert "dt-key" not in json.dumps(checked)
 
 
 async def test_nothing_configured_nothing_listed(monkeypatch, tmp_path):
