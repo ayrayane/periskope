@@ -2,7 +2,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, download, Env, Heatmap, Instance, Summary, Trend } from "../api";
+import { api, download, Env, Heatmap, Instance, OverviewRow, Summary, Trend } from "../api";
 import { useScopeUrl, Where } from "./GroupNav";
 import { dimension } from "../labels";
 
@@ -20,7 +20,7 @@ export function EnvFilter({ counts }: { counts?: Summary["envs"] }) {
   const pick = (v: string | null) => {
     const next = new URLSearchParams(params);
     if (v) next.set("env", v); else next.delete("env");
-    setParams(next, { replace: true });
+    setParams(next);
   };
   return (
     <div className="status-filter" role="group" aria-label="Environnement">
@@ -42,27 +42,29 @@ export function TrendCard({ instance, namespace, env }: Scope) {
   const pts = t?.months ?? [];
   const W = 680, H = 124, P = 26;
   const x = (i: number) => P + (i / Math.max(1, pts.length - 1)) * (W - 2 * P);
-  const y = (v: number) => P + (1 - v / 100) * (H - 2 * P);
+  // The axis spans the data, rounded to tens: on 0-100 a move from 35 to 54 looks flat.
+  const lo = pts.length ? Math.max(0, Math.floor((Math.min(...pts.map((m) => m.score)) - 5) / 10) * 10) : 0;
+  const hi = pts.length ? Math.min(100, Math.ceil((Math.max(...pts.map((m) => m.score)) + 5) / 10) * 10) : 100;
+  const y = (v: number) => P + (1 - (v - lo) / Math.max(1, hi - lo)) * (H - 2 * P);
   const line = pts.map((m, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(m.score).toFixed(1)}`).join("");
   return (
     <section className="card trend" aria-labelledby="trend-title">
       <h2 id="trend-title">Tendance {pts.length >= 2 && (() => {
-        // The month's change in figures, not only as a slope.
-        const d = Math.round(pts.at(-1)!.score - pts.at(-2)!.score);
-        return <span className="muted small">{Math.round(pts.at(-1)!.score)}/100 · <b className={d > 0 ? "t-pass" : d < 0 ? "t-fail" : ""}>{d > 0 ? `+${d}` : d}</b> sur un mois,
-          {" "}{Math.round(pts.at(-1)!.score - pts[0].score) > 0 ? "+" : ""}{Math.round(pts.at(-1)!.score - pts[0].score)} depuis {MONTH.format(new Date(pts[0].month))}</span>;
+        // The change in figures, not only as a slope.
+        const d = Math.round(pts.at(-1)!.score - pts[0].score);
+        return <span className="muted small"><b className={d > 0 ? "t-pass" : d < 0 ? "t-fail" : ""}>{d > 0 ? `+${d}` : d === 0 ? "stable" : d}</b> depuis {MONTH.format(new Date(pts[0].month))}</span>;
       })()}</h2>
       <p className="card-sub">Score moyen du périmètre, mois par mois, et projets qui ont perdu plus de 5 points en 30 jours</p>
       {pts.length >= 2 ? (
         <svg viewBox={`0 0 ${W} ${H}`} className="trend-chart" role="img"
           aria-label={`Score moyen de ${Math.round(pts[0].score)} à ${Math.round(pts.at(-1)!.score)} sur ${pts.length} mois`}>
-          {[0, 50, 100].map((v) => <g key={v}><line className="grid" x1={P} x2={W - P} y1={y(v)} y2={y(v)} /><text className="axis" x={P - 4} y={y(v) + 3} textAnchor="end">{v}</text></g>)}
+          {[lo, hi].map((v) => <g key={v}><line className="grid" x1={P} x2={W - P} y1={y(v)} y2={y(v)} /><text className="axis" x={P - 4} y={y(v) + 3} textAnchor="end">{v}</text></g>)}
           <text className="axis" x={x(0)} y={H - 1} textAnchor="start">{MONTH.format(new Date(pts[0].month))}</text>
           <text className="axis" x={x(pts.length - 1)} y={H - 1} textAnchor="end">{MONTH.format(new Date(pts.at(-1)!.month))}</text>
-          <path className="area" d={`${line}L${x(pts.length - 1)},${H - P}L${x(0)},${H - P}Z`} />
           <path className="series" d={line} />
-          {pts.map((m, i) => <circle key={m.month} className="point" cx={x(i)} cy={y(m.score)} r={i === pts.length - 1 ? 4.5 : 3}>
-            <title>{`${MONTH.format(new Date(m.month))} : ${Math.round(m.score)}/100 sur ${m.projects} projet${m.projects > 1 ? "s" : ""}`}</title></circle>)}
+          {pts.map((m, i) => <g key={m.month}><circle className="point" cx={x(i)} cy={y(m.score)} r={i === pts.length - 1 ? 4.5 : 3} />
+            {/* A hit target bigger than the dot, carrying the tooltip. */}
+            <circle cx={x(i)} cy={y(m.score)} r={12} fill="transparent"><title>{`${MONTH.format(new Date(m.month))} : ${Math.round(m.score)}/100 sur ${m.projects} projet${m.projects > 1 ? "s" : ""}`}</title></circle></g>)}
         </svg>
       ) : t && <p className="muted small">{pts.length === 1 ? `Un seul mois d'historique (${Math.round(pts[0].score)}/100) : la courbe apparaît au deuxième mois.` : "Pas encore d'historique mensuel."}</p>}
       {t && (t.declining.length === 0 ? <p className="trend-ok">Aucun projet en baisse sur 30 jours.</p> : (
@@ -81,19 +83,59 @@ export function TrendCard({ instance, namespace, env }: Scope) {
   );
 }
 
+/** The overview: one card per child of the scope (workspaces, then groups, then subgroups), the one needing attention first; a click goes
+ *  down one level, where the same view starts again. */
+export function OverviewCards({ instance, namespace, env, instances }: Scope & { instances: Instance[] }) {
+  const scopeUrl = useScopeUrl();
+  const qs = scopeQuery(instance, namespace, env);
+  const q = useQuery({ queryKey: ["overview", qs], queryFn: () => api<OverviewRow[]>(`/groups/overview?${qs}`), staleTime: 60_000 });
+  const rows = q.data ?? [];
+  if (rows.length === 0) return null;
+  const level = !instance ? "Workspaces" : namespace ? "Sous-groupes" : "Groupes";
+  const label = (k: string) => (!instance ? instances.find((i) => i.slug === k)?.name ?? k : k || "Projets du groupe");
+  // The group's own projects have no level below: their card opens them in the inventory.
+  const target = (k: string) => (!instance ? scopeUrl(k) : k ? scopeUrl(instance, namespace ? `${namespace}/${k}` : k) : `/?${scopeQuery(instance, namespace, env)}&onglet=inventaire`);
+  const sorted = [...rows].sort((a, b) => b.immediate - a.immediate || b.overdue - a.overdue || (a.score ?? 101) - (b.score ?? 101));
+  return (
+    <section className="overview-area" aria-labelledby="overview-title">
+      <h2 id="overview-title" className="overview-title">{level} <span className="muted small">{rows.length} · triés par CVE en Immédiat, puis hors délai, puis score</span></h2>
+      <ul className="overview-cards">
+        {sorted.map((r) => {
+          const body = (
+            <>
+              <strong className="ov-name">{label(r.key)}</strong>
+              {/* The score as the dashboard shows it, with its denominator: the measured projects, not a coverage it does not have. */}
+              {r.score == null ? <span className="score score-md muted">Jamais analysé</span>
+                : <span className={`score score-md band-${band(r.score)}`} style={{ ["--pct" as string]: `${r.score}%` }}>
+                  <strong>{Math.round(r.score)}</strong><span className="of">/100</span><span className="gauge" aria-hidden="true" /></span>}
+              <span className="muted small">{r.measured} mesuré{r.measured > 1 ? "s" : ""} sur {r.total} projet{r.total > 1 ? "s" : ""}</span>
+              <span className="ov-facts">
+                {r.immediate > 0 && <span className="badge tone-fail">{r.immediate} CVE en Immédiat</span>}
+                {r.overdue > 0 && <span className="badge tone-warn">{r.overdue} CVE hors délai</span>}
+                {r.immediate + r.overdue === 0 && <span className="badge tone-pass">aucune CVE urgente</span>}
+              </span>
+            </>
+          );
+          return <li key={r.key}><Link to={target(r.key)} className="card ov-card">{body}</Link></li>;
+        })}
+      </ul>
+    </section>
+  );
+}
+
 export function HeatmapCard({ instance, namespace, env, instances }: Scope & { instances: Instance[] }) {
   const scopeUrl = useScopeUrl();
   const qs = scopeQuery(instance, namespace, env);
   const heat = useQuery({ queryKey: ["heatmap", qs], queryFn: () => api<Heatmap>(`/groups/heatmap?${qs}`), staleTime: 60_000 });
   const h = heat.data;
-  if (!h || h.rows.length === 0) return null;
+  if (!h || h.rows.length < 2) return null;
   const level = !instance ? "Workspace" : namespace ? "Sous-groupe" : "Groupe";
   const label = (k: string) => (!instance ? instances.find((i) => i.slug === k)?.name ?? k : k || "Projets du groupe");
   const target = (k: string) => (!instance ? scopeUrl(k) : k ? scopeUrl(instance, namespace ? `${namespace}/${k}` : k) : null);
   return (
     <section className="card heat" aria-labelledby="heat-title">
       <h2 id="heat-title">Carte de chaleur</h2>
-      <p className="card-sub">Score moyen {!instance ? "de chaque workspace" : namespace ? "de chaque sous-groupe" : "de chaque groupe"} dans chaque dimension DSOMM. <span className="no-print">Cliquez un nom pour y descendre.</span></p>
+      <p className="card-sub">Score moyen {!instance ? "de chaque workspace" : namespace ? "de chaque sous-groupe" : "de chaque groupe"} dans chaque dimension DSOMM. <span className="no-print">Cliquez sur un nom pour y descendre.</span></p>
       <div className="heat-scroll">
         <table aria-labelledby="heat-title" className="heat-table">
           <thead><tr><th scope="col">{level}</th>{h.dimensions.map((d) => <th scope="col" key={d} title={d}>{dimension(d)}</th>)}</tr></thead>
@@ -103,7 +145,7 @@ export function HeatmapCard({ instance, namespace, env, instances }: Scope & { i
               const to = target(r.key);
               return (
                 <tr key={r.key}>
-                  <th scope="row">{to ? <Link to={to}>{label(r.key)}</Link> : label(r.key)} <span className="muted small">{r.projects}</span></th>
+                  <th scope="row">{to ? <Link to={to}>{label(r.key)}</Link> : label(r.key)}</th>
                   {h.dimensions.map((d) => {
                     const v = r.cells[d];
                     return <td key={d} className={v == null ? "heat-none" : `heat-${band(v)}`} style={v == null ? undefined : { ["--v" as string]: `${v}%` }}>
@@ -144,9 +186,9 @@ export function ExportBar({ instance, namespace, env }: Scope) {
   };
   return (
     <div className="export-bar" role="group" aria-label="Exports">
-      <Link className="btn-soft" to={`/rapport${qs ? `?${qs}` : ""}`}>Rapport du périmètre</Link>
-      <button type="button" className="btn-soft" disabled={!!busy} onClick={() => get(false)}>{busy === "projets" ? "Export…" : "CSV des projets"}</button>
-      <button type="button" className="btn-soft" disabled={!!busy} onClick={() => get(true)}>{busy === "detail" ? "Export…" : "CSV détaillé (justifications)"}</button>
+      <Link className="btn-soft" to={`/rapport${qs ? `?${qs}` : ""}`}>Ouvrir le rapport</Link>
+      <button type="button" className="btn-soft" disabled={!!busy} onClick={() => get(false)}>{busy === "projets" ? "Export…" : "Exporter les projets (CSV)"}</button>
+      <button type="button" className="btn-soft" disabled={!!busy} onClick={() => get(true)}>{busy === "detail" ? "Export…" : "Exporter les preuves (CSV)"}</button>
       {error && <span className="error" role="alert">{error}</span>}
     </div>
   );

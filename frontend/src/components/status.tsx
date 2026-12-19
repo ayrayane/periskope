@@ -1,6 +1,7 @@
 // Shared visual vocabulary: score with its coverage, and statuses that never show "unknown" as a failure.
-import type { ActivityStatus, CheckStatus, Practices } from "../api";
+import { ApiError, type ActivityStatus, type CheckStatus, type Practices } from "../api";
 import { useEffect, type CSSProperties } from "react";
+import { Link } from "react-router-dom";
 
 /** A form with unsaved changes: the browser asks before the tab is closed or reloaded. */
 export function useUnsaved(dirty: boolean) {
@@ -33,9 +34,9 @@ const CHECK: Record<CheckStatus, { label: string; icon: IconName }> = {
   not_applicable: { label: "Sans objet", icon: "dash" },
 };
 
-const ACTIVITY: Record<ActivityStatus, { label: string; icon: IconName; tone: CheckStatus }> = {
+const ACTIVITY: Record<ActivityStatus, { label: string; icon: IconName; tone: CheckStatus | "amber" }> = {
   implemented: { label: "En place", icon: "check", tone: "pass" },
-  partial: { label: "Partielle", icon: "half", tone: "fail" },
+  partial: { label: "Partielle", icon: "half", tone: "amber" },
   not_implemented: { label: "Absente", icon: "cross", tone: "fail" },
   unknown: { label: "Indéterminée", icon: "question", tone: "unknown" },
   not_applicable: { label: "Sans objet", icon: "dash", tone: "not_applicable" },
@@ -61,7 +62,7 @@ export function ActivityBadge({ status, toConfirm }: { status: ActivityStatus; t
   return (
     <span className={`badge tone-${s.tone}`}>
       <Icon name={s.icon} /> {s.label}
-      {toConfirm && <span className="to-confirm"> · à confirmer</span>}
+      {toConfirm && <span className="to-confirm" title="Déduite d'un indice (nom de fichier ou de job), pas d'une preuve : à confirmer par l'équipe."> · à confirmer</span>}
     </span>
   );
 }
@@ -70,7 +71,7 @@ const PRACTICE: [keyof Practices, string, IconName, string][] = [
   ["missing", "absente", "cross", "fail"],
   ["partial", "partielle", "half", "amber"],
   ["done", "en place", "check", "pass"],
-  ["unknown", "non vérifiée", "question", "unknown"],
+  ["unknown", "indéterminée", "question", "unknown"],
 ];
 const plural = (n: number, word: string) => (n > 1 && word !== "en place" ? `${word}s` : word);
 
@@ -95,7 +96,7 @@ export function PracticeCounts({ p, onMissing }: { p: Practices; onMissing?: () 
 export function PracticeCell({ p }: { p: Practices | null }) {
   if (!p) return <span className="muted small">—</span>;
   return (
-    <span className="practice-cell" title={`${p.done} en place, ${p.partial} ${plural(p.partial, "partielle")}, ${p.missing} ${plural(p.missing, "absente")}, ${p.unknown} ${plural(p.unknown, "non vérifiée")}`}>
+    <span className="practice-cell" title={`${p.done} en place, ${p.partial} ${plural(p.partial, "partielle")}, ${p.missing} ${plural(p.missing, "absente")}, ${p.unknown} ${plural(p.unknown, "indéterminée")}`}>
       <strong className={p.missing ? "tone-text-fail" : "tone-text-pass"}>{p.missing}</strong> {plural(p.missing, "absente")}
       <span className="muted small"> sur {p.counted}{p.partial > 0 && ` · ${p.partial} ${plural(p.partial, "partielle")}`}</span>
     </span>
@@ -118,7 +119,7 @@ export function Score({ score, coverage, size = "md" }: { score: number | null; 
           <circle className="value" cx="18" cy="18" r="15.915" strokeDasharray={`${score} ${100 - score}`} />
         </svg>
         <span className="ring-label"><strong>{Math.round(score)}</strong><span className="of">/100</span></span>
-        <span className="coverage" title="Part des activités réellement mesurées">couverture {Math.round(coverage ?? 0)} %</span>
+        <span className="coverage" title="Part des pratiques que Periskope a pu vérifier">couverture {Math.round(coverage ?? 0)} %</span>
       </span>
     );
   }
@@ -127,7 +128,7 @@ export function Score({ score, coverage, size = "md" }: { score: number | null; 
       <strong>{Math.round(score)}</strong>
       <span className="of">/100</span>
       <span className="gauge" aria-hidden="true" />
-      <span className="coverage" title="Part des activités réellement mesurées">couverture {Math.round(coverage ?? 0)} %</span>
+      <span className="coverage" title="Part des pratiques que Periskope a pu vérifier">couverture {Math.round(coverage ?? 0)} %</span>
     </span>
   );
 }
@@ -149,3 +150,29 @@ export function Skeleton({ lines = 4, label = "Chargement…" }: { lines?: numbe
 
 export const when = (iso: string | null) =>
   iso ? new Date(iso).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) : "—";
+
+const RELATIVE = new Intl.RelativeTimeFormat("fr", { numeric: "auto" });
+/** « il y a 3 jours », « hier », « il y a 5 heures »: freshness read at a glance, the exact date in the title. */
+export const ago = (iso: string) => {
+  const hours = (Date.parse(iso) - Date.now()) / 3_600_000;
+  return Math.abs(hours) < 24 ? RELATIVE.format(Math.round(hours), "hour") : RELATIVE.format(Math.round(hours / 24), "day");
+};
+
+/** The state of a measured project: up to date, or how old its last success is once a nightly run has been missed. */
+export function Freshness({ at }: { at: string | null }) {
+  if (!at) return <span className="muted small">—</span>;
+  const days = (Date.now() - Date.parse(at)) / 86_400_000;
+  return <time dateTime={at} title={`Dernière analyse réussie : ${when(at)}`} className={days > 2 ? "badge tone-warn" : "muted small"}>{days > 2 ? `il y a ${Math.round(days)} j` : "à jour"}</time>;
+}
+
+/** A page that does not exist, or not in the reader's scope: a heading (the tab title follows it) and the way back. */
+export function NotFound({ why = "Cette adresse ne mène à aucune page." }: { why?: string }) {
+  return <article><h1 tabIndex={-1}>Page introuvable</h1><p className="empty">{why} <Link to="/">Revenir au tableau de bord</Link></p></article>;
+}
+
+/** A read that failed: what happened and, when trying again can help (server or network, not a refusal), the button to do so. */
+export function QueryError({ q }: { q: { error: unknown; refetch: () => unknown; isFetching: boolean } }) {
+  const e = q.error as Error;
+  const retry = !(e instanceof ApiError) || e.status === 0 || e.status >= 500;
+  return <p className="error" role="alert">{e.message}{retry && <> <button type="button" className="link" disabled={q.isFetching} onClick={() => void q.refetch()}>{q.isFetching ? "Nouvel essai…" : "Réessayer"}</button></>}</p>;
+}

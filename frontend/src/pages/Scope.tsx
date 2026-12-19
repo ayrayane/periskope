@@ -2,7 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { api, Check, meQuery, ScopeRow } from "../api";
-import { when } from "../components/status";
+import { QueryError, when } from "../components/status";
 import Select from "../components/Select";
 import { practice } from "../labels";
 
@@ -39,7 +39,9 @@ export function ScopeEditor({ where, canEdit }: { where: Where; canEdit: boolean
 
   const visible = (rows.data ?? []).filter((r) =>
     (filter.target === "all" || r.target === filter.target) && (filter.decision === "all" || r.decision === filter.decision) &&
-    (!filter.q || `${r.target_id} ${titles[r.target_id] ?? ""}`.toLowerCase().includes(filter.q.toLowerCase())));
+    (!filter.q || `${r.target_id} ${titles[r.target_id] ?? ""}`.toLowerCase().includes(filter.q.toLowerCase())))
+    // The few exclusions first: they are the decisions, the rest is the default.
+    .sort((a, b) => Number(b.decision === "excluded") - Number(a.decision === "excluded"));
   const k = (r: ScopeRow) => `${r.target}:${r.target_id}`;
   const allSelected = visible.length > 0 && visible.every((r) => selected.has(k(r)));
   // Only what the filter shows is acted on: a selection hidden by a later filter never changes silently.
@@ -49,11 +51,11 @@ export function ScopeEditor({ where, canEdit }: { where: Where; canEdit: boolean
   return (
     <section aria-label="Cadrage du périmètre">
       <form className="filters" role="search" onSubmit={(e) => e.preventDefault()}>
-        <label className="search"><span className="sr-only">Filtrer</span>
-          <input type="search" placeholder="Preuve ou activité" value={filter.q} onChange={(e) => setFilter({ ...filter, q: e.target.value })} />
+        <label className="search"><span>Preuve ou pratique</span>
+          <input type="search" autoComplete="off" spellCheck={false} placeholder="sast, secrets…" value={filter.q} onChange={(e) => setFilter({ ...filter, q: e.target.value })} />
         </label>
         <Select label="Type" value={filter.target} onChange={(target) => setFilter({ ...filter, target })}
-          options={[["all", "tous"], ["check", "preuves"], ["activity", "activités"]]} />
+          options={[["all", "tous"], ["check", "preuves"], ["activity", "pratiques"]]} />
         <Select label="Décision" value={filter.decision} onChange={(decision) => setFilter({ ...filter, decision })}
           options={[["all", "toutes"], ["retained", "retenues"], ["excluded", "écartées"]]} />
       </form>
@@ -61,19 +63,22 @@ export function ScopeEditor({ where, canEdit }: { where: Where; canEdit: boolean
       {canEdit && selected.size > 0 && (
         <div className="bulk" role="region" aria-label="Décision en masse">
           <strong>{acting.length} sélection{acting.length > 1 ? "s" : ""}{hidden > 0 && <span className="muted"> (et {hidden} masquée{hidden > 1 ? "s" : ""} par le filtre, non concernée{hidden > 1 ? "s" : ""})</span>}</strong>
-          <label>Motif <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Pourquoi écarter (obligatoire)" /></label>
-          <button type="button" className="primary" disabled={reason.trim().length < 3 || save.isPending || !acting.length} onClick={() => save.mutate({ decision: "excluded", ids: acting })}>Écarter</button>
+          <label>Motif <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Pourquoi écarter" required aria-describedby="bulk-reason-help" /></label>
+          <button type="button" className="primary" disabled={reason.trim().length < 3 || save.isPending || !acting.length} onClick={() => {
+            // A bulk exclusion leaves every project's score at once and is undone line by line: asked once more.
+            if (window.confirm(`Écarter ${acting.length} élément${acting.length > 1 ? "s" : ""} au niveau ${here} ? ${acting.length > 1 ? "Ils sortent" : "Il sort"} du score de tous les projets concernés.`)) save.mutate({ decision: "excluded", ids: acting });
+          }}>Écarter</button>
           <button type="button" className="secondary" disabled={save.isPending || !acting.length} onClick={() => save.mutate({ decision: "retained", ids: acting })}>Retenir</button>
-          {reason.trim().length < 3 && <span className="muted small">Écarter demande un motif (3 caractères au moins), lu par les équipes.</span>}
+          {reason.trim().length < 3 && <span id="bulk-reason-help" className="muted small">Écarter demande un motif (3 caractères au moins), lu par les équipes.</span>}
           {save.error && <span className="error" role="alert">{(save.error as Error).message}</span>}
         </div>
       )}
 
       {withdraw.error && <p className="error" role="alert">{(withdraw.error as Error).message}</p>}
-      {rows.isError && <p className="error" role="alert">{(rows.error as Error).message}</p>}
+      {rows.isError && <QueryError q={rows} />}
       {rows.isLoading && <p className="page-status" role="status">Chargement…</p>}
-      {rows.data && !visible.length && <p className="empty">Aucune preuve ni activité ne correspond au filtre.</p>}
-      {visible.length > 0 && <div className="table-scroll"><table aria-label="Preuves et activités">
+      {rows.data && !visible.length && <p className="empty">Aucune preuve ni pratique ne correspond au filtre.</p>}
+      {visible.length > 0 && <div className="table-scroll"><table aria-label="Preuves et pratiques">
         <thead>
           <tr>
             {canEdit && <th scope="col"><label className="cell-check"><input type="checkbox" aria-label="Tout sélectionner" checked={allSelected}
@@ -88,12 +93,12 @@ export function ScopeEditor({ where, canEdit }: { where: Where; canEdit: boolean
                 onChange={(e) => { const s = new Set(selected); if (e.target.checked) s.add(k(r)); else s.delete(k(r)); setSelected(s); }} /></label></td>}
               <td>
                 {r.target === "check" ? <>{titles[r.target_id]}<br /><span className="mono small muted">{r.target_id}</span></> : <span title={r.target_id}>{practice(r.target_id)}</span>}
-                <span className="muted small"> · {r.target === "check" ? "preuve" : "activité"}</span>
+                <span className="muted small"> · {r.target === "check" ? "preuve" : "pratique"}</span>
               </td>
               <td><span className={`badge ${r.decision === "excluded" ? "tone-not_applicable" : "tone-pass"}`}>{r.decision === "excluded" ? "Écartée" : "Retenue"}</span></td>
               <td>{r.reason ?? <span className="muted">—</span>}</td>
               <td className="small">
-                {r.level === "défaut" ? <span className="muted">par défaut</span> : <>
+                {r.level === "défaut" ? null : <>
                   {r.inherited ? `héritée (${r.level})` : r.level}{r.author && <span className="muted"> · {r.author}{r.updated_at && `, ${when(r.updated_at)}`}</span>}
                 </>}
                 {canEdit && !r.inherited && r.level === here && <> <button type="button" className="link" aria-label={`Retirer la décision sur ${r.target_id}`} disabled={withdraw.isPending} onClick={() => { if (window.confirm(`Retirer la décision sur ${r.target_id} ? Le réglage hérité s'appliquera de nouveau.`)) withdraw.mutate(r); }}>retirer</button></>}
@@ -112,12 +117,12 @@ export default function ScopePage() {
   const [instance, setInstance] = useState("");
   return (
     <section aria-labelledby="scope-title">
-      <div className="page-head">
+      <header className="page-head banner">
         <h1 id="scope-title" tabIndex={-1}>Cadrage</h1>
-        <Select label="Niveau" value={instance} onChange={setInstance}
-          options={[["", "Tenant"], ...(instances.data ?? []).map((i) => [i.slug, `Workspace ${i.name}`] as const)]} />
-      </div>
-      <p className="muted">Une preuve ou une activité écartée sort du score, de la couverture et de la feuille de route. La décision la plus précise l'emporte : projet, puis workspace, puis tenant. Les analyses passées ne changent pas.</p>
+        <p className="muted">Une preuve ou une pratique écartée sort du score, de la couverture et du plan. La décision la plus précise l'emporte : projet, puis workspace, puis tous les workspaces. Les analyses passées ne changent pas.{!me.data?.admin && " Lecture seule : seuls les administrateurs décident ici."}</p>
+      </header>
+      <Select label="Niveau" value={instance} onChange={setInstance}
+        options={[["", "Tous les workspaces"], ...(instances.data ?? []).map((i) => [i.slug, `Workspace ${i.name}`] as const)]} />
       <ScopeEditor key={instance} where={{ instance: instance || undefined }} canEdit={!!me.data?.admin} />
     </section>
   );

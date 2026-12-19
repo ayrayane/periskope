@@ -76,7 +76,7 @@ export function Glossary() {
   const count = shown.reduce((a, s) => a + s.terms.length, 0);
   return (
     <article className="glossary-page">
-      <header className="page-head">
+      <header className="page-head banner">
         <h1 tabIndex={-1}>Glossaire</h1>
         <p className="muted">Les mots de Periskope, de GitLab et de la sécurité, expliqués simplement. Le même mot veut toujours dire la même chose, ici comme dans les bulles « ? » des pages.</p>
       </header>

@@ -6,13 +6,20 @@ set:
   podLabels: { team: securite, egress-gitlab: "true", unset: "" }
 tests:
   - it: puts them on every pod, next to the chart's own, and drops an empty one
-    templates: [api.yaml, collectors.yaml, frontend.yaml, migrate.yaml, scheduler.yaml, valkey.yaml]
+    templates: [api.yaml, collectors.yaml, frontend.yaml, migrate.yaml, scheduler.yaml]
     documentIndex: 0
     asserts:
       - equal: { path: spec.template.metadata.labels.team, value: securite }
       - equal: { path: spec.template.metadata.labels.egress-gitlab, value: "true" }
       - notExists: { path: spec.template.metadata.labels.unset }
       - exists: { path: spec.template.metadata.labels.app }
+  - it: puts them on Valkey too, whose password Secret comes first in the file
+    template: valkey.yaml
+    documentIndex: 1
+    asserts:
+      - equal: { path: spec.template.metadata.labels.team, value: securite }
+      - notExists: { path: spec.template.metadata.labels.unset }
+      - equal: { path: spec.template.metadata.labels.app, value: periskope-valkey }
   - it: never touches a selector, which an upgrade cannot change
     template: collectors.yaml
     documentIndex: 0

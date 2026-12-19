@@ -566,16 +566,43 @@ async def projects_trend(me: Me, instance: str | None = None, namespace: str | N
     return {"months": [dict(m) for m in months], "declining": [dict(d) for d in declining]}
 
 
+def child_key(instance: str | None, namespace: str | None, params: list) -> str:
+    """The child of the scope a project falls in: its workspace, then its top group, then the subgroup under the namespace ('' : the
+    namespace's own projects)."""
+    if namespace:
+        params.append(namespace)
+        ns = f"${len(params)}"
+        return f"CASE WHEN p.namespace_path = {ns} THEN '' ELSE split_part(substr(p.namespace_path, length({ns}) + 2), '/', 1) END"
+    return "split_part(p.namespace_path, '/', 1)" if instance else "p.instance"
+
+
+@api.get("/groups/overview")
+async def groups_overview(me: Me, instance: str | None = None, namespace: str | None = None, environment: Env = None) -> list[dict]:
+    """The headline figures of each child of the scope (workspaces, then groups, then subgroups): what to open first. Same definitions
+    as the summary: score and bands over the measured projects, the foundation over the measured, vulnerabilities by SSVC response."""
+    where, params = scoped(me, instance, namespace, environment)
+    key = child_key(instance, namespace, params)
+    db = state["db"]
+    rows = await db.fetch(
+        f"SELECT {key} AS key, count(*) AS total, count(*) FILTER (WHERE NOT {UNMEASURED}) AS measured,"
+        f" avg(s.score) FILTER (WHERE NOT {UNMEASURED}) AS score, count(*) FILTER (WHERE {UNMEASURED}) AS unmeasured,"
+        f" count(*) FILTER (WHERE {FOUNDATION_MISSING}) AS foundation_missing"
+        f" FROM projects p LEFT JOIN project_status s ON s.project_id = p.id WHERE {where} GROUP BY 1", *params)
+    r = await rules(db)
+    timed = f"${len(params) + 1}"  # the responses with a deadline: « deferred » has none
+    vulns = {x["key"]: x for x in await db.fetch(
+        f"SELECT {key} AS key, count(*) FILTER (WHERE {r.response} = 'immediate') AS immediate,"
+        f" count(*) FILTER (WHERE {r.response} = ANY({timed}) AND {overdue(r)}) AS overdue"
+        f" FROM projects p JOIN project_status s ON s.project_id = p.id, {FINDINGS} WHERE {where} GROUP BY 1", *params, list(r.hours))}
+    return [{**dict(x), "immediate": (vulns.get(x["key"]) or {}).get("immediate", 0), "overdue": (vulns.get(x["key"]) or {}).get("overdue", 0)}
+            for x in rows]
+
+
 @api.get("/groups/heatmap")
 async def groups_heatmap(me: Me, instance: str | None = None, namespace: str | None = None, environment: Env = None) -> dict:
     """Average score per DSOMM dimension for each child of the scope: instances, then top groups, then subgroups."""
     where, params = scoped(me, instance, namespace, environment)
-    if namespace:
-        params.append(namespace)
-        ns = f"${len(params)}"
-        key = f"CASE WHEN p.namespace_path = {ns} THEN '' ELSE split_part(substr(p.namespace_path, length({ns}) + 2), '/', 1) END"
-    else:
-        key = "split_part(p.namespace_path, '/', 1)" if instance else "p.instance"
+    key = child_key(instance, namespace, params)
     rows = await state["db"].fetch(
         f"SELECT {key} AS key, d.key AS dimension, avg(d.value::text::float) AS score, count(DISTINCT p.id) AS projects"
         " FROM projects p JOIN project_state s ON s.project_id = p.id, jsonb_each(s.by_dimension) d"
@@ -605,7 +632,7 @@ async def export_csv(me: Me, filters: Annotated[ListFilters, Depends()], instanc
     where, params = scoped(me, instance, namespace, environment)
     where = " AND ".join([where, *filters.conditions(params)])
     sql = ("SELECT p.instance, p.namespace_path, p.path, p.target_level, p.topics, s.score, s.coverage, s.last_success_at, s.last_error, s.statuses"
-           + (", r.results" if detail else "") + " FROM projects p LEFT JOIN project_status s ON s.project_id = p.id"
+           + (", r.results, r.id AS run_id, r.commit_sha, r.finished_at, r.catalog_version" if detail else "") + " FROM projects p LEFT JOIN project_status s ON s.project_id = p.id"
            + (" LEFT JOIN runs r ON r.id = s.last_run_id" if detail else "") + f" WHERE {where} ORDER BY p.instance, p.path")
     by_activity: dict[str, list] = {}
     for c in CHECKS:
@@ -616,7 +643,9 @@ async def export_csv(me: Me, filters: Annotated[ListFilters, Depends()], instanc
         w = csv.writer(buf, delimiter=";")
         buf.write("\ufeff")  # Excel reads UTF-8 only with a BOM
         if detail:
-            w.writerow(["instance", "groupe", "projet", "dimension", "pratique", "niveau", "dans la cible", "statut", "preuves"])
+            # Each line says which analysis it comes from: an evidence without its date, commit and catalogue proves nothing to an auditor.
+            w.writerow(["instance", "groupe", "projet", "dimension", "pratique", "niveau", "dans la cible", "statut", "preuves",
+                        "analyse", "commit", "date analyse (UTC)", "catalogue"])
         else:
             w.writerow(["instance", "groupe", "projet", "environnement", "niveau cible", "score", "couverture", "derniere reussite", "en echec",
                         "en place", "partielles", "absentes", "indeterminees"])
@@ -633,16 +662,21 @@ async def export_csv(me: Me, filters: Annotated[ListFilters, Depends()], instanc
                 if not detail:
                     counts = Counter(v.get("status") for name, v in statuses.items() if ACTIVITIES[name].level <= r["target_level"])
                     w.writerow([cell(x) for x in (r["instance"], r["namespace_path"], r["path"], " ".join(e for e in ENVS if e in r["topics"]), r["target_level"],
-                                None if r["score"] is None else round(r["score"], 1), None if r["coverage"] is None else round(r["coverage"], 1),
-                                r["last_success_at"].isoformat() if r["last_success_at"] else None, r["last_error"],
+                                # Whole numbers, as the screens show them: « 56.3 » reads as text, or a date, in a French spreadsheet.
+                                None if r["score"] is None else round(r["score"]), None if r["coverage"] is None else round(r["coverage"]),
+                                r["last_success_at"].isoformat(timespec="minutes") if r["last_success_at"] else None, r["last_error"],
                                 counts["implemented"], counts["partial"], counts["not_implemented"], counts["unknown"])])
                 else:
                     results = r["results"] or {}
+                    run = (r["run_id"], (r["commit_sha"] or "")[:12], r["finished_at"].isoformat(timespec="minutes") if r["finished_at"] else None, r["catalog_version"])
+                    # A project never analysed still has its line: its absence from the file would go unnoticed.
+                    if not statuses:
+                        w.writerow([cell(x) for x in (r["instance"], r["namespace_path"], r["path"], None, None, None, None, "jamais analysé", None, None, None, None, None)])
                     for name, v in sorted(statuses.items()):
                         a = ACTIVITIES[name]
                         proof = " | ".join(f"{c.title} : {results[c.id].get('message', '')}" for c in by_activity.get(name, []) if c.id in results)
                         w.writerow([cell(x) for x in (r["instance"], r["namespace_path"], r["path"], labels.dimension(a.dimension), labels.practice(name), a.level,
-                                    "oui" if a.level <= r["target_level"] else "non", STATUS_FR.get(v.get("status"), v.get("status")), proof)])
+                                    "oui" if a.level <= r["target_level"] else "non", STATUS_FR.get(v.get("status"), v.get("status")), proof, *run)])
                 # A chunk per 200 projects, not one per row: the response is then several times faster.
                 if n % 200 == 0:
                     yield buf.getvalue()

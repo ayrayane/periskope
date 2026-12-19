@@ -64,7 +64,6 @@ export default function GroupNav({ instance, namespace }: { instance?: string; n
     setOpen((o) => new Set([...o, instance, ...segs.map((_, i) => `${instance}:${segs.slice(0, i + 1).join("/")}`)]));
   }, [instance, namespace]);
   const toggle = (k: string) => setOpen((o) => { const n = new Set(o); if (n.has(k)) n.delete(k); else n.add(k); return n; });
-  const total = groups.reduce((a, g) => a + g.projects, 0);
   const visible = instances.filter((i) => groups.some((g) => g.instance === i.slug));
 
   const branch = (inst: string, n: Node, depth: number) => (
@@ -78,8 +77,8 @@ export default function GroupNav({ instance, namespace }: { instance?: string; n
               {c.children.size > 0 ? (
                 <button type="button" className="nav-toggle" aria-expanded={open.has(k)} aria-label={`${open.has(k) ? "Replier" : "Déplier"} ${c.name}`} onClick={() => toggle(k)}>›</button>
               ) : <span className="nav-toggle" aria-hidden="true" />}
-              <Link to={scopeUrl(inst, c.path)} aria-current={current ? "page" : undefined} title={c.path}>{c.name}</Link>
-              <span className="nav-count" title={`${c.projects} projet${c.projects > 1 ? "s" : ""}`}>{c.projects}</span>
+              {/* The project count stays in the title: a bare number next to the score read as a second score. */}
+              <Link to={scopeUrl(inst, c.path)} aria-current={current ? "page" : undefined} title={`${c.path} · ${c.projects} projet${c.projects > 1 ? "s" : ""}`}>{c.name}</Link>
               <ScoreChip n={c} />
             </div>
             {open.has(k) && c.children.size > 0 && branch(inst, c, depth + 1)}
@@ -92,7 +91,7 @@ export default function GroupNav({ instance, namespace }: { instance?: string; n
   return (
     <nav className="group-nav" aria-label="Workspaces et groupes GitLab">
       <Link to={scopeUrl()} className={`nav-all${!instance ? " current" : ""}`} aria-current={!instance ? "page" : undefined}>
-        {tenantLabel(me.data)} <span className="nav-count">{total}</span>
+        {tenantLabel(me.data)}
       </Link>
       {visible.map((i) => {
         const tree = buildTree(groups, i.slug);

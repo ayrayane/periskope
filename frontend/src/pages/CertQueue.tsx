@@ -64,7 +64,8 @@ export default function CertQueue() {
     ...data.lapsed.map((d) => decisionRow("lapsed", d)), ...data.expiring.map((d) => decisionRow("expiring", d)), ...data.contested.map((x) => keyRow("contested", x)),
   ] : [];
   const shown = rows.filter((r) => filter === "all" || r.kind === filter);
-  const picked = rows.filter((r) => selected.has(r.id) && r.decision);
+  // Only what the filter shows is acted on: a ticked row hidden by a later filter never changes silently.
+  const picked = shown.filter((r) => selected.has(r.id) && r.decision);
   const selectable = shown.filter((r) => r.decision);
   // A grouped action changes decisions for whole teams: said in numbers and confirmed first.
   const bulk = (what: "extend" | "accept", rs: Row[]) => {
@@ -74,7 +75,7 @@ export default function CertQueue() {
   const toggle = (id: string) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   return (
     <article>
-      <header className="page-head">
+      <header className="page-head banner">
         <h1 tabIndex={-1}>À arbitrer</h1>
         <p className="muted">Ce que la politique automatique ne tranche pas seule. Le reste suit KEV, EPSS, CERT-FR, les profils d'environnement et SSVC sans intervention.
           {!acts && me.data && " Lecture seule : seule la cellule cyber agit ici."}</p>
@@ -97,7 +98,7 @@ export default function CertQueue() {
             </div>
           )}
           {act.isError && <p className="error" role="alert">{(act.error as Error).message}</p>}
-          {expired > 0 && <p className="banner"><strong>{expired} exception{expired > 1 ? "s" : ""} Dependency-Track expirée{expired > 1 ? "s" : ""}</strong> : risques acceptés dont l'échéance est passée.{" "}
+          {expired > 0 && <p className="notice"><strong>{expired} exception{expired > 1 ? "s" : ""} Dependency-Track expirée{expired > 1 ? "s" : ""}</strong> : risques acceptés dont l'échéance est passée.{" "}
             <Link to="/vulnerabilites?vue=exceptions">Les revoir dans Exceptions et VEX</Link></p>}
           <section className="card" aria-labelledby="queue-title">
             <h2 id="queue-title" className="sr-only">Sujets</h2>
@@ -111,7 +112,7 @@ export default function CertQueue() {
                     return (
                       <tr key={r.id} className={selected.has(r.id) ? "selected" : undefined}>
                         {acts && <td>{r.decision && <label className="cell-check"><input type="checkbox" checked={selected.has(r.id)} onChange={() => toggle(r.id)} aria-label={`Sélectionner ${r.key}`} /></label>}</td>}
-                        <td><Link to={sheet(r.key)} className="vuln-id">{r.key}</Link>{r.what && <span className="muted small vuln-title">{r.what}</span>}</td>
+                        <td>{acts && (r.kind === "threats" || r.kind === "contested" || r.kind === "lapsed") ? <span className="vuln-id">{r.key}</span> : <Link to={sheet(r.key)} className="vuln-id">{r.key}</Link>}{r.what && <span className="muted small vuln-title">{r.what}</span>}</td>
                         <td><span className={`badge ${tone}`}>{label}</span><span className="small vuln-title">{r.reason}</span></td>
                         <td className="small">{r.projects}</td>
                         <td><Response r={r.response} /></td>
@@ -124,7 +125,7 @@ export default function CertQueue() {
                               <button type="button" className="secondary" disabled={act.isPending} aria-label={`Retirer la décision sur ${r.key}`}
                                 onClick={() => { if (window.confirm(`Retirer la décision sur ${r.key} ? La politique automatique s'appliquera de nouveau.`)) act.mutate([{ d: r.decision!, what: "revoke" }]); }}>Retirer</button>
                               <button type="button" className="primary" disabled={act.isPending} aria-label={`Prolonger de 90 jours la décision sur ${r.key}`} onClick={() => act.mutate([{ d: r.decision!, what: "extend" }])}>Prolonger de 90 jours</button></>}
-                            {(r.kind === "threats" || r.kind === "contested" || r.kind === "lapsed") && <Link className="button-link" to={sheet(r.key)}>Ouvrir la fiche pour décider<span className="sr-only"> : {r.key}</span></Link>}
+                            {(r.kind === "threats" || r.kind === "contested" || r.kind === "lapsed") && <Link className="button-link" to={sheet(r.key)}>Décider<span className="sr-only"> : {r.key}</span></Link>}
                           </div>
                         </td>}
                       </tr>

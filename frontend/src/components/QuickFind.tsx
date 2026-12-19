@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { api, type ProjectRow } from "../api";
+import { useScopeData } from "./GroupNav";
 
 type Seen = Pick<ProjectRow, "instance" | "path"> & { score?: number | null };
 const RECENT = "periskope-recent";
@@ -23,6 +24,7 @@ export default function QuickFind() {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement>(null);
+  const { instances } = useScopeData();
   const navigate = useNavigate();
   // Set by Escape: the list is dismissed, so Enter has nothing on screen to open.
   const dismissed = useRef(false);
@@ -74,7 +76,8 @@ export default function QuickFind() {
       go(items[at]);
     } else if (e.key === "Escape") {
       dismissed.current = true;
-      if (open) { e.preventDefault(); setOpen(false); } else setText("");
+      // First Escape closes the list, the second clears and leaves the field, so a later « / » is a shortcut again.
+      if (open) { e.preventDefault(); setOpen(false); } else { setText(""); input.current?.blur(); }
     }
   };
   const shown = open && (searching || items.length > 0);
@@ -94,11 +97,11 @@ export default function QuickFind() {
           <li key={`${p.instance}/${p.path}`} id={`${list}-${i}`} role="option" aria-selected={i === at}
             onMouseDown={(e) => e.preventDefault()} onClick={() => go(p)} onMouseEnter={() => setActive(i)}>
             <span className="quickfind-name">{p.path.split("/").at(-1)}</span>
-            <span className="quickfind-path">{p.instance} · {p.path.split("/").slice(0, -1).join("/")}</span>
-            {p.score !== undefined && <span className="quickfind-score">{p.score == null ? "—" : Math.round(p.score)}</span>}
+            <span className="quickfind-path">{instances.find((i) => i.slug === p.instance)?.name ?? p.instance} · {p.path.split("/").slice(0, -1).join("/")}</span>
+            {p.score !== undefined && <span className="quickfind-score">{p.score == null ? "non mesuré" : `${Math.round(p.score)}/100`}</span>}
           </li>
         ))}
-        {searching && !found.isFetching && found.isSuccess && !items.length && <li role="option" aria-selected={false} aria-disabled="true" className="quickfind-none">Aucun projet ne contient « {q} »</li>}
+        {searching && !found.isFetching && found.isSuccess && !items.length && <li role="option" aria-selected={false} aria-disabled="true" className="quickfind-none">Aucun projet ne contient « {q} » dans son nom ou son chemin</li>}
         {searching && found.isError && <li role="option" aria-selected={false} aria-disabled="true" className="quickfind-none">Recherche indisponible pour le moment</li>}
       </ul>
     </div>

@@ -1,10 +1,10 @@
 // Committee report of a scope: everything on one printable page, saved as PDF from the browser's print dialog.
 import { useQuery } from "@tanstack/react-query";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api, DEMO, Indicators, meQuery, ProjectRow, Summary, tenantLabel } from "../api";
 import { ENVS, scopeQuery, HeatmapCard, TrendCard } from "../components/Pilot";
 import { useScopeData } from "../components/GroupNav";
-import { Skeleton, when } from "../components/status";
+import { Freshness, QueryError, Skeleton, when } from "../components/status";
 import { dimension, practice } from "../labels";
 import { NOT_MEASURED, urgent } from "../components/Vulns";
 
@@ -36,7 +36,7 @@ export default function Report() {
     + (env ? ` · Environnement : ${ENVS.find(([k]) => k === env)?.[1] ?? env}` : "");
   const today = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeStyle: "short" }).format(new Date());
 
-  if (summary.isError) return <p className="error" role="alert">{(summary.error as Error).message}</p>;
+  if (summary.isError) return <QueryError q={summary} />;
   if (!s) return <Skeleton lines={8} label="Préparation du rapport…" />;
   const weakest = Object.entries(s.dimensions).sort((a, b) => a[1] - b[1])[0];
   const pct = (n: number) => (s.total ? Math.round((100 * n) / s.total) : 0);
@@ -62,10 +62,10 @@ export default function Report() {
         <div><b>{s.total}</b><span>projets, dont {s.measured} mesurés</span></div>
         <div><b>{s.coverage == null ? "—" : `${Math.round(s.coverage)} %`}</b><span>couverture moyenne (part des pratiques que Periskope a pu vérifier)</span></div>
         <div><b className="t-amber">{s.below_target}</b><span>sous leur niveau cible</span></div>
-        <div><b>{s.failed}</b><span>analyses impossibles (source injoignable)</span></div>
+        <div><b>{s.failed}</b><span>en échec (source injoignable)</span></div>
       </section>
 
-      {indicators.data && indicators.data.months.length > 0 && <Kpis i={indicators.data} open={s.vulns} />}
+      {indicators.isLoading ? <Skeleton lines={6} label="Chargement des indicateurs…" /> : indicators.data && indicators.data.months.length > 0 && <Kpis i={indicators.data} open={s.vulns} />}
 
       <section className="report-block">
         <h2>Répartition des scores</h2>
@@ -128,24 +128,24 @@ export default function Report() {
 
       <section className="report-block">
         <h2>Projets du périmètre</h2>
-        {projects.isError ? <p className="error" role="alert">{(projects.error as Error).message}</p> : !projects.data ? <Skeleton lines={4} label="Chargement des projets…" /> : (
+        {projects.isError ? <QueryError q={projects} /> : !projects.data ? <Skeleton lines={4} label="Chargement des projets…" /> : (
           <table aria-label="Projets du périmètre" className="report-table">
             <thead><tr><th scope="col">Projet</th><th scope="col">Workspace</th><th scope="col">Score</th><th scope="col">Couverture</th><th scope="col">Dernière analyse réussie</th><th scope="col">État</th></tr></thead>
             <tbody>
               {projects.data.map((p) => (
                 <tr key={p.id}>
-                  <td>{p.path}</td>
+                  <td>{p.last_run_id ? <Link to={`/r/${p.last_run_id}`}>{p.path}</Link> : p.path}</td>
                   <td>{instances.find((i) => i.slug === p.instance)?.name ?? p.instance}</td>
                   <td>{p.score == null ? "—" : `${Math.round(p.score)}/100`}</td>
                   <td>{p.coverage == null ? "—" : `${Math.round(p.coverage)} %`}</td>
                   <td>{when(p.last_success_at)}</td>
-                  <td>{p.last_error ? `Analyse impossible : ${p.last_error}` : p.score == null ? "Jamais analysé" : "À jour"}</td>
+                  <td>{p.last_error ? `En échec : ${p.last_error}` : p.score == null ? "Jamais analysé" : <Freshness at={p.last_success_at} />}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         )}
-        <p className="muted small">Le détail des preuves de chaque projet, pratique par pratique, est dans l'export « CSV détaillé » du tableau de bord.</p>
+        <p className="muted small">Le détail des preuves de chaque projet, pratique par pratique, est dans « Exporter les preuves (CSV) », sur le tableau de bord.</p>
       </section>
     </article>
   );
@@ -174,7 +174,7 @@ function Kpis({ i, open }: { i: Indicators; open: Summary["vulns"] }) {
         {open && <div><b className={open.overdue.immediate ? "t-fail" : "t-pass"}>{open.by_response.immediate ?? 0}</b>
           <span>CVE Immédiat encore ouvertes aujourd'hui, dont {open.overdue.immediate ?? 0} hors délai</span></div>}
         <div><b className={last.days.immediate != null && last.days.immediate > 7 ? "t-fail" : ""}>{days(last.days.immediate)}</b><span>délai moyen de correction d'une CVE Immédiat</span></div>
-        <div><b className={trend > 0 ? "t-fail" : "t-pass"}>{last.overdue_stock}</b><span>CVE ouvertes hors délai ({trend > 0 ? `+${trend}` : trend} sur un mois)</span></div>
+        <div><b className={trend > 0 ? "t-fail" : trend < 0 ? "t-pass" : ""}>{last.overdue_stock}</b><span>CVE ouvertes hors délai ({trend > 0 ? `+${trend} sur un mois` : trend < 0 ? `${trend} sur un mois` : "stable sur un mois"})</span></div>
         <div><b className={i.sbom && i.sbom.bricks && i.sbom.with_sbom < i.sbom.bricks ? "t-fail" : "t-pass"}>{i.sbom?.bricks ? `${Math.round((100 * i.sbom.with_sbom) / i.sbom.bricks)} %` : "—"}</b>
           <span>briques en prod avec un SBOM{i.sbom ? ` (${i.sbom.with_sbom} sur ${i.sbom.bricks})` : " (Dependency-Track non configuré)"}</span></div>
         <div><b className={i.exceptions?.expired ? "t-fail" : ""}>{i.exceptions ? i.exceptions.expired : "—"}</b><span>exceptions expirées, sur {i.exceptions ? i.exceptions.active + i.exceptions.expired : 0} acceptées</span></div>
@@ -182,8 +182,11 @@ function Kpis({ i, open }: { i: Indicators; open: Summary["vulns"] }) {
           const n = (k: keyof typeof decided) => decided[k] ?? 0;
           const total = n("lower") + n("not_affected") + n("raise") + n("source") + n("confirm");
           const s = (x: number) => (x > 1 ? "s" : "");
-          return <div><b>{total}</b><span>décision{s(total)} de la cellule cyber en vigueur sur ce périmètre ({n("lower")} baisse{s(n("lower"))}, {n("not_affected")} non
-            concernée{s(n("not_affected"))}, {n("raise")} hausse{s(n("raise"))}, {n("source")} source{s(n("source"))} retenue{s(n("source"))}, {n("confirm")} confirmation{s(n("confirm"))})</span></div>;
+          // Only the kinds that occur: « 0 hausse, 0 confirmation » is noise.
+          const kinds = ([["lower", "baisse", "baisses"], ["not_affected", "non concernée", "non concernées"], ["raise", "hausse", "hausses"],
+            ["source", "source retenue", "sources retenues"], ["confirm", "confirmation", "confirmations"]] as const)
+            .filter(([k]) => n(k)).map(([k, one, many]) => `${n(k)} ${n(k) > 1 ? many : one}`);
+          return <div><b>{total}</b><span>décision{s(total)} de la cellule cyber en vigueur{kinds.length ? ` (${kinds.join(", ")})` : ""}</span></div>;
         })()}
       </section>
       <table aria-label="Indicateurs de suivi par mois" className="report-table">

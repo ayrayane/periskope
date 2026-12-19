@@ -23,7 +23,8 @@ const SITES = ["Toulon", "Brest", "Lorient", "Cherbourg", "Paris", "Nantes", "Bo
 const GROUPS = ["plateforme", "plateforme/ci", "plateforme/infra", "applications/web", "applications/mobile", "applications/web/front", "data", "data/pipelines", "securite", "securite/outils"];
 const NAMES = ["portail", "api-gateway", "auth", "facturation", "catalogue", "reporting", "runner-images", "terraform", "helm-charts", "etl", "scanner", "mobile-app", "design-system", "notifications", "archivage"];
 const DAY = 86_400_000;
-const NOW = Date.parse("2026-11-02T08:00:00Z");
+// The demo lives in the present: « analysed 7 h ago » whatever the day it is opened, never a fixed date that ages the whole estate.
+const NOW = Math.floor(Date.now() / 3600_000) * 3600_000;
 const iso = (t: number) => new Date(t).toISOString();
 
 export const INSTANCES = SITES.map((c, k) => ({
@@ -31,9 +32,21 @@ export const INSTANCES = SITES.map((c, k) => ({
   last_sync_at: iso(NOW - 7 * 3600_000), sonar: k % 2 === 0,
 }));
 
+// What the real checks say they saw, for the evidences a visitor opens first; the others say nothing rather than repeat their title.
+const SEEN: Record<string, [pass: string, fail: string]> = {
+  "gitlab.ci_defined": ["`.gitlab-ci.yml` au commit analysé : 4 jobs (build, test, sast, secret_detection)", "aucun `.gitlab-ci.yml` au commit analysé"],
+  "gitlab.ci_recent_success": ["dernier pipeline réussi sur main il y a 2 jours", "aucun pipeline réussi sur main depuis 30 jours"],
+  "gitlab.secret_detection": ["job secret_detection dans la CI fusionnée (template Jobs/Secret-Detection)", "aucun job de détection de secrets dans la CI fusionnée"],
+  "gitlab.sast": ["job semgrep-sast dans la CI fusionnée", "aucun job d'analyse statique dans la CI fusionnée"],
+  "gitlab.protected_branch_no_push": ["main protégée : push « Personne », merge « Mainteneurs »", "main protégée, mais push autorisé aux développeurs"],
+  "gitlab.no_force_push": ["force push refusé sur main", "force push autorisé sur main"],
+  "gitlab.approvals_required": ["1 approbation requise, l'auteur ne peut pas approuver sa MR", "aucune approbation requise avant merge"],
+  "gitlab.pipeline_must_succeed": ["« Le pipeline doit réussir » activé", "merge possible même si le pipeline échoue"],
+  "gitlab.masked_secrets": ["12 variables CI, toutes masquées", "2 variables CI non masquées : DB_PASSWORD, API_KEY"],
+};
 const MESSAGES: Record<Status, (c: Check) => string> = {
-  pass: (c) => `constaté : ${/^.[a-zà-ÿ]/.test(c.title) ? c.title.charAt(0).toLowerCase() + c.title.slice(1) : c.title}`,
-  fail: (c) => `preuve manquante : ${/^.[a-zà-ÿ]/.test(c.title) ? c.title.charAt(0).toLowerCase() + c.title.slice(1) : c.title}`,
+  pass: (c) => SEEN[c.id]?.[0] ?? "",
+  fail: (c) => SEEN[c.id]?.[1] ?? "",
   unknown: (c) => (c.source === "SonarQube" ? "SonarQube non configuré pour ce workspace"
     : c.source === "Dependency-Track" ? "Dependency-Track non relié à ce workspace" : "source indisponible lors de l'analyse"),
   not_applicable: () => "sans objet pour ce projet",
@@ -49,6 +62,12 @@ function drawResults(quality: number, sonar: boolean, enterprise: boolean, r: ()
     else s = r() < quality * (1.25 - c.level * 0.12) ? "pass" : "fail";
     results[c.id] = { status: s, message: MESSAGES[s](c), ...(s !== "pass" && c.action ? { action: c.action } : {}) };
   }
+  // A pipeline that ran is a pipeline defined: the demo never contradicts itself on the first thing a visitor reads.
+  if (["gitlab.ci_recent_success", "gitlab.pipeline_must_succeed"].some((id) => results[id]?.status === "pass") && results["gitlab.ci_defined"])
+    results["gitlab.ci_defined"] = { status: "pass", message: MESSAGES.pass(CHECKS.find((c) => c.id === "gitlab.ci_defined")!) };
+  // Ultimate instances: the better projects get their scans from a group policy, as administrators enforce them (no draw: the rest of the demo stays as it was).
+  if (enterprise && quality > 0.55) for (const id of ["gitlab.secret_detection", "gitlab.sast"])
+    results[id] = { status: "pass", message: "imposé hors du dépôt par la politique « Scans obligatoires » (le groupe plateforme)" };
   // As the real checks: open XSS or injections are read only from GitLab Ultimate's report, fed by a SAST or DAST scanner.
   for (const id of ["gitlab.xss_open", "gitlab.injection_open"]) {
     if (!enterprise) results[id] = { status: "unknown", message: "rapport de vulnérabilités indisponible (GitLab sans licence Ultimate)" };
@@ -123,7 +142,8 @@ function makeProject(id: number, inst: (typeof INSTANCES)[number], n: number, gr
   const quality = Math.min(0.97, Math.max(0.08, bias + (r() - 0.5) * 0.45));
   const results = drawResults(quality, inst.sonar, inst.enterprise, r);
   const s = never ? null : score(results);
-  const lastAt = NOW - Math.floor(r() * 10 * DAY) - 3600_000;
+  // Analysed nightly: the last success is within a day and a half.
+  const lastAt = NOW - Math.floor(r() * 1.5 * DAY) - 3600_000;
   const failed = !never && r() < 0.05;
   const vulns = never || !inst.enterprise ? null : drawVulns(1 - quality, r);
   const history = never ? [] : Array.from({ length: 6 }, (_, k) => {
@@ -333,6 +353,7 @@ function dtRoute(p: string, q: URLSearchParams): unknown {
   }
   const DEMO_FIX: Record<string, [string, string, string]> = {
     "CVE-2021-44228": ["org.apache.logging.log4j:log4j-core", "2.14.1", "2.17.1"], "CVE-2023-44487": ["io.netty:netty-codec-http2", "4.1.84.Final", "4.1.100.Final"],
+    "CVE-2022-22965": ["org.springframework:spring-beans", "5.3.17", "5.3.18"],
   };
   const cve = /^\/dt\/cve\/(.+)$/.exec(p);
   if (cve) {
@@ -517,6 +538,20 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
       declining: sc.filter((x) => before(x) != null && x.score! < before(x)! - Number(q.get("drop") ?? 5)).sort((a, b) => a.score! - before(a)! - (b.score! - before(b)!)).slice(0, 10)
         .map((x) => ({ instance: x.instance, path: x.path, score: x.score, before: before(x), since: iso(NOW - 30 * DAY), comparable: true })),
     };
+  }
+  if (p === "/groups/overview") {
+    const inst = q.get("instance"), ns = q.get("namespace");
+    const key = (x: Demo) => (!inst ? x.instance : !ns ? x.namespace_path.split("/")[0] : x.namespace_path === ns ? "" : x.namespace_path.slice(ns.length + 1).split("/")[0]);
+    const rows: Record<string, Demo[]> = {};
+    for (const x of inScope(q)) (rows[key(x)] ||= []).push(x);
+    // The API's definitions: measured = a last analysis that succeeded; the score and foundation over the measured.
+    return Object.entries(rows).map(([k, xs]) => {
+      const measured = xs.filter((x) => x.score != null && !x.last_error);
+      const found = xs.flatMap((x) => (x.findings ?? []).map((f) => ({ f, t: x.topics })));
+      return { key: k, total: xs.length, measured: measured.length, score: measured.length ? avg(measured.map((x) => x.score!)) : null,
+        unmeasured: xs.length - measured.length, foundation_missing: measured.filter((x) => x.statuses && !foundation(x)).length,
+        immediate: found.filter(({ f, t }) => responseOf(f, t) === "immediate").length, overdue: found.filter(({ f, t }) => late(f, t)).length };
+    });
   }
   if (p === "/groups/heatmap") {
     const inst = q.get("instance"), ns = q.get("namespace");

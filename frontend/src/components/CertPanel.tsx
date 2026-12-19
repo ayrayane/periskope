@@ -230,7 +230,7 @@ export function DecisionForm({ c }: { c: CveContext }) {
               <Segmented label="Nouvelle réponse" value={picked} onChange={setLevel} disabled={blocked}
                 options={levels.map((k) => [k, LABEL[k], blocked(k) ? "Sous le plancher" : undefined] as const)} />
             )}
-            {direction === "lower" && floor && <p className="banner small">Plancher : une CVE exploitée (KEV ou CERT-FR) qui tourne en prod ne descend pas sous Hors cycle.
+            {direction === "lower" && floor && <p className="notice small">Plancher : une CVE exploitée (KEV ou CERT-FR) qui tourne en prod ne descend pas sous Hors cycle.
               Pour l'écarter, choisissez « Non concerné » avec sa justification.</p>}
           </fieldset>
         )}
@@ -250,7 +250,7 @@ export function DecisionForm({ c }: { c: CveContext }) {
             </div>
           )}
           <p className="muted small">{inScope.length} projet{inScope.length > 1 ? "s" : ""} touché{inScope.length > 1 ? "s" : ""} parmi ceux que vous voyez.</p>
-          {(scope === "org" || scope === "instance") && <p className="banner small">Une décision pour {scope === "org" ? "tout le tenant" : "tout un workspace"} est lue par
+          {(scope === "org" || scope === "instance") && <p className="notice small">Une décision pour {scope === "org" ? "tout le tenant" : "tout un workspace"} est lue par
             toutes les équipes, commentaire compris.</p>}
         </fieldset>
         {direction !== "confirm" && direction !== "source" && (

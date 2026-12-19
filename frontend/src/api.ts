@@ -20,6 +20,10 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`/api/v1${path}`, {
     ...init,
     headers: { "Content-Type": "application/json", ...(user ? { Authorization: `Bearer ${user.access_token}` } : {}), ...init.headers },
+  }).catch((e: unknown) => {
+    // A cut network reads « Failed to fetch »: say it in the reader's words. An abort stays an abort.
+    if (e instanceof DOMException && e.name === "AbortError") throw e;
+    throw new ApiError(0, "Serveur Periskope injoignable : vérifiez la connexion, puis réessayez.");
   });
   if (!res.ok) {
     const body = await res.json().catch(() => null);
@@ -28,7 +32,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
       await (await userManager()).removeUser();
       window.dispatchEvent(new CustomEvent(SIGNED_OUT, { detail: body?.detail }));
     }
-    throw new ApiError(res.status, body?.detail ?? `Erreur ${res.status}`, body);
+    throw new ApiError(res.status, body?.detail ?? (res.status >= 500 ? `Periskope n'a pas pu répondre (erreur ${res.status}).` : `Erreur ${res.status}`), body);
   }
   return res.status === 204 ? (undefined as T) : res.json();
 }
@@ -117,6 +121,9 @@ export interface DtPlace { tree_uuid: string; tree: string; env: string | null; 
   fix?: "fixed" | "no_fix" | "unknown"; fixed_in?: string | null; major?: boolean }
 /** The NVD record from Dependency-Track's own mirror: readable without Internet. */
 export interface NvdRecord { description: string | null; published: string | null; updated: string | null; cwes: { id: string; name: string | null }[]; references: string[] }
+/** One child of the scope (a workspace, a group, a subgroup) with its headline figures: the overview the dashboard opens on. */
+export interface OverviewRow { key: string; total: number; measured: number; score: number | null; unmeasured: number; foundation_missing: number;
+  immediate: number; overdue: number }
 export interface CveSheet { key: string; nvd?: NvdRecord | null; places: DtPlace[]; fixed_in: { tree: string; env: string | null; tree_active: boolean; brick: string; version: string | null; active: boolean }[];
   ledger: { instance: string; path: string; opened_at: string; closed_at: string | null; response: Response | null; deadline_at: string | null }[];
   // GitLab issues opened from Periskope to fix it, and the instances where one can be opened with one's own GitLab account.

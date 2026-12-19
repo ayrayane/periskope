@@ -1,4 +1,6 @@
 """Scope filter, run lifecycle and API rules against a real PostgreSQL (and Valkey for the API)."""
+import csv
+import io
 import json
 import os
 import sys
@@ -535,6 +537,14 @@ def test_scope_api(client, db, tmp_path):
     heat = client.get("/api/v1/groups/heatmap?instance=gl&namespace=team-a").json()
     assert heat["dimensions"] and {r["key"] for r in heat["rows"]} <= {"", "sub"} and heat["rows"][0]["cells"]
     assert [r["key"] for r in client.get("/api/v1/groups/heatmap").json()["rows"]] == ["gl"]
+    # The overview: each child of the scope with the summary's own figures, so the cards add up to the headline.
+    whole = client.get("/api/v1/projects/summary").json()
+    [gl] = client.get("/api/v1/groups/overview").json()
+    assert gl["key"] == "gl" and (gl["total"], gl["measured"], gl["unmeasured"], gl["foundation_missing"]) == (
+        whole["total"], whole["measured"], whole["unmeasured"], whole["foundation_missing"])
+    assert round(gl["score"] or 0, 3) == round(whole["score"] or 0, 3) and gl["immediate"] == whole["vulns"]["by_response"]["immediate"]
+    groups = client.get("/api/v1/groups/overview?instance=gl").json()
+    assert {g["key"] for g in groups} == {"team-a"} and sum(g["total"] for g in groups) == gl["total"]
     async def dropped():
         pool = await connect(os.environ["PERISKOPE_DATABASE_URL"])
         await pool.execute("UPDATE project_state SET score = 60 WHERE project_id = (SELECT id FROM projects WHERE gitlab_id = 7)")
@@ -556,9 +566,14 @@ def test_scope_api(client, db, tmp_path):
     detail = client.get("/api/v1/projects/export.csv?instance=gl&detail=true")
     # Dimensions and practices under the names the screens use.
     assert "attachment" in detail.headers["content-disposition"] and "Gestion de versions" in detail.text and "Version control" not in detail.text
+    # Each evidence line names the analysis it comes from (id, commit, date, catalogue): what an auditor needs to check it.
+    rows = list(csv.reader(io.StringIO(detail.text.lstrip("\ufeff")), delimiter=";"))
+    assert rows[0][-4:] == ["analyse", "commit", "date analyse (UTC)", "catalogue"]
+    assert all(r[9] and r[11] for r in rows[1:] if r[7] != "jamais analysé")
     client.who["v"] = Viewer(f"s-{uuid.uuid4().hex}", "nobody")
     assert client.get("/api/v1/projects/export.csv").text.lstrip("\ufeff").count("\n") == 1  # header only
     assert client.get("/api/v1/groups/heatmap").json()["rows"] == [] and client.get("/api/v1/projects/trend").json()["declining"] == []
+    assert client.get("/api/v1/groups/overview").json() == []
 
 
 async def test_dormant_projects_are_spaced_when_the_instance_asks(db):
@@ -795,6 +810,7 @@ def test_other_team_reaches_nothing(client, db, tmp_path):
     rows = client.get("/api/v1/projects/export.csv?detail=true").text
     assert "team-ab/other" in rows and "team-a/app" not in rows
     assert [r["key"] for r in client.get("/api/v1/groups/heatmap?instance=gl").json()["rows"]] == ["team-ab"]
+    assert [(g["key"], g["total"]) for g in client.get("/api/v1/groups/overview?instance=gl").json()] == [("team-ab", 1)]
     summary = client.get("/api/v1/projects/summary").json()
     assert summary["total"] == 1
     # Practices behind the score add up, and a project with open vulnerabilities counts as covered.

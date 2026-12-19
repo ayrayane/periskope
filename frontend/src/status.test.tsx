@@ -1,8 +1,8 @@
-import { render, screen } from "@testing-library/react";
-import { expect, test } from "vitest";
-import { projectUrl } from "./api";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
+import { ApiError, projectUrl } from "./api";
 import { safeReturn } from "./auth";
-import { ActivityBadge, CheckBadge, PracticeCounts, Score } from "./components/status";
+import { ActivityBadge, CheckBadge, PracticeCounts, QueryError, Score } from "./components/status";
 
 test("unknown is never displayed as a failure", () => {
   render(<><CheckBadge status="unknown" /><ActivityBadge status="unknown" /></>);
@@ -36,7 +36,7 @@ test("a score shows how many practices are absent, of how many expected", () => 
   expect(screen.getByText(/pratiques absentes sur 23 attendues/)).toBeTruthy();
   expect(screen.getByText(/1 en place/)).toBeTruthy();
   expect(screen.getByText(/2 partielles/)).toBeTruthy();
-  expect(screen.getByText(/1 non vérifiée$/)).toBeTruthy();
+  expect(screen.getByText(/1 indéterminée$/)).toBeTruthy();
 });
 
 test("sign-in only returns to a page of this site", () => {
@@ -59,4 +59,15 @@ test("absent practices carry their DSOMM family and filter by it", async () => {
   expect(screen.getByRole("button", { name: /Culture et organisation/ }).getAttribute("aria-pressed")).toBe("true");
   fireEvent.click(screen.getByRole("button", { name: /Toutes/ }));
   expect(rows().length).toBe(3);
+});
+
+test("a failed read offers to try again when that can help, never on a refusal", () => {
+  cleanup();
+  const refetch = vi.fn();
+  const { rerender } = render(<QueryError q={{ error: new ApiError(500, "Periskope n'a pas pu répondre (erreur 500)."), refetch, isFetching: false }} />);
+  fireEvent.click(screen.getByRole("button", { name: "Réessayer" }));
+  expect(refetch).toHaveBeenCalledOnce();
+  rerender(<QueryError q={{ error: new ApiError(403, "Réservé aux mainteneurs."), refetch, isFetching: false }} />);
+  expect(screen.getByRole("alert").textContent).toBe("Réservé aux mainteneurs.");
+  expect(screen.queryByRole("button")).toBeNull();
 });

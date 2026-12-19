@@ -19,6 +19,13 @@
   --color-page-2: #141024;
   --color-page-3: #1a0f1c;
   --color-page-4: #0c1322;
+  --color-sonar-ring: rgb(169 156 255 / 0.17);
+  --color-sonar-sweep: rgb(169 156 255 / 0.11);
+  --color-sonar-dot: rgb(169 156 255 / 0.16);
+  --color-sonar-sea: rgb(30 60 130 / 0.22);
+  --color-sonar-line: rgb(90 175 255 / 0.35);
+  --color-banner-ring: rgb(169 156 255 / 0.12);
+  --color-banner-dot: rgb(169 156 255 / 0.14);
   --color-line: #38383a;
   --color-line-strong: #6e6e73;
   --color-success: #30d158;

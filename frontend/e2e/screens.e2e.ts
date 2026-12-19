@@ -18,7 +18,7 @@ const SCREENS: Screen[] = [
   { name: "projet · branches", path: ["tab:Inventaire", "link:api-gateway", "tab:Branches"] },
   { name: "projet · historique", path: ["tab:Inventaire", "link:api-gateway", "tab:Historique"] },
   { name: "vulnérabilités · par CVE", path: ["nav:Vulnérabilités"] },
-  { name: "vulnérabilités · une CVE", path: ["nav:Vulnérabilités", "button:CVE-2021-44228"] },
+  { name: "vulnérabilités · une CVE", path: ["nav:Vulnérabilités", "link:CVE-2021-44228"] },
   { name: "vulnérabilités · par projet", path: ["nav:Vulnérabilités", "button:Par projet"] },
   { name: "vulnérabilités · par version", path: ["nav:Vulnérabilités", "button:Par version livrée"] },
   { name: "vulnérabilités · gains rapides", path: ["nav:Vulnérabilités", "button:Gains rapides"] },
@@ -26,7 +26,7 @@ const SCREENS: Screen[] = [
   { name: "à arbitrer", path: ["nav:À arbitrer"] },
   { name: "profils", path: ["nav:Profils"] },
   { name: "journal", path: ["nav:Journal"] },
-  { name: "rapport", path: ["link:Rapport du périmètre"] },
+  { name: "rapport", path: ["link:Ouvrir le rapport"] },
 ];
 
 async function open(page: Page, screen: Screen, mode: "light" | "dark") {
@@ -49,6 +49,8 @@ async function open(page: Page, screen: Screen, mode: "light" | "dark") {
   // Charts and lists settle (fonts, virtual rows) before anything is measured.
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(400);
+  // Colours are judged at rest: a menu pill caught mid-transition (a slow lazy page commits late) reads as unreadable text.
+  await page.waitForFunction(() => document.getAnimations().every((a) => !(a instanceof CSSTransition)));
 }
 
 /** Tables: overlap, spill, hidden cells, columns off their title, small targets. Returns what is wrong, in words. */

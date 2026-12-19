@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { api, ApiError, Criticality, DataKind, EnvProfile, Exposure, meQuery, Profiles as Data } from "../api";
 import { CRITICALITY, DATA, day, EXPOSURE, profileSummary } from "../cert";
+import { useScopeData } from "../components/GroupNav";
 import Select from "../components/Select";
 import { Skeleton, useUnsaved } from "../components/status";
 
@@ -28,6 +29,7 @@ function resolve(instance: string, path: string, own: Map<string, number>, fallb
 }
 
 export default function Profiles() {
+  const { instances: scope } = useScopeData();
   const client = useQueryClient();
   const q = useQuery({ queryKey: ["profiles"], queryFn: () => api<Data>("/profiles") });
   const me = useQuery(meQuery);
@@ -72,7 +74,7 @@ export default function Profiles() {
   const projects = data.assignments.filter((a) => a.kind === "project" && a.instance === shownInstance);
   return (
     <article className="profiles">
-      <header className="page-head">
+      <header className="page-head banner">
         <h1 tabIndex={-1}>Profils d'exposition</h1>
         <p className="muted">Un profil décrit un type d'environnement une fois. On l'affecte à des groupes GitLab ou à des projets, et Periskope recalcule avec lui
           le score CVSS environnemental de leurs CVE. Modifier un profil met à jour toutes les applications qui l'utilisent.
@@ -84,7 +86,7 @@ export default function Profiles() {
           <section aria-labelledby="catalog-title">
             <div className="section-head">
               <h2 id="catalog-title">Catalogue</h2>
-              {!readOnly && <button type="button" className="secondary" onClick={() => setSel("new")}>+ Nouveau profil</button>}
+              {!readOnly && <button type="button" className="secondary" onClick={() => setSel("new")}>Créer un profil</button>}
             </div>
             <div className="profile-cards">
               {data.profiles.map((p) => (
@@ -103,9 +105,9 @@ export default function Profiles() {
             <h2 id="assign-title">Affectation</h2>
             <p className="card-sub">Le profil d'un groupe vaut pour ses sous-groupes et ses projets ; celui d'un projet l'emporte</p>
             <div className="row-actions">
-              {instances.length > 1 && <Select label="Workspace" hideLabel value={shownInstance} options={instances.map((i) => [i, i] as const)} onChange={setInstance} />}
-              <label className="search"><span className="sr-only">Filtrer les groupes</span>
-                <input type="search" placeholder="Filtrer les groupes" value={filter} onChange={(e) => setFilter(e.target.value)} /></label>
+              {instances.length > 1 && <Select label="Workspace" hideLabel value={shownInstance} options={instances.map((i) => [i, scope.find((x) => x.slug === i)?.name ?? i] as const)} onChange={setInstance} />}
+              <label className="search"><span>Groupe</span>
+                <input type="search" autoComplete="off" spellCheck={false} placeholder="plateforme, data…" value={filter} onChange={(e) => setFilter(e.target.value)} /></label>
             </div>
             <table className="vuln-table" aria-labelledby="assign-title">
               <thead><tr><th scope="col">Groupe</th><th scope="col">Profil</th><th scope="col">S'applique</th></tr></thead>
@@ -127,15 +129,15 @@ export default function Profiles() {
               </tbody>
             </table>
             {groups.length > 300 && <p className="muted small">{groups.length - 300} autres : filtrez pour les voir.</p>}
-            <h3 className="vulns-sub">Projets de {shownInstance} avec leur propre profil</h3>
+            <h3 className="vulns-sub">Projets de {scope.find((x) => x.slug === shownInstance)?.name ?? shownInstance} avec leur propre profil</h3>
             {projects.length === 0 ? <p className="muted small">Aucun : chaque projet suit son groupe.</p> : (
               <ul className="plain">{projects.map((a) => (
                 <li key={`${a.instance}:${a.path}`} className="row-actions"><span className="mono small">{a.path}</span> <strong className="small">{byId.get(a.profile_id)?.name}</strong>
                   {!readOnly && <button type="button" className="link small" onClick={() => change(a.instance, a.path, "project", "")}>Revenir au profil du groupe</button>}</li>))}</ul>
             )}
             {!readOnly && <form className="row-actions" onSubmit={(e) => { e.preventDefault(); if (project.path && project.profile) change(shownInstance, project.path.trim(), "project", project.profile); }}>
-              <label className="search"><span className="sr-only">Chemin du projet</span>
-                <input placeholder="groupe/projet" value={project.path} onChange={(e) => setProject({ ...project, path: e.target.value })} /></label>
+              <label className="search"><span>Chemin du projet</span>
+                <input autoComplete="off" spellCheck={false} placeholder="plateforme/portail" value={project.path} onChange={(e) => setProject({ ...project, path: e.target.value })} /></label>
               {/* The default too: a project of a group with another profile can come back to the prudent one. */}
               <Select label="Profil du projet" hideLabel value={project.profile} onChange={(profile) => setProject({ ...project, profile })}
                 options={[["", "Choisir un profil"] as const, ...data.profiles.map((p) => [String(p.id), `${p.name}${p.is_default ? " (par défaut)" : ""}`] as const)]} />

@@ -6,7 +6,7 @@ import { api, DtWork, Feed, meQuery, ProjectRow, Sla, Source, Summary, tenantLab
 import { Exceptions, QuickWins, Versions } from "../components/Dtrack";
 import { useScopeData } from "../components/GroupNav";
 import { EnvFilter, scopeQuery } from "../components/Pilot";
-import { Score, Skeleton } from "../components/status";
+import { QueryError, Score, Skeleton } from "../components/status";
 import { Age, CveLink, Exploitation, NOT_MEASURED, Response, RESPONSES, Severity, SevTag, span, urgent, VulnBar } from "../components/Vulns";
 import Select from "../components/Select";
 import { Help } from "../components/Help";
@@ -34,14 +34,21 @@ export default function Vulnerabilities() {
   const set = (changes: Record<string, string | null>) => {
     const next = new URLSearchParams(params);
     for (const [k, v] of Object.entries(changes)) if (v) next.set(k, v); else next.delete(k);
-    setParams(next, { replace: true });
+    // Views, filters and the chosen CVE are steps Back undoes; only the typed search replaces.
+    setParams(next, { replace: "q" in changes });
   };
+  const withCve = (k: string) => { const next = new URLSearchParams(params); next.set("cve", k); return `?${next}`; };
   const [search, setSearch] = useState(get("q") ?? "");
   // Below 1400 px the projects come under the list: a choice brings them into view.
   const detail = useRef<HTMLElement>(null);
+  const chosen = useRef(key);
   useEffect(() => {
     const r = detail.current?.getBoundingClientRect();
     if (r && (r.top > innerHeight || r.bottom < 0)) detail.current!.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+    // Keyboard users follow their choice into the detail, and come back to its row when it closes.
+    if (key && key !== chosen.current) document.getElementById("vuln-detail-title")?.focus({ preventScroll: true });
+    else if (!key && chosen.current) document.querySelector<HTMLElement>(`.vuln-key[data-key="${CSS.escape(chosen.current)}"]`)?.focus();
+    chosen.current = key;
   }, [key]);
   useEffect(() => {
     // Only a real change of the search: a no-op write 250 ms after load would undo a click made in between.
@@ -74,12 +81,10 @@ export default function Vulnerabilities() {
 
   return (
     <article className="vulns-page">
-      <header className="page-head">
+      <header className="page-head banner">
         <h1 tabIndex={-1}>Vulnérabilités</h1>
         <p className="muted">
           {namespace ? `Groupe ${namespace}` : instance ? name(instance) : tenantLabel(me.data)}
-          {/* Not the dashboard's « mesurés » (DSOMM analysis): only the projects whose vulnerabilities GitLab (Ultimate) or Dependency-Track report. */}
-          {list.data && list.data.measured > 0 && <> · vulnérabilités connues pour {list.data.measured} projet{list.data.measured > 1 ? "s" : ""}{summary.data ? ` sur ${summary.data.total}` : ""} (GitLab Ultimate ou Dependency-Track)</>}
           {" "}· vulnérabilités ouvertes de la branche par défaut
         </p>
       </header>
@@ -97,10 +102,10 @@ export default function Vulnerabilities() {
       <EnvFilter counts={summary.data?.envs} />
       </div>
 
-      {/* The synthesis first, on every view: how much of the estate is measured, and what is open by severity. */}
-      {summary.data && summary.data.total > 0 && <Coverage s={summary.data} bucket={bucket} onBucket={(b) => set({ couverture: b === bucket ? null : b })}
+      {/* The synthesis where it introduces the list; the delivered versions, quick wins and exceptions start with their own. */}
+      {(byCve || byProject) && summary.data && summary.data.total > 0 && <Coverage s={summary.data} bucket={bucket} onBucket={(b) => set({ couverture: b === bucket ? null : b })}
         projects={inBucket.data} loading={inBucket.isLoading} name={name} />}
-      {summary.data?.vulns && (
+      {(byCve || byProject) && summary.data?.vulns && (
         <section className="card vulns vulns-overview" aria-labelledby="overview-title">
           <h2 id="overview-title">Vulnérabilités ouvertes par sévérité</h2>
           <p className="card-sub">{dt.data?.configured ? "Dépendances et images d'après Dependency-Track, code, secrets et application (SAST, DAST) d'après GitLab, non corrigées ni écartées"
@@ -111,7 +116,7 @@ export default function Vulnerabilities() {
               <Deadlines v={summary.data.vulns} feeds={summary.data.feeds} sources={summary.data.sources} />
             </div>
             <div>
-              <h3 className="vulns-sub">Projets les plus exposés {!byProject && <button type="button" className="link small" onClick={() => set({ vue: "projets", q: null, cve: null })}>Tout voir</button>}</h3>
+              <h3 className="vulns-sub">Projets les plus exposés {!byProject && <button type="button" className="link small" onClick={() => set({ vue: "projets", q: null, cve: null })}>Voir tous les projets</button>}</h3>
               {summary.data.vulns.exposed.length === 0 ? <p className="muted">Aucune vulnérabilité critique ou haute.</p> : (
                 <ul className="exposed">
                   {summary.data.vulns.exposed.map((e) => (
@@ -134,8 +139,8 @@ export default function Vulnerabilities() {
       {view === "exceptions" && <Exceptions qs={scope} />}
       {(byCve || byProject) && <form className="filters" role="search" onSubmit={(e) => e.preventDefault()}>
         <label className="search">
-          <span className="sr-only">{byProject ? "Rechercher un projet" : "Rechercher une CVE ou un titre"}</span>
-          <input type="search" placeholder={byProject ? "Nom du projet" : "CVE ou titre"} value={search} onChange={(e) => setSearch(e.target.value)} />
+          <span>{byProject ? "Projet" : "CVE ou titre"}</span>
+          <input type="search" autoComplete="off" spellCheck={false} placeholder={byProject ? "portail, api-gateway…" : "CVE-2021-44228, log4j…"} value={search} onChange={(e) => setSearch(e.target.value)} />
         </label>
         <Select label="Workspace" hideLabel value={instance ?? ""} onChange={(v) => set({ instance: v || null, namespace: null, cve: null })}
           options={[["", "Tous les workspaces"], ...instances.map((i) => [i.slug, i.name] as const)]} />
@@ -146,7 +151,7 @@ export default function Vulnerabilities() {
       </form>}
 
       {byProject && <ByProject qs={listQs} sla={summary.data?.vulns?.sla_hours} name={name} />}
-      {byCve && list.isError && <p className="error" role="alert">{(list.error as Error).message}</p>}
+      {byCve && list.isError && <QueryError q={list} />}
       {byCve && list.isLoading && <Skeleton lines={8} label="Chargement des vulnérabilités…" />}
       {byCve && list.data && list.data.measured === 0 && <p className="empty">{NOT_MEASURED}</p>}
       {byCve && list.data && list.data.measured > 0 && (
@@ -157,7 +162,8 @@ export default function Vulnerabilities() {
             {/* The bar above counts each finding in each project; here one line per CVE, whatever the number of projects. */}
             <p className="card-sub">Une ligne par CVE ou faille, tous projets confondus : la barre de sévérité compte, elle, chaque occurrence dans chaque projet.
               Réponse SSVC <Help term="ssvc" label="la réponse SSVC" />, exploitation KEV <Help term="kev" label="KEV" /> et EPSS <Help term="epss" label="EPSS" />.</p>
-            {items.length === 0 ? <p className="muted">Aucune vulnérabilité ouverte ne correspond.</p> : (
+            {items.length === 0 ? <p className="muted">{search || severity || contested ? <>Aucune vulnérabilité ouverte ne correspond à ces filtres. <button type="button" className="link"
+              onClick={() => { setSearch(""); set({ q: null, severite: null, conteste: null }); }}>Effacer les filtres</button></> : "Aucune vulnérabilité ouverte dans ce périmètre."}</p> : (
               <table aria-labelledby="vuln-list-title" className={`vuln-table cve-list${key ? "" : " cve-list-wide"}`}>
                 {/* Fixed widths: the table never grows past its card, whatever a description holds; the identifier takes the rest. */}
                 <colgroup><col /><col className="w-sev" /><col className="w-prio" /><col className="w-age" /><col className="w-num" /></colgroup>
@@ -166,7 +172,8 @@ export default function Vulnerabilities() {
                   {items.map((v) => (
                     <tr key={v.key} aria-current={v.key === key ? "true" : undefined} className={v.key === key ? "selected" : undefined}>
                       <td>
-                        <button type="button" className={`link vuln-key${v.cve ? " vuln-id" : ""}`} onClick={() => set({ cve: v.key })}>{v.cve ? v.key : v.title}</button>
+                        {/* A link, not a button: a middle click opens the CVE in a tab of its own. */}
+                        <Link to={withCve(v.key)} data-key={v.key} className={`vuln-key${v.cve ? " vuln-id" : ""}`}>{v.cve ? v.key : v.title}</Link>
                         {v.cve && <span className="muted small vuln-title" title={v.title}>{v.title}</span>}
                       </td>
                       <td><SevTag s={v.severity} /></td>
@@ -185,7 +192,7 @@ export default function Vulnerabilities() {
           <section ref={detail} className="card vuln-detail" aria-labelledby="vuln-detail-title">
               <>
                 <div className="vuln-detail-head">
-                  <h2 id="vuln-detail-title">{selected?.cve || !selected ? key : selected.title}</h2>
+                  <h2 id="vuln-detail-title" tabIndex={-1}>{selected?.cve || !selected ? key : selected.title}</h2>
                   <button type="button" className="secondary" onClick={() => set({ cve: null })}>Fermer</button>
                 </div>
                 {/* Hidden from the list by a search, the chosen CVE keeps its severity: the worst of its projects, which come first. */}
@@ -194,8 +201,9 @@ export default function Vulnerabilities() {
                   <Link to={`/vulnerabilites/cve/${encodeURIComponent(key)}`}>Fiche de suivi</Link>
                   <CveLink k={key} /></p>}
                 {projects.isLoading && <Skeleton lines={4} label="Chargement des projets…" />}
-                {projects.isError && <p className="error" role="alert">{(projects.error as Error).message}</p>}
-                {projects.data && (
+                {projects.isError && <QueryError q={projects} />}
+                {projects.data?.length === 0 && <p className="muted">Plus ouverte dans aucun projet de ce périmètre : <Link to={`/vulnerabilites/cve/${encodeURIComponent(key)}`}>voir la fiche de suivi</Link>.</p>}
+                {projects.data && projects.data.length > 0 && (
                   <>
                     <h3 className="vulns-sub">{projects.data.length} projet{projects.data.length > 1 ? "s" : ""} touché{projects.data.length > 1 ? "s" : ""}</h3>
                     <table aria-label="Projets touchés" className="vuln-table">
@@ -255,7 +263,7 @@ function ByProject({ qs, sla, name }: { qs: URLSearchParams; sla?: Sla; name: (s
     seen.observe(end.current);
     return () => seen.disconnect();
   }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
-  if (pages.isError) return <p className="error" role="alert">{(pages.error as Error).message}</p>;
+  if (pages.isError) return <QueryError q={pages} />;
   if (pages.isLoading) return <Skeleton lines={8} label="Chargement des projets…" />;
   return (
     <section className="card" aria-labelledby="by-project-title">
@@ -296,10 +304,10 @@ function Coverage({ s, bucket, onBucket, projects, loading, name }: {
   const pct = s.total ? Math.round((100 * (c.reporting + c.clean)) / s.total) : 0;
   const label = COVERAGE.find(([k]) => k === bucket);
   return (
-    <section className="card coverage" aria-labelledby="coverage-title">
-      <h2 id="coverage-title">Couverture de l'analyse des vulnérabilités <Help term="couverture_vulns" label="cette couverture" /></h2>
-      <p className="cov-head"><span className="cov-pct">{pct} %</span>
-        <span>des projets ({c.reporting + c.clean} sur {s.total}) ont des vulnérabilités qui remontent ou un SBOM CycloneDX qui prouve qu'ils n'en ont pas.</span></p>
+    // Folded: one line says how far the figures below can be trusted, and the list starts sooner. Open when one of its bands is the filter.
+    <details className="card coverage" open={!!bucket || undefined}>
+      <summary><h2 id="coverage-title">Couverture : {pct} % des projets</h2><span className="muted small">{c.reporting + c.clean} sur {s.total} ont des vulnérabilités connues, ou un SBOM qui prouve qu'ils n'en ont pas</span></summary>
+      <p className="small">Pour les autres, un zéro ne prouve rien <Help term="couverture_vulns" label="cette couverture" />.</p>
       <div className="stack" role="img" aria-label={COVERAGE.map(([k, l]) => `${l} : ${c[k]}`).join(", ")}>
         {COVERAGE.filter(([k]) => c[k] > 0).map(([k, l]) => <span key={k} className={`seg seg-${k}`} style={{ flexGrow: c[k] }} title={`${l} : ${c[k]}`} />)}
       </div>
@@ -331,7 +339,7 @@ function Coverage({ s, bucket, onBucket, projects, loading, name }: {
           {bucket === "blind" && <p className="small">Pour corriger : publier un rapport CycloneDX dans les artefacts du pipeline (<code>artifacts:reports:cyclonedx</code>), par exemple avec l'analyse des dépendances de GitLab.</p>}
         </div>
       )}
-    </section>
+    </details>
   );
 }
 
@@ -356,7 +364,7 @@ function Deadlines({ v, feeds, sources }: { v: NonNullable<Summary["vulns"]>; fe
           <li key={k}><Response r={k} /> <strong>{v.by_response?.[k] ?? 0}</strong>{v.overdue[k] ? <span className="t-fail small"> dont {v.overdue[k]} hors délai</span> : null}</li>
         ))}
       </ul>
-      {mirrors.some(stale) && <p className="small"><span className="badge tone-fail">Source de CVE de plus de 2 jours</span> {mirrors.filter(stale).map((x) => x.name).join(", ")}</p>}
+      {mirrors.some(stale) && <p className="small"><span className="badge tone-fail">Pas à jour depuis plus de 2 jours</span> {mirrors.filter(stale).map((x) => x.name).join(", ")} : les nouvelles CVE n'y remontent plus.</p>}
       <details className="deadlines-more">
         <summary>Délais, définitions et sources</summary>
       <table aria-label="Délais de correction par réponse SSVC" className="vuln-table">

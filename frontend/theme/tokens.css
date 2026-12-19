@@ -46,6 +46,15 @@
   --color-page-2: #f5f0fb;
   --color-page-3: #fbeff4;
   --color-page-4: #ebf3ff;
+  /* The sonar behind the page (theme/base.css): rings and sweep from the periscope's corner, the waterline, the projects below it. */
+  --color-sonar-ring: rgb(139 124 246 / 0.16);
+  --color-sonar-sweep: rgb(139 124 246 / 0.13);
+  --color-sonar-dot: rgb(139 124 246 / 0.22);
+  --color-sonar-sea: rgb(41 151 255 / 0.07);
+  --color-sonar-line: rgb(122 167 255 / 0.45);
+  /* The same sonar on the page banners, kept light enough that text crossing a ring stays at 4.5:1. */
+  --color-banner-ring: rgb(139 124 246 / 0.20);
+  --color-banner-dot: rgb(139 124 246 / 0.24);
 
   /* Borders: lines inside and around cards; strong where a field must show (3:1). */
   --color-line: #e3e3e8;
@@ -122,7 +131,7 @@
        subtitle   card titles
        title      section titles
        figure-sm, figure, figure-lg, display, hero: figures and page titles */
-  --text-micro: 0.72rem;
+  --text-micro: 0.75rem;
   --text-tiny: 0.78rem;
   --text-caption: 0.82rem;
   --text-label: 0.85rem;

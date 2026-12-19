@@ -69,8 +69,12 @@ export function Age({ since, overdue, deadline }: { since: string | null; overdu
   const age = span((Date.now() - Date.parse(since)) / 3_600_000);
   // The deadline as a date: « before 12/12 » is what a developer plans with.
   const due = deadline && !overdue ? <span className="due"> · avant le {new Date(Date.parse(since) + deadline * 3_600_000).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}</span> : null;
+  // Late: the date it fell due and by how much, not the age, which read as the delay itself.
+  const dueAt = deadline ? Date.parse(since) + deadline * 3_600_000 : null;
   return overdue
-    ? <span className="age-late" title={deadline ? `Délai de correction : ${span(deadline)}` : undefined}>{age} <span className="badge tone-fail">hors délai</span></span>
+    ? <span className="age-late" title={`Ouverte depuis ${age}${deadline ? `, délai de correction : ${span(deadline)}` : ""}`}>{dueAt
+      ? <>échue le {new Date(dueAt).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} <span className="badge tone-fail">+{span((Date.now() - dueAt) / 3_600_000)}</span></>
+      : <>{age} <span className="badge tone-fail">hors délai</span></>}</span>
     : <span className="muted small" title={deadline ? `Délai de correction : ${span(deadline)}` : undefined}>{age}{due}</span>;
 }
 

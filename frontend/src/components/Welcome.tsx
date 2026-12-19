@@ -19,7 +19,6 @@ export function useWelcome() {
 export default function Welcome({ s, analyse, onClose }: { s?: Summary; analyse: string; onClose: () => void }) {
   const find = () => document.querySelector<HTMLInputElement>(".quickfind input")?.focus();
   const gap = s?.gaps[0];
-  const late = s?.lowest.slice(0, 3) ?? [];
   const now = s?.vulns?.by_response.immediate ?? 0;
   return (
     <section className="card welcome" aria-labelledby="welcome-title">
@@ -32,15 +31,12 @@ export default function Welcome({ s, analyse, onClose }: { s?: Summary; analyse:
         <li>
           <h3>Ouvrez votre projet</h3>
           <p>Cherchez-le par son nom (touche <kbd>/</kbd> partout). Sa fiche montre les pratiques en place, celles qui manquent, et pour chacune «&nbsp;Comment corriger&nbsp;».</p>
-          {late.length > 0 && <p className="muted small">Les plus en retard : {late.map((p, i) => (
-            <span key={`${p.instance}/${p.path}`}>{i > 0 && ", "}<Link to={`/p/${p.instance}/${p.path}`} title={p.path}>{p.path.split("/").at(-1)}</Link></span>
-          ))}</p>}
           <button type="button" className="btn-ink" onClick={find}>Chercher un projet</button>
         </li>
         <li>
           <h3>Ajoutez ce qui manque le plus</h3>
           <p>{gap
-            ? <><strong>{practice(gap.activity)}</strong> manque dans {gap.missing} projet{gap.missing > 1 ? "s" : ""} sur {gap.measured}. L'analyse classe les pratiques absentes, de la plus fréquente à la plus rare.</>
+            ? <><strong>{practice(gap.activity)}</strong> manque dans {gap.missing} projet{gap.missing > 1 ? "s" : ""} sur les {gap.measured} où elle a pu être vérifiée. L'analyse classe les pratiques absentes, de la plus fréquente à la plus rare.</>
             : "L'analyse classe les pratiques absentes, de la plus fréquente à la plus rare."}</p>
           <Link className="btn-soft" to={analyse}>Voir l'analyse</Link>
         </li>

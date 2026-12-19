@@ -10,7 +10,7 @@ import FixIt, { type FixOffer } from "../components/FixIt";
 import GroupNav, { ScopeCrumbs, useScopeData } from "../components/GroupNav";
 import { Help } from "../components/Help";
 import { compareBy, SortTh, StatusFilter, useSort } from "../components/TableTools";
-import { ActivityBadge, CheckBadge, CheckMark, PracticeCounts, RUN_LABEL, Score, Skeleton, TRIGGER, when } from "../components/status";
+import { ActivityBadge, ago, CheckBadge, CheckMark, NotFound, PracticeCounts, QueryError, RUN_LABEL, Score, Skeleton, TRIGGER, when } from "../components/status";
 import { ProjectBricks } from "../components/Dtrack";
 import { Age, Exploitation, NOT_MEASURED, Response, SevTag, total, VulnBar } from "../components/Vulns";
 import { ScopeEditor } from "./Scope";
@@ -18,7 +18,7 @@ import { dimension as dimLabel, practice } from "../labels";
 import Radar from "../components/Radar";
 
 const TABS = [
-  ["activites", "Activités"],
+  ["activites", "Pratiques"],
   ["preuves", "Preuves"],
   ["a-faire", "À faire"],
   ["vulnerabilites", "Vulnérabilités"],
@@ -86,7 +86,7 @@ export default function Project() {
 
   if (project.isError) {
     const e = project.error as ApiError;
-    return <p className="error" role="alert">{e.status === 404 ? "Ce projet n'existe pas ou n'est pas dans votre périmètre." : e.message}</p>;
+    return e.status === 404 ? <NotFound why="Ce projet n'existe pas ou n'est pas dans votre périmètre." /> : <QueryError q={project} />;
   }
   // The side menu is there while the project loads: the page does not slide right when it arrives.
   if (!project.data) return <div className="with-nav"><GroupNav /><div className="dash-main"><Skeleton lines={6} label="Chargement du projet…" /></div></div>;
@@ -97,10 +97,11 @@ export default function Project() {
   const n = (st: ActivityStatus) => counted.filter((a) => (p.statuses?.[a.name]?.status ?? "unknown") === st).length;
   const counts = p.last_run && counted.length
     ? { counted: counted.length, done: n("implemented"), partial: n("partial"), missing: n("not_implemented"), unknown: n("unknown") } : null;
-  const tabs = TABS.filter(([key]) => key !== "cadrage" || p.can_launch);
+  // Never analysed: only the tabs that can hold something, not five times « not analysed ». Dependency-Track may know its CVEs already.
+  const tabs = TABS.filter(([key]) => (key !== "cadrage" || p.can_launch) && (p.last_run || !["activites", "preuves", "a-faire"].includes(key)) && (key !== "vulnerabilites" || p.last_run || p.vulns || p.dt));
   const asked = params.get("vue") as Tab | null;
-  const tab: Tab = tabs.some(([k]) => k === asked) ? asked! : "activites";
-  const selectTab = (key: Tab) => setParams((prev) => { const n = new URLSearchParams(prev); n.set("vue", key); return n; }, { replace: true });
+  const tab: Tab = tabs.some(([k]) => k === asked) ? asked! : tabs[0][0];
+  const selectTab = (key: Tab) => setParams((prev) => { const n = new URLSearchParams(prev); n.set("vue", key); return n; });
   const results = p.last_run?.results ?? {};
   const running = !!activeStatus && ACTIVE.includes(activeStatus);
   const onBranch = branch && branch !== p.default_branch ? branch : null;
@@ -110,7 +111,7 @@ export default function Project() {
     <GroupNav instance={p.instance} namespace={p.namespace_path} />
     <article aria-labelledby="project-title" className="dash-main">
       <ScopeCrumbs instance={p.instance} namespace={p.namespace_path} instances={scope.instances} />
-      <header className="project-head">
+      <header className="project-head banner">
         <div>
           <div className="title-row">
             <h1 id="project-title" tabIndex={-1}>{p.path.split("/").at(-1)}</h1>
@@ -118,14 +119,15 @@ export default function Project() {
           </div>
           <p className="muted">
             <span className="mono">{p.path}</span>{gitlab && <> sur {gitlab.name}</>} · branche de référence <code>{p.default_branch}</code> · niveau cible {p.target_level}
-            {p.last_run && <> · analysé le {when(p.last_run.finished_at)} sur <code>{p.last_run.commit_sha.slice(0, 8)}</code></>}
+            {p.last_run && <> · analysé <time dateTime={p.last_run.finished_at ?? undefined} title={when(p.last_run.finished_at)}>{p.last_run.finished_at ? ago(p.last_run.finished_at) : "—"}</time> sur <code>{p.last_run.commit_sha.slice(0, 8)}</code></>}
           </p>
           {p.last_run && <Since run={p.last_run.id} />}
         </div>
         <div className="head-score">
           <Score score={p.score} coverage={p.coverage} size="lg" />
-          {counts && <PracticeCounts p={counts} onMissing={() => selectTab("a-faire")} />}
-          <span className="muted small">Comment lire ces chiffres <Help term="chiffres" label="le score et la couverture" /></span>
+          {counts ? <PracticeCounts p={counts} onMissing={() => selectTab("a-faire")} />
+            : p.last_run && activities.isLoading && <Skeleton lines={3} label="Chargement des pratiques…" />}
+          {p.score != null && <span className="muted small">Comment lire ces chiffres <Help term="chiffres" label="le score et la couverture" /></span>}
         </div>
       </header>
 
@@ -144,8 +146,9 @@ export default function Project() {
         </span>
         {launch.error && <span className="error" role="alert">{(launch.error as Error).message}</span>}
       </div>
-      {p.last_error && <p className="banner">Dernière analyse impossible : {p.last_error}. Le score affiché reste celui de la dernière analyse réussie.</p>}
+      {p.last_error && <p className="notice">Dernière analyse impossible : {p.last_error}. Le score affiché reste celui de la dernière analyse réussie.</p>}
 
+      {!p.last_run && <p className="empty">Pas encore analysé : il le sera à la prochaine revue nocturne{p.can_launch ? ", ou dès maintenant avec « Lancer une analyse »" : ". Un mainteneur du projet peut aussi la lancer d'ici"}.</p>}
       {p.last_run && <NextSteps project={p} url={url} activities={activities.data?.items ?? []} checks={checks.data ?? []} onAll={() => selectTab("a-faire")} />}
 
       <div role="tablist" aria-label="Vues du projet" className="tabs">
@@ -168,17 +171,17 @@ export default function Project() {
           <ScopeEditor key={`${p.instance}/${p.path}`} where={{ instance: p.instance, project: p.path }} canEdit={p.can_launch} />
         ) : tab === "branches" ? (
           <Branches url={url} project={p} busy={launch.isPending} onLaunch={(b) => launch.mutate(b === p.default_branch ? null : b)} />
-        ) : !p.last_run && tab !== "historique" ? (
-          <p className="empty">Ce projet n'a pas encore été analysé.</p>
         ) : tab === "activites" ? (
           <>
           <p className="panel-intro">Les pratiques DevSecOps attendues <Help term="activite" label="une pratique" /> et leur état <Help term="statuts" label="les statuts" />, rangées par dimension.</p>
-          <Activities project={p} checks={checks.data ?? []} results={results} activities={activities.data?.items ?? []} />
+          {/* Mounted once the catalogue is in: its filter opens on what is left to do, which it cannot tell from an empty list. */}
+          {activities.data && <Activities project={p} checks={checks.data ?? []} results={results} activities={activities.data.items} />}
           </>
         ) : tab === "preuves" ? (
           <>
-          <p className="panel-intro">Chaque contrôle automatique <Help term="preuve" label="une preuve" />, ce qu'il a constaté et, s'il échoue, comment le corriger.</p>
-          <Checks results={results} checks={checks.data ?? []} url={url} instance={p.instance} />
+          <p className="panel-intro">Chaque contrôle automatique <Help term="preuve" label="une preuve" />, ce qu'il a constaté et, s'il échoue, comment le corriger.
+            Un résultat faux ou sans objet pour ce projet ? Un mainteneur l'écarte avec son motif dans l'onglet Cadrage : le motif et son auteur restent visibles.</p>
+          {checks.data && <Checks results={results} checks={checks.data} url={url} instance={p.instance} />}
           </>
         ) : tab === "vulnerabilites" ? (
           <>
@@ -187,7 +190,7 @@ export default function Project() {
             {p.vulns ? <VulnBar v={p.vulns} /> : <p className="muted">{NOT_MEASURED}</p>}
             {p.vulns && total(p.vulns) > 0 && <ProjectVulns project={p} count={total(p.vulns)} />}
             {p.dt && <p className="muted small">Dépendances et images d'après Dependency-Track ; code, secrets et application d'après GitLab. <Link to={`/vulnerabilites?vue=projets&q=${encodeURIComponent(p.path)}`}>Voir ce projet dans la page Vulnérabilités</Link></p>}
-            {!p.dt && results["gitlab.sbom_artifact"]?.status === "fail" && <p className="banner">Aucun SBOM CycloneDX publié par le pipeline : GitLab ne peut pas rapprocher les dépendances des CVE, un zéro ici ne prouve rien.</p>}
+            {!p.dt && results["gitlab.sbom_artifact"]?.status === "fail" && <p className="notice">Aucun SBOM CycloneDX publié par le pipeline : GitLab ne peut pas rapprocher les dépendances des CVE, un zéro ici ne prouve rien.</p>}
             {p.vulns && gitlab && !DEMO && <a href={`${gitlab.url.replace(/\/$/, "")}/${p.path}/-/security/vulnerability_report`} target="_blank" rel="noreferrer">Voir le détail dans GitLab ↗<span className="sr-only"> (nouvel onglet)</span></a>}
             {p.vulns && total(p.vulns) > 0 && <p className="small false-positive"><strong>Faux positif ou risque accepté ?</strong>{" "}
               {p.dt ? <>Déclarez-le dans le fichier VEX du dépôt <Help term="vex" label="VEX" /> (justification, ou exception avec échéance) : Dependency-Track le relit et la CVE sort des comptes.</>
@@ -332,7 +335,8 @@ function Activities({ project, checks, results, activities }: { project: P; chec
 function Checks({ results, checks, url, instance }: { results: Record<string, CheckResult>; checks: Check[]; url: string; instance: string }) {
   const offer = useQuery({ queryKey: ["fixes", url], queryFn: () => api<FixOffer>(`${url}/fixes`) });
   const fixable = new Map((offer.data?.can_fix ? offer.data.items : []).map((i) => [i.check, i]));
-  const [show, setShow] = useState<CheckFilter>("all");
+  // Opens on what to fix when there is something to fix.
+  const [show, setShow] = useState<CheckFilter>(() => (checks.some((c) => c.scope?.decision !== "excluded" && results[c.id]?.status === "fail") ? "fail" : "all"));
   const { sort, toggle } = useSort<"title" | "status">({ key: "status", dir: "asc" });
   const stateOf = (c: Check): CheckFilter => (c.scope?.decision === "excluded" ? "other" : !results[c.id] ? "other"
     : ({ fail: "fail", unknown: "unknown", pass: "pass", not_applicable: "other" } as const)[results[c.id].status]);
@@ -367,12 +371,14 @@ function Checks({ results, checks, url, instance }: { results: Record<string, Ch
                   const r = results[c.id];
                   return (
                     <tr key={c.id}>
-                      <td title={c.id} className="cell-main">{c.title}{c.kind === "hint" && <span className="muted small"> · indice, à confirmer</span>}</td>
+                      <td title={c.id} className="cell-main">{c.title}{c.kind === "hint" && <span className="muted small" title="Déduit d'un nom de fichier ou de job, pas d'une preuve : à confirmer par l'équipe."> · indice, à confirmer</span>}</td>
                       <td>{c.scope?.decision === "excluded" ? <span className="badge tone-not_applicable" title={c.scope.reason}>Écartée</span> : r ? <CheckBadge status={r.status} /> : <span className="muted">Non collectée</span>}</td>
                       <td>{c.scope?.decision === "excluded" ? <span className="muted">{c.scope.reason}</span> : r?.message}{r?.reused && <span className="muted small"> (inchangé depuis l'analyse précédente)</span>}
-                        {c.scope?.decision !== "excluded" && r && r.status !== "pass" && r.status !== "not_applicable" && <>
+                        {/* A guide only where the team can act: an undetermined result is a source not plugged in, not a fault of the project. */}
+                        {c.scope?.decision !== "excluded" && r?.status === "fail" && <>
                           {fixable.has(c.id) && <FixIt url={url} instance={instance} check={c.id} kind={fixable.get(c.id)!.kind} />}
-                          <FixGuide fix={c.fix} about={c.title} /></>}</td>
+                          <FixGuide fix={c.fix} about={c.title} /></>}
+                        {c.scope?.decision !== "excluded" && r?.status === "unknown" && <span className="muted small"> Hors de la main de l'équipe : la source n'a pas pu être lue. N'abaisse pas le score.</span>}</td>
                     </tr>
                   );
                 })}
@@ -392,7 +398,7 @@ function ProjectVulns({ project, count }: { project: P; count: number }) {
   const wins = useQuery({ queryKey: ["dt-quickwins", "project", project.instance, project.path], enabled: !!project.dt,
     queryFn: () => api<DtQuickWin[]>(`/dt/quickwins?${new URLSearchParams({ instance: project.instance })}`),
     select: (all) => all.filter((w) => w.projects.some((x) => x.instance === project.instance && x.path === project.path)) });
-  if (list.isError) return <p className="error" role="alert">{(list.error as Error).message}</p>;
+  if (list.isError) return <QueryError q={list} />;
   if (!list.data) return <Skeleton lines={4} label="Chargement des vulnérabilités…" />;
   const rows = list.data.items.length;
   const fixedIn = Object.fromEntries((wins.data ?? []).flatMap((w) => w.keys.filter((k) => k.fixed_in).map((k) => [k.key, `${w.component.split(":").at(-1)} ${w.version} → ${k.fixed_in}`])));
@@ -429,7 +435,7 @@ function Todo({ url, targetLevel, checks }: { url: string; targetLevel: number; 
   const items = useQuery({ queryKey: ["roadmap", url], queryFn: () => api<RoadmapItem[]>(`${url}/roadmap`) });
   const [level, setLevel] = useState("all");
   const [copied, setCopied] = useState("");
-  if (items.isError) return <p className="error" role="alert">{(items.error as Error).message}</p>;
+  if (items.isError) return <QueryError q={items} />;
   if (!items.data) return <Skeleton />;
   if (!items.data.length) return <p className="empty">Rien à faire jusqu'au niveau cible {targetLevel}.</p>;
   const levels = [...new Set(items.data.map((a) => a.level))].sort();
@@ -468,7 +474,7 @@ function Branches({ url, project, busy, onLaunch }: { url: string; project: P; b
   const gitlab = useQuery({ queryKey: ["branches", url], queryFn: () => api<Branch[]>(`${url}/branches`), staleTime: 60_000 });
   const scores = useQuery({ queryKey: ["branch-scores", url], queryFn: () => api<BranchScore[]>(`${url}/branch-scores`) });
   const [filter, setFilter] = useState("");
-  if (scores.isError) return <p className="error" role="alert">{(scores.error as Error).message}</p>;
+  if (scores.isError) return <QueryError q={scores} />;
   if (!scores.data || gitlab.isLoading) return <Skeleton lines={4} label="Chargement des branches…" />;
   const byName = new Map(scores.data.map((b) => [b.branch, b]));
   const live = gitlab.data ?? [];
@@ -479,10 +485,10 @@ function Branches({ url, project, busy, onLaunch }: { url: string; project: P; b
   return (
     <>
       <p className="panel-intro">Les branches du dépôt et la dernière analyse de chacune ; l'écart se lit par rapport à la branche de référence <code>{project.default_branch}</code>. Les analyses de branche sont gardées le temps réglé par l'administrateur.</p>
-      {gitlab.isError && <p className="banner">Liste des branches GitLab indisponible pour le moment : seules les branches déjà analysées sont affichées.</p>}
+      {gitlab.isError && <p className="notice">Liste des branches GitLab indisponible pour le moment : seules les branches déjà analysées sont affichées.</p>}
       {names.length > 8 && (
-        <label className="search branch-filter"><span className="sr-only">Filtrer les branches</span>
-          <input type="search" placeholder="Filtrer les branches" value={filter} onChange={(e) => setFilter(e.target.value)} /></label>
+        <label className="search branch-filter"><span>Branche</span>
+          <input type="search" autoComplete="off" spellCheck={false} placeholder="main, release…" value={filter} onChange={(e) => setFilter(e.target.value)} /></label>
       )}
       <div className="table-scroll">
         <table aria-label="Branches">
@@ -514,7 +520,7 @@ function Branches({ url, project, busy, onLaunch }: { url: string; project: P; b
 
 function History({ url, defaultBranch }: { url: string; defaultBranch: string | null }) {
   const runs = useQuery({ queryKey: ["runs", url], queryFn: () => api<{ items: Run[] }>(`${url}/runs`) });
-  if (runs.isError) return <p className="error" role="alert">{(runs.error as Error).message}</p>;
+  if (runs.isError) return <QueryError q={runs} />;
   if (!runs.data) return <Skeleton />;
   if (!runs.data.items.length) return <p className="empty">Aucune analyse pour l'instant.</p>;
   return (
@@ -549,23 +555,16 @@ function Tier({ fix }: { fix?: Check["fix"] }) {
 function NextSteps({ project, url, activities, checks, onAll }: { project: P; url: string; activities: Activity[]; checks: Check[]; onAll: () => void }) {
   const items = useQuery({ queryKey: ["roadmap", url], queryFn: () => api<RoadmapItem[]>(`${url}/roadmap`) });
   const count = (st: ActivityStatus) => activities.filter((a) => a.level <= project.target_level && project.statuses?.[a.name]?.status === st).length;
-  const [done, partial, missing, unknown] = (["implemented", "partial", "not_implemented", "unknown"] as const).map(count);
+  const [done, partial, missing] = (["implemented", "partial", "not_implemented"] as const).map(count);
   const fixes = Object.fromEntries(checks.map((c) => [c.id, c.fix]));
   // Work that can start now first: a step waiting for a missing prerequisite is not where a team starts.
   const next = [...(items.data ?? [])].sort((a, b) => a.blocked_by.length - b.blocked_by.length).slice(0, 3);
   return (
     <section className="next" aria-labelledby="next-title">
-      <div className="next-summary">
-        <h2 id="next-title">Par où commencer</h2>
-        {/* The catalogue not read yet: no « 0 practices » before the figures are known. */}
-        {activities.length === 0 ? <Skeleton lines={1} label="Chargement des pratiques…" /> : <p>
-          Jusqu'au niveau cible {project.target_level} <Help term="cible" label="le niveau cible" />, ce projet a <strong className="t-pass">{done} pratique{done > 1 ? "s" : ""} en place</strong>,{" "}
-          <strong className="t-amber">{partial} partielle{partial > 1 ? "s" : ""}</strong> et <strong className="t-fail">{missing} absente{missing > 1 ? "s" : ""}</strong>.
-          {unknown > 0 && <> {unknown} pratique{unknown > 1 ? "s n'ont" : " n'a"} pas pu être vérifiée{unknown > 1 ? "s" : ""} <Help term="couverture" label="la couverture" />.</>}
-        </p>}
-      </div>
+      {/* The counts are in the head of the page: here, only what to do. */}
+      <div className="next-summary"><h2 id="next-title">Par où commencer</h2></div>
       {items.isLoading && <Skeleton lines={16} label="Chargement du plan…" />}
-      {items.isError && <p className="error" role="alert">{(items.error as Error).message}</p>}
+      {items.isError && <QueryError q={items} />}
       {items.data && (next.length === 0 ? <p className="t-pass"><strong>Niveau cible atteint : rien à faire.</strong></p> : (
         <ol className="next-steps">
           {next.map((a, i) => {
@@ -575,7 +574,10 @@ function NextSteps({ project, url, activities, checks, onAll }: { project: P; ur
                 <span className="next-what">{step?.action ?? a.activity}</span>
                 <span className="muted small"> · <span title={a.activity}>{practice(a.activity)}</span>, niveau {a.level}</span>
                 {/* What the score gains: a practice in place counts 1, a partial one already 0.5, over the measured practices. */}
-                {done + partial + missing > 0 && <span className="badge tone-pass tier">+{Math.round((100 * (a.status === "partial" ? 0.5 : 1)) / (done + partial + missing))} points</span>}
+                {done + partial + missing > 0 && (() => {
+                  const gain = Math.round((100 * (a.status === "partial" ? 0.5 : 1)) / (done + partial + missing));
+                  return <span className="badge tone-pass tier">+{gain} point{gain > 1 ? "s" : ""}</span>;
+                })()}
                 {step && <Tier fix={fixes[step.check]} />}
                 {a.blocked_by.length > 0 && <span className="muted small"> · d'abord : {a.blocked_by.map(practice).join(", ")}</span>}
                 {/* The first step comes open: the answer to « where do I start » without one more click. */}

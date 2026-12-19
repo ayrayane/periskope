@@ -2,8 +2,8 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FormEvent, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, ApiError, projectUrl } from "../api";
-import { TRIGGER, useUnsaved, when } from "../components/status";
+import { api, ApiError, meQuery, projectUrl } from "../api";
+import { QueryError, TRIGGER, useUnsaved, when } from "../components/status";
 import Select from "../components/Select";
 
 interface Overview {
@@ -74,6 +74,7 @@ const STATUS: Record<string, string> = { queued: "en file", running: "en cours",
 
 export default function Admin() {
   const client = useQueryClient();
+  const me = useQuery(meQuery);
   // A token check asked, of an instance's collector or of the scheduler: answered once the check time moved; past its delay, not answering.
   const [checking, setChecking] = useState<{ what: string; since: string | null; at: number } | null>(null);
   const stamp = (o: Overview | undefined, what: string) =>
@@ -103,8 +104,9 @@ export default function Admin() {
     onSuccess: () => client.invalidateQueries({ queryKey: ["admin-overview"] }),
   });
   // The API answers a non-admin exactly like a missing route: say what it means here rather than « Not Found ».
-  if (overview.isError) return <><h1 tabIndex={-1}>Administration</h1><p className="error" role="alert">{(overview.error as ApiError).status === 404
-    ? "Cet espace est réservé aux administrateurs de Periskope." : (overview.error as Error).message}</p></>;
+  if (overview.isError) return <header className="page-head banner"><h1 tabIndex={-1}>Administration</h1>{(overview.error as ApiError).status === 404 && !me.data?.admin
+    ? <p className="muted">Cet espace est réservé aux administrateurs de Periskope. <Link to="/">Revenir au tableau de bord</Link></p>
+    : <p className="error" role="alert">{(overview.error as Error).message}</p>}</header>;
   if (!overview.data) return <p className="page-status" role="status">Chargement…</p>;
   const o = overview.data;
   const checked = answer(o, overview.dataUpdatedAt);
@@ -114,9 +116,10 @@ export default function Admin() {
 
   return (
     <section aria-labelledby="admin-title" className="admin">
+      <header className="page-head banner">
       <h1 id="admin-title" tabIndex={-1}>Administration</h1>
-      <p className="muted">Les workspaces, leurs services (GitLab, SonarQube, Dependency-Track, Harbor, Nexus), leurs quotas et le déploiement se règlent dans <code>periskope-deploy</code>, par merge request. Ici : l'état du service et les réglages à chaud.
-        Le contexte des applications (exposition, SSO, données, criticité) se règle dans les <Link to="/admin/profils">profils d'environnement</Link>.</p>
+      <p className="muted">Les workspaces, leurs services (GitLab, SonarQube, Dependency-Track, Harbor, Nexus), leurs quotas et le déploiement se règlent dans <code>periskope-deploy</code>, par merge request. Ici : l'état du service et les réglages à chaud.</p>
+      </header>
 
       <section className="group" aria-labelledby="a-instances">
         <h2 id="a-instances">Workspaces</h2>
@@ -281,7 +284,7 @@ function SettingsForm() {
   return (
     <section className="group" aria-labelledby="a-settings">
       <h2 id="a-settings">Réglages</h2>
-      {settings.isError && <p className="error" role="alert">{(settings.error as Error).message}</p>}
+      {settings.isError && <QueryError q={settings} />}
       <form className="settings" onSubmit={submit}>
         {FIELDS.map((f) => (
           <label key={f.key}>
@@ -321,7 +324,7 @@ function Excluded() {
     <section className="group" aria-labelledby="a-excluded">
       <h2 id="a-excluded">Projets exclus</h2>
       <p className="muted small">Exclus à la synchronisation (projets personnels, archivés, vides, namespaces exclus). Réintégrer un projet l'emporte sur la règle automatique.</p>
-      {list.isError && <p className="error" role="alert">{(list.error as Error).message}</p>}
+      {list.isError && <QueryError q={list} />}
       {list.data && !items.length ? <p className="muted">Aucun projet exclu.</p> : (
         <table aria-labelledby="a-excluded">
           <thead><tr><th scope="col">Projet</th><th scope="col">Motif</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
@@ -342,7 +345,28 @@ function Excluded() {
   );
 }
 
-export function Audit() {
+const ACTIONS: [string, string][] = [["", "toutes"], ["run", "lancements"], ["scope", "cadrage"], ["project", "projets"], ["fix", "corrections dans GitLab"],
+  ["settings", "réglages"], ["instance", "workspaces"], ["decision", "décisions sur les CVE"], ["profile", "profils d'exposition"]];
+const FAMILY: Record<string, string> = { run: "analyse", scope: "cadrage", project: "projet", fix: "correction GitLab", settings: "réglage", instance: "workspace",
+  decision: "décision CVE", profile: "profil d'exposition" };
+const VERB: Record<string, string> = { create: "création", update: "modification", delete: "suppression", exclude: "exclusion", include: "réintégration",
+  launch: "lancement", cancel: "annulation", decide: "décision", revoke: "levée", refuse: "refus", withdraw: "retrait", reinstate: "réintégration", sync: "synchronisation" };
+// « scope.exclude » in words: « cadrage · exclusion »; an action not listed keeps its code.
+const actionLabel = (a: string) => {
+  const [family, verb] = a.split(".");
+  return FAMILY[family] ? `${FAMILY[family]} · ${VERB[verb] ?? verb}` : a;
+};
+const show = (v: unknown) => (v == null ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v));
+/** What an entry changed, field by field: « decision : retained → excluded », not two raw JSON blobs. */
+function Changes({ before, after }: { before: unknown; after: unknown }) {
+  const b = (before && typeof before === "object" ? before : {}) as Record<string, unknown>;
+  const a = (after && typeof after === "object" ? after : {}) as Record<string, unknown>;
+  const keys = [...new Set([...Object.keys(b), ...Object.keys(a)])].filter((k) => show(b[k]) !== show(a[k]));
+  if (!keys.length) return <>—</>;
+  return <ul className="audit-changes">{keys.map((k) => <li key={k}><span className="muted">{k} :</span> {k in b ? <>{show(b[k])} → </> : null}{show(a[k])}</li>)}</ul>;
+}
+
+export function Audit({ heading = true }: { heading?: boolean }) {
   const [action, setAction] = useState("");
   const log = useInfiniteQuery({
     queryKey: ["admin-audit", action],
@@ -353,25 +377,19 @@ export function Audit() {
   });
   const rows = log.data?.pages.flatMap((p) => p.items) ?? [];
   return (
-    <section className="group" aria-labelledby="a-audit">
-      <h2 id="a-audit">Journal d'audit</h2>
-      <Select label="Action" value={action} onChange={setAction} options={[["", "toutes"], ["run", "lancements"], ["scope", "cadrage"],
-        ["project", "projets"], ["fix", "corrections dans GitLab"], ["settings", "réglages"], ["instance", "workspaces"],
-        ["decision", "décisions sur les CVE"], ["profile", "profils d'exposition"]]} />
-      {log.isError && <p className="error" role="alert">{(log.error as Error).message}</p>}
+    <section className="group" aria-label="Journal d'audit">
+      {heading && <h2 id="a-audit">Journal d'audit</h2>}
+      <Select label="Action" value={action} onChange={setAction} options={ACTIONS} />
+      {log.isError && <QueryError q={log} />}
       {log.data && !rows.length ? <p className="muted">Aucune entrée.</p> : (
-        <div className="table-scroll"><table aria-labelledby="a-audit">
+        <div className="table-scroll"><table aria-label="Journal d'audit">
           <thead><tr><th scope="col">Date</th><th scope="col">Auteur</th><th scope="col">Action</th><th scope="col">Cible</th><th scope="col">Détail</th></tr></thead>
           <tbody>
             {rows.map((r) => (
               <tr key={`${r.at}-${r.target}`}>
-                <td>{when(r.at)}</td><td>{r.actor}</td><td><code>{r.action}</code></td><td className="small">{r.target}</td>
-                <td className="small">{r.after || r.before ? (
-                  <details><summary>voir</summary>
-                    {r.before ? <p className="mono">avant : {JSON.stringify(r.before)}</p> : null}
-                    {r.after ? <p className="mono">après : {JSON.stringify(r.after)}</p> : null}
-                  </details>
-                ) : "—"}</td>
+                <td>{when(r.at)}</td><td>{r.actor}</td><td title={r.action}>{actionLabel(r.action)}</td>
+                <td className="small">{/^CVE-|^GHSA-/.test(r.target) ? <Link to={`/vulnerabilites/cve/${encodeURIComponent(r.target)}`}>{r.target}</Link> : r.target}</td>
+                <td className="small"><Changes before={r.before} after={r.after} /></td>
               </tr>
             ))}
           </tbody>

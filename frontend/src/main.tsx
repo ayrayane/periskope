@@ -9,6 +9,7 @@ import { Brand } from "./components/Brand";
 import { branding } from "./lib/branding";
 import QuickFind from "./components/QuickFind";
 import { Glossary } from "./components/Help";
+import { NotFound } from "./components/status";
 import Portfolio from "./pages/Portfolio";
 import { RequireRights } from "./rights";
 
@@ -25,8 +26,8 @@ const Vulnerabilities = lazy(() => import("./pages/Vulnerabilities"));
 const CveSheet = lazy(() => import("./pages/CveSheet"));
 const CertQueue = lazy(() => import("./pages/CertQueue"));
 const Profiles = lazy(() => import("./pages/Profiles"));
-const Journal = lazy(() => import("./pages/Admin").then((m) => ({ default: () => <article><h1 tabIndex={-1}>Journal</h1>
-  <p className="muted">Qui a fait quoi dans Periskope : décisions sur les CVE, profils, cadrage, lancements, réglages. Lecture seule.</p><m.Audit /></article> })));
+const Journal = lazy(() => import("./pages/Admin").then((m) => ({ default: () => <article><header className="page-head banner"><h1 tabIndex={-1}>Journal</h1>
+  <p className="muted">Qui a fait quoi dans Periskope : décisions sur les CVE, profils, cadrage, lancements, réglages.</p></header><m.Audit heading={false} /></article> })));
 import "./styles/globals.css";
 
 const queries = new QueryClient({
@@ -126,7 +127,7 @@ function CertNav() {
 function Shell() {
   const user = useUser();
   const me = useQuery(meQuery);
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   // The menu shares the top row while it fits, measured: an admin's longer menu goes below sooner than a reader's.
   const top = useRef<HTMLElement>(null);
   const [rows, setRows] = useState(1);
@@ -147,24 +148,29 @@ function Shell() {
   // After a navigation, focus and the tab title follow the new page's heading, for keyboard and screen-reader users.
   const firstPage = useRef(true);
   const titled = useRef<{ h1: Element | null; text: string | null }>({ h1: null, text: null });
+  const path = useRef(pathname);
+  // The search counts too: a drill-down (?instance=…&namespace=…) changes the heading without changing the path.
   useEffect(() => {
+    const moved = path.current !== pathname;
+    path.current = pathname;
     let tries = 0;
     const id = setInterval(() => {
       const h1 = document.querySelector<HTMLElement>("main h1");
       // A page still loading shows no heading, or the previous page's: wait for the new one, three seconds at most.
-      if ((!h1 || (h1 === titled.current.h1 && h1.textContent === titled.current.text)) && ++tries < 30) return;
+      if ((!h1?.textContent || (h1 === titled.current.h1 && h1.textContent === titled.current.text)) && ++tries < 30) return;
       clearInterval(id);
       titled.current = { h1, text: h1?.textContent ?? null };
       document.title = h1?.textContent ? `${h1.textContent} · ${branding().name}` : branding().name;
       // Not on the first page: keyboard users start from the skip link, the menu and the GitLab panel.
-      if (!firstPage.current && h1 && document.activeElement !== h1 && !document.activeElement?.closest("main")) h1.focus();
+      if (moved && !firstPage.current && h1 && document.activeElement !== h1 && !document.activeElement?.closest("main")) h1.focus();
       firstPage.current = false;
     }, 100);
     return () => clearInterval(id);
-  }, [pathname]);
+  }, [pathname, search]);
   return (
     <>
-      <a className="skip" href="#main">Aller au contenu</a>
+      {/* To the page heading, past the group tree: #main alone left some thirty tree stops before the content. */}
+      <a className="skip" href="#main" onClick={(e) => { const h = document.querySelector<HTMLElement>("main h1"); if (h) { e.preventDefault(); h.focus(); } }}>Aller au contenu</a>
       <header className="top" ref={top} data-rows={rows}>
         <div className="top-start">
           <Link to="/" className="brand"><Brand /></Link>
@@ -188,7 +194,7 @@ function Shell() {
       <main id="main">
         {/* The pages are open although GitLab rights are still being read: see RequireRights. */}
         <div role="status">{!!me.data?.pending?.length && !me.data.reads_all && (
-          <p className="banner">Vos droits GitLab ne sont pas encore lus sur {me.data.pending.join(", ")} : des projets peuvent manquer. Cette page se mettra à jour toute seule.</p>
+          <p className="notice">Vos droits GitLab ne sont pas encore lus sur {me.data.pending.join(", ")} : des projets peuvent manquer. Cette page se mettra à jour toute seule.</p>
         )}</div>
         <Suspense fallback={<p className="page-status" role="status">Chargement…</p>}>
         <Routes>
@@ -204,7 +210,7 @@ function Shell() {
           <Route path="/admin/profils" element={<Profiles />} />
           <Route path="/journal" element={<Journal />} />
           <Route path="/glossaire" element={<Glossary />} />
-          <Route path="*" element={<article><h1 tabIndex={-1}>Page introuvable</h1><p className="empty">Cette adresse ne mène à aucune page. <Link to="/">Revenir au tableau de bord</Link></p></article>} />
+          <Route path="*" element={<NotFound />} />
         </Routes>
         </Suspense>
       </main>

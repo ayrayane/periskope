@@ -1,4 +1,4 @@
-// Dashboard of a scope in three tabs: Inventaire (the projects, by environment), Mesure (the figures), Analyse (the work to do).
+// Dashboard of a scope in three tabs: Mesure (the figures and the work to do), Inventaire (the projects, by environment), Analyse (levers and gaps).
 // Tab, environment and filters live in the URL so a link can be shared.
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -7,8 +7,8 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api, Check, DEMO, DtWork, meQuery, ProjectRow, Summary } from "../api";
 import GroupNav, { ScopeCrumbs, useScopeData } from "../components/GroupNav";
 import { Help } from "../components/Help";
-import { ENVS, EnvFilter, ExportBar, HeatmapCard, scopeQuery, TrendCard } from "../components/Pilot";
-import { PracticeCell, Score, Skeleton, when } from "../components/status";
+import { ENVS, EnvFilter, ExportBar, HeatmapCard, OverviewCards, scopeQuery, TrendCard } from "../components/Pilot";
+import { Freshness, NotFound, PracticeCell, QueryError, Score, Skeleton, when } from "../components/status";
 import Radar from "../components/Radar";
 import { dimension, practice } from "../labels";
 import { FAMILIES, FamilyIcon, familySlot } from "../components/Dsomm";
@@ -72,7 +72,7 @@ export default function Portfolio() {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
     else next.delete(key);
-    setParams(next, { replace: true });
+    setParams(next, { replace: key === "q" });
   };
   // Names read A to Z first, scores and dates highest first; a second click on the same column reverses it.
   const usual = (key: Sort) => (key === "name" ? "asc" : "desc");
@@ -99,7 +99,7 @@ export default function Portfolio() {
   const dt = useQuery({ queryKey: ["dt-work", scopeQs], queryFn: () => api<DtWork>(`/dt/work?${scopeQs}`), staleTime: 60_000 }).data;
   const { instances } = useScopeData();
   const inst = instances.find((i) => i.slug === instance);
-  const title = namespace ? namespace.split("/").at(-1)! : inst?.name ?? instance ?? "Tableau de bord";
+  const title = namespace ? namespace.split("/").at(-1)! : inst?.name ?? (instance && instances.length ? instance : instance ? "" : "Tableau de bord");
   const gitlabUrl = inst && `${inst.url.replace(/\/$/, "")}/${namespace ?? ""}`;
   const s = summary.data;
   const on = (key: string, value: string) => params.get(key) === value;
@@ -127,25 +127,57 @@ export default function Portfolio() {
   const READING = "Vos droits GitLab sont encore en lecture : vos projets apparaîtront ici d'eux-mêmes.";
   const nothing = s?.total === 0 && <p className="empty">{reading ? READING : env ? "Aucun projet dans cet environnement." : "Aucun projet dans votre périmètre. Vous voyez les projets dont vous êtes membre dans GitLab."}</p>;
 
+  const overdue = Object.values(s?.vulns?.overdue ?? {}).reduce((a, b) => a + b, 0);
+  // The work a lead has to hand out, most urgent first; a line appears only when there is something behind it.
+  const work = (!s ? [] : [
+    [overdue, "Vulnérabilités hors délai", "Ouvertes depuis plus longtemps que le délai de leur réponse SSVC", `/vulnerabilites?vue=projets&${scopeQs}`],
+    [s.vulns?.by_response.immediate ?? 0, "Vulnérabilités à traiter en Immédiat", `Exploitées ou très probablement exploitées, en prod : à corriger en ${s.vulns?.sla_hours.immediate ? span(s.vulns.sla_hours.immediate) : "7 j"}`, `/vulnerabilites?${scopeQs}`],
+    [dt?.no_sbom?.length ?? 0, "Déployées sans SBOM", "Briques qui tournent sans SBOM dans Dependency-Track : leur zéro CVE ne prouve rien", `/vulnerabilites?vue=versions&${scopeQs}`],
+    [dt?.by_tag?.length ?? 0, "Déployées par tag", "Briques déployées par tag et non par digest : l'image peut changer sans que le SBOM suive", `/vulnerabilites?vue=versions&${scopeQs}`],
+    [dt?.expired_exceptions ?? 0, "Exceptions expirées", "Risques acceptés dont l'échéance est passée : à revoir avec le référent et le RSSI", `/vulnerabilites?vue=exceptions&${scopeQs}`],
+    [dt?.stale_sources?.length ?? 0, "Sources de CVE pas à jour", `Plus de 2 jours sans mise à jour (${dt?.stale_sources?.map((x) => x.name).join(", ")}) : les nouvelles CVE ne sont plus signalées`, `/vulnerabilites?${scopeQs}`],
+    [s.foundation_missing, "Socle niveau 1 incomplet", "Projets où une pratique de base manque encore : à traiter en premier", tabUrl("inventaire", { foundation_missing: "true" })],
+    [s.declining, "En recul sur 30 jours", "Projets dont le score a baissé depuis un mois", tabUrl("inventaire", { trend: "down" })],
+    [s.unmeasured, "Non mesurés", "Projets jamais analysés ou dont la dernière analyse a échoué : leur maturité est inconnue", tabUrl("inventaire", { unmeasured: "true" })],
+    [dt?.no_purl?.length ?? 0, "Composants sans purl", "Briques dont des composants n'ont pas de purl : Dependency-Track ne les rapproche d'aucune CVE (souvent internes, à vérifier)", `/vulnerabilites?vue=versions&${scopeQs}`],
+    [env ? 0 : s.envs.none, "Non classés", "Projets sans topic prod, test ou dev : l'ajouter dans GitLab pour les classer", tabUrl("inventaire", { env: "none" })],
+  ] as [number, string, string, string][]).filter(([n]) => n > 0);
+  const workCard = (
+    <section className="card work" aria-labelledby="work-title">
+      <h2 id="work-title">Travail à faire</h2>
+      <p className="card-sub">Ce qui demande une action dans ce périmètre, le plus urgent d'abord. Chaque ligne ouvre la liste concernée.</p>
+      {work.length === 0 ? <p className="trend-ok">Rien à signaler.</p> : (
+        <ul className="work-list">
+          {work.map(([n, label, sub, to]) => (
+            <li key={label}><Link to={to}><strong>{n}</strong><span>{label}<span className="kpi-sub muted">{sub}</span></span><span aria-hidden="true">›</span></Link></li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+
   const mesure = (
     <>
       <div className="kpis" aria-label="Chiffres clés" role="group">
         <div className="kpi kpi-score">
           <Score score={s?.score ?? null} coverage={s?.coverage ?? null} size="lg" />
-          <span className="kpi-label">Score moyen <Help term="score" label="le score" /><br />{s ? `${s.measured} projet${s.measured > 1 ? "s" : ""} mesuré${s.measured > 1 ? "s" : ""} sur ${s.total}` : "– projets mesurés sur –"}</span>
+          <span className="kpi-label">Score moyen <Help term="score" label="le score" /><br />{s ? `${s.measured} mesuré${s.measured > 1 ? "s" : ""} sur ${s.total}` : "– mesurés sur –"}</span>
         </div>
         {/* Green only when no evaluated project misses its foundation: a green 0 would read as good news. The count to complete is the filter's. */}
         {tile(tabUrl("inventaire", { foundation_missing: "true" }), !s?.measured ? "unknown" : s.foundation_missing === 0 ? "pass" : s.foundation_ok === 0 ? "fail" : "amber",
           s ? `${s.foundation_ok}` : "—", "Socle niveau 1 complet",
           !s ? "– à compléter sur – mesurés" : s.foundation_ok === 0 && s.measured ? `aucun des ${s.measured} projets mesurés : ${s.foundation_missing} à compléter` : `${s.foundation_missing} à compléter sur ${s.measured} mesurés`)}
         {tile(tabUrl("inventaire", { trend: "up" }), "accent", s?.compared ? `${s.improving}` : "—", "En progrès sur 30 jours",
-          s?.compared ? `${s.declining} en recul · ${s.compared} comparables` : !s ? "– en recul · – comparables" : "historique de moins de 30 jours")}
+          s?.compared ? `${s.declining} en recul` : !s ? "– en recul" : "historique de moins de 30 jours")}
         {tile(tabUrl("analyse"), "fail", s?.practices ? `${Math.round(s.practices.missing)}` : "—", "Pratiques absentes par projet",
           s?.practices ? `en moyenne, sur ${Math.round(s.practices.counted)} attendues` : !s ? "en moyenne, sur – attendues" : "aucun projet analysé")}
         {tile(tabUrl("inventaire", { unmeasured: "true" }), "unknown", s ? `${s.unmeasured}` : "—", "Non mesurés",
-          s ? `${s.never} jamais analysés · ${s.failed} en échec` : "– jamais analysés · – en échec")}
+          s ? `${s.never} jamais analysé${s.never > 1 ? "s" : ""} · ${s.failed} en échec` : "– jamais analysés · – en échec")}
       </div>
+      {/* The overview first: one card per workspace, group or subgroup, the most urgent first; the details of this scope follow. */}
+      <OverviewCards instance={instance} namespace={namespace} env={env} instances={instances} />
       {nothing}
+      {s && s.total > 0 && workCard}
       {s && s.total > 0 && (
         <div className="dash">
           <section className="card wide" aria-labelledby="dims-title">
@@ -173,34 +205,8 @@ export default function Portfolio() {
     </>
   );
 
-  const overdue = Object.values(s?.vulns?.overdue ?? {}).reduce((a, b) => a + b, 0);
-  // The work a lead has to hand out, most urgent first; a line appears only when there is something behind it.
-  const work = (!s ? [] : [
-    [overdue, "Vulnérabilités hors délai", "Ouvertes depuis plus longtemps que le délai de leur réponse SSVC", `/vulnerabilites?${scopeQs}`],
-    [s.vulns?.by_response.immediate ?? 0, "Vulnérabilités à traiter en Immédiat", `Exploitées ou très probablement exploitées, en prod : à corriger en ${s.vulns?.sla_hours.immediate ? span(s.vulns.sla_hours.immediate) : "7 j"}`, `/vulnerabilites?${scopeQs}`],
-    [dt?.no_sbom?.length ?? 0, "Déployées sans SBOM", "Briques qui tournent sans SBOM dans Dependency-Track : leur zéro CVE ne prouve rien", "/vulnerabilites?vue=versions"],
-    [dt?.by_tag?.length ?? 0, "Déployées par tag", "Briques déployées par tag et non par digest : l'image peut changer sans que le SBOM suive", "/vulnerabilites?vue=versions"],
-    [dt?.expired_exceptions ?? 0, "Exceptions expirées", "Risques acceptés dont l'échéance est passée : à revoir avec le référent et le RSSI", `/vulnerabilites?vue=exceptions&${scopeQs}`],
-    [dt?.stale_sources?.length ?? 0, "Sources de CVE pas à jour", `Plus de 2 jours sans mise à jour (${dt?.stale_sources?.map((x) => x.name).join(", ")}) : les nouvelles CVE ne sont plus signalées`, `/vulnerabilites?${scopeQs}`],
-    [s.foundation_missing, "Socle niveau 1 incomplet", "Projets où une pratique de base manque encore : à traiter en premier", tabUrl("inventaire", { foundation_missing: "true" })],
-    [s.declining, "En recul sur 30 jours", "Projets dont le score a baissé depuis un mois", tabUrl("inventaire", { trend: "down" })],
-    [s.unmeasured, "Non mesurés", "Projets jamais analysés ou dont la dernière analyse a échoué : leur maturité est inconnue", tabUrl("inventaire", { unmeasured: "true" })],
-    [dt?.no_purl?.length ?? 0, "Composants sans purl", "Briques dont des composants n'ont pas de purl : Dependency-Track ne les rapproche d'aucune CVE (souvent internes, à vérifier)", "/vulnerabilites?vue=versions"],
-    [env ? 0 : s.envs.none, "Non classés", "Projets sans topic prod, test ou dev : l'ajouter dans GitLab pour les classer", tabUrl("inventaire", { env: "none" })],
-  ] as [number, string, string, string][]).filter(([n]) => n > 0);
   const analyse = nothing || (s && (
     <div className="dash analyse">
-      <section className="card work" aria-labelledby="work-title">
-        <h2 id="work-title">Travail à faire</h2>
-        <p className="card-sub">Ce qui demande une action dans ce périmètre, le plus urgent d'abord. Chaque ligne ouvre la liste concernée.</p>
-        {work.length === 0 ? <p className="trend-ok">Rien à signaler.</p> : (
-          <ul className="work-list">
-            {work.map(([n, label, sub, to]) => (
-              <li key={label}><Link to={to}><strong>{n}</strong><span>{label}<span className="kpi-sub muted">{sub}</span></span><span aria-hidden="true">›</span></Link></li>
-            ))}
-          </ul>
-        )}
-      </section>
       <Levers gaps={s.gaps} />
       <Gaps gaps={s.gaps} />
       {s.lowest.length > 0 && <section className="card watch" aria-labelledby="watch-title">
@@ -226,8 +232,8 @@ export default function Portfolio() {
       {env === "none" && <p className="muted small">Ces projets ne portent aucun des topics <span className="mono">prod</span>, <span className="mono">test</span> ou <span className="mono">dev</span>. Ajoutez-en un dans GitLab (Paramètres › Général › Topics) : le projet est classé à la synchronisation suivante.</p>}
       <form className="filters" role="search" onSubmit={(e) => e.preventDefault()}>
         <label className="search">
-          <span className="sr-only">Rechercher un projet</span>
-          <input type="search" placeholder="Rechercher un projet" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <span>Projet</span>
+          <input type="search" autoComplete="off" spellCheck={false} placeholder="portail, api-gateway…" value={search} onChange={(e) => setSearch(e.target.value)} />
         </label>
         {FILTERS.map(([key, value, label]) => (
           <label key={`${key}=${value}`} className="chip">
@@ -237,9 +243,17 @@ export default function Portfolio() {
         ))}
       </form>
 
-      {projects.isError && <p className="error" role="alert">{(projects.error as Error).message}</p>}
+      {projects.isError && <QueryError q={projects} />}
       {projects.isLoading && <Skeleton lines={6} label="Chargement des projets…" />}
-      {projects.isSuccess && rows.length === 0 && (
+      {projects.isSuccess && rows.length === 0 && (search || FILTERS.some(([k]) => params.has(k))) ? (
+        <p className="empty">Aucun projet ne correspond à ces filtres. <button type="button" className="link" onClick={() => {
+          const next = new URLSearchParams(params);
+          for (const [k] of FILTERS) next.delete(k);
+          next.delete("q");
+          setSearch("");
+          setParams(next);
+        }}>Effacer les filtres</button></p>
+      ) : projects.isSuccess && rows.length === 0 && (
         <p className="empty">{env && env !== "none"
           ? `Aucun projet ne correspond avec le topic « ${env} ». Les topics GitLab sont relus à chaque synchronisation.`
           : reading ? READING : "Aucun projet dans votre périmètre ne correspond. Vous voyez les projets dont vous êtes membre dans GitLab."}</p>
@@ -252,7 +266,7 @@ export default function Portfolio() {
             <div role="columnheader">Environnement</div>
             {sortHeader("score", "Score")}
             <div role="columnheader">Pratiques</div>
-            {sortHeader("last_run", "Dernière réussite")}
+            {sortHeader("last_run", "Analysé le")}
             <div role="columnheader">État</div>
           </div>
         </div>
@@ -273,7 +287,7 @@ export default function Portfolio() {
                   <div role="cell"><PracticeCell p={p.practices} /></div>
                   <div role="cell" className="num-cell">{when(p.last_success_at)}</div>
                   <div role="cell">{p.last_error ? <><span className="badge tone-not_applicable" title="L'analyse n'a pas pu lire ses sources ; le score affiché est celui de la dernière analyse réussie.">En échec</span>
-                    <span className="small muted cell-note" title={p.last_error}>{p.last_error}</span></> : p.last_status === "running" || p.last_status === "queued" ? <span className="badge tone-running">En cours</span> : p.score == null ? <span className="muted small">Jamais analysé</span> : <span className="muted small">À jour</span>}</div>
+                    <span className="small muted cell-note" title={p.last_error}>{p.last_error}</span></> : p.last_status === "running" || p.last_status === "queued" ? <span className="badge tone-running">En cours</span> : p.score == null ? <span className="muted small">Jamais analysé</span> : <Freshness at={p.last_success_at} />}</div>
                 </div>
               );
             })}
@@ -284,21 +298,22 @@ export default function Portfolio() {
     </section>
   );
 
+  if (instance && instances.length && !inst) return <NotFound why={`Aucun workspace « ${instance} » dans votre périmètre.`} />;
   return (
     <div className="with-nav">
     <GroupNav instance={instance} namespace={namespace} />
     <section aria-labelledby="portfolio-title" className="dash-main">
-      <div className="hero">
+      <div className="hero banner">
         <div>
-          {instance && <ScopeCrumbs instance={instance} namespace={namespace?.split("/").slice(0, -1).join("/") || undefined} instances={instances} />}
+          {instance && <ScopeCrumbs instance={namespace ? instance : undefined} namespace={namespace?.split("/").slice(0, -1).join("/") || undefined} instances={instances} />}
           <div className="title-row">
             <h1 id="portfolio-title" tabIndex={-1}>{title}</h1>
             {!welcome && <button type="button" className="btn-soft" onClick={() => setWelcome(true)}>Par où commencer ?</button>}
             {gitlabUrl && !DEMO && <a className="gitlab-link" href={gitlabUrl} target="_blank" rel="noreferrer">Ouvrir dans GitLab ↗<span className="sr-only"> (nouvel onglet)</span></a>}
           </div>
           <p className="hero-sub">{instance
-            ? <>{namespace ? `Groupe ${namespace} et ses sous-groupes` : `Tous les groupes du workspace ${inst?.name ?? instance}`}{inst && <> · <span className="mono">{new URL(inst.url).host}</span></>}. Un score de 100 veut dire que le projet atteint son niveau cible <Help term="score" label="le score" />.</>
-            : <>Tous vos projets GitLab, notés sur les pratiques DevSecOps (référentiel OWASP DSOMM) : 100 veut dire que le projet atteint son niveau cible <Help term="score" label="le score" />. À gauche, un workspace (un GitLab et ses outils) ou un groupe pour réduire la vue.</>}</p>
+            ? <>{namespace ? `Groupe ${namespace} et ses sous-groupes` : `Tous les groupes du workspace ${inst?.name ?? instance}`}.</>
+            : <>Tous vos projets GitLab, notés sur les pratiques DevSecOps (référentiel OWASP DSOMM) : 100 veut dire que le projet atteint son niveau cible <Help term="score" label="le score" />.</>}</p>
         </div>
         <ExportBar instance={instance} namespace={namespace} env={env} />
       </div>
@@ -322,7 +337,7 @@ export default function Portfolio() {
         <EnvFilter counts={s?.envs} />
       </div>
       <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
-        {summary.isError && tab !== "inventaire" && <p className="error" role="alert">{(summary.error as Error).message}</p>}
+        {summary.isError && tab !== "inventaire" && <QueryError q={summary} />}
         {tab === "mesure" ? mesure : tab === "analyse" ? analyse : inventaire}
       </div>
     </section>

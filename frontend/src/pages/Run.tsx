@@ -4,13 +4,14 @@ import { useState } from "react";
 import { StatusFilter } from "../components/TableTools";
 import { Link, useParams } from "react-router-dom";
 import { api, ApiError, Check, Diff, RunDetail } from "../api";
+import { ScopeCrumbs, useScopeData } from "../components/GroupNav";
 import FixGuide from "../components/FixGuide";
-import { CheckBadge, RUN_LABEL as LABEL, Score, Skeleton, when } from "../components/status";
+import { CheckBadge, NotFound, QueryError, RUN_LABEL as LABEL, Score, Skeleton, when } from "../components/status";
 
 export default function Run() {
   const { id = "" } = useParams();
   const [startedAt] = useState(Date.now());
-  const [show, setShow] = useState<"all" | "fail" | "unknown" | "pass">("all");
+  const [picked, setShow] = useState<"all" | "fail" | "unknown" | "pass" | null>(null);
   const run = useQuery({
     queryKey: ["run-detail", id],
     queryFn: () => api<RunDetail>(`/runs/${id}`),
@@ -24,24 +25,26 @@ export default function Run() {
     retry: false,
   });
   const checks = useQuery({ queryKey: ["checks"], queryFn: () => api<Check[]>("/checks"), staleTime: Infinity });
-  if (run.isError) return <p className="error" role="alert">{(run.error as ApiError).status === 404 ? "Analyse introuvable." : (run.error as Error).message}</p>;
+  const { instances } = useScopeData();
+  if (run.isError) return (run.error as ApiError).status === 404 ? <NotFound why="Cette analyse n'existe pas ou n'est pas dans votre périmètre." /> : <QueryError q={run} />;
   if (!run.data) return <Skeleton lines={6} label="Chargement de l'analyse…" />;
   const r = run.data;
   const listed = (checks.data ?? []).filter((c) => r.results?.[c.id]);
+  // Opens on what to fix when there is something to fix.
+  const show = picked ?? (listed.some((c) => r.results![c.id].status === "fail") ? "fail" : "all");
   const reference = r.branch === r.default_branch;
   const done = r.status === "succeeded";
 
   return (
     <article aria-labelledby="run-title">
-      <nav className="crumbs" aria-label="Fil d'Ariane">
-        <Link to="/">Tableau de bord</Link> / <Link to={`/p/${r.instance}/${r.path}`}>{r.path}</Link> / analyse {r.id}
-      </nav>
+      <ScopeCrumbs instance={r.instance} namespace={r.path.split("/").slice(0, -1).join("/") || undefined} instances={instances}
+        tail={<Link to={`/p/${r.instance}/${r.path}`}>{r.path.split("/").at(-1)}</Link>} />
       {!reference && (
-        <p className="banner" role="note">
+        <p className="notice" role="note">
           Branche <code>{r.branch}</code>, pas la référence du projet (<code>{r.default_branch}</code>) : cette analyse ne change pas la note du projet.
         </p>
       )}
-      <header className="project-head">
+      <header className="project-head banner">
         <div>
           <h1 id="run-title" tabIndex={-1}>Analyse de <code>{r.branch}</code></h1>
           <p className="muted" role="status">
@@ -53,7 +56,8 @@ export default function Run() {
       </header>
       {r.status === "failed" && <p className="error" role="alert">Analyse impossible : {r.error}</p>}
       {(r.status === "queued" || r.status === "running") && <p className="empty">Analyse {r.status === "queued" ? "en file d'attente" : "en cours"} : la page se met à jour toute seule.</p>}
-      {done && (
+      {/* Laid out once the comparison is in, so the evidence below does not jump down when it lands. */}
+      {done && !diff.isLoading && (
         <>
           <DiffView diff={diff.data} error={diff.error as Error | null} id={r.id}
             title={reference ? "Changements depuis l'analyse précédente" : "Comparaison avec la branche de référence"} />
@@ -74,7 +78,8 @@ export default function Run() {
                   <tr key={c.id}>
                     <td title={c.id} className="cell-main">{c.title}</td>
                     <td><CheckBadge status={r.results![c.id].status} /></td>
-                    <td>{r.results![c.id].message}{!["pass", "not_applicable"].includes(r.results![c.id].status) && <FixGuide fix={c.fix} about={c.title} />}</td>
+                    <td>{r.results![c.id].message}{r.results![c.id].reused && <span className="muted small"> (inchangé depuis l'analyse précédente)</span>}
+                      {r.results![c.id].status === "fail" && <FixGuide fix={c.fix} about={c.title} />}</td>
                   </tr>
                 ))}
               </tbody>
@@ -95,7 +100,7 @@ function DiffView({ diff, error, id, title }: { diff?: Diff; error: Error | null
     list.length > 0 && (
       <div className="diff-group">
         <h3 className={tone}>{label} ({list.length})</h3>
-        <ul>{list.map((x) => <li key={x.check}>{x.after_message}<span className="muted small"> (avant : {x.before_message}) · <span className="mono">{x.check}</span></span></li>)}</ul>
+        <ul>{list.map((x) => <li key={x.check} title={x.check}>{x.after_message}{x.before_message && x.before_message !== x.after_message && <span className="muted small"> (avant : {x.before_message})</span>}</li>)}</ul>
       </div>
     );
   return (
@@ -103,7 +108,7 @@ function DiffView({ diff, error, id, title }: { diff?: Diff; error: Error | null
       <h2 id={`diff-${id}`}>{title}</h2>
       <p className="muted small">
         Par rapport à l'analyse {d.before.id} sur <code>{d.before.branch}</code> du {when(d.before.finished_at)}
-        {delta != null && <> · score {delta > 0 ? `+${delta}` : delta}</>}
+        {delta != null && <> · score {delta > 0 ? `+${delta}` : delta === 0 ? "inchangé" : delta}</>}
       </p>
       {!d.comparable && <p className="warn-text small" role="note">Les deux analyses n'ont pas été calculées sur le même catalogue de preuves (ou l'une est
         antérieure à son enregistrement) : une partie de l'écart peut venir du catalogue, pas du projet.</p>}

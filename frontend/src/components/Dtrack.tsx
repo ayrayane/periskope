@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { Where } from "./GroupNav";
 import { api, DtBrick, DtCompare, DtException, DtFinding, DtQuickWin, DtTree, DtVersion } from "../api";
-import { Skeleton } from "./status";
+import { QueryError, Skeleton } from "./status";
 import { Response, SevTag } from "./Vulns";
 
 const day = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString("fr-FR") : "");
@@ -20,7 +20,7 @@ export function Versions() {
     setParams(next, { replace: true });
   };
   const trees = useQuery({ queryKey: ["dt-versions"], queryFn: () => api<DtTree[]>("/dt/versions") });
-  if (trees.isError) return <p className="error" role="alert">{(trees.error as Error).message}</p>;
+  if (trees.isError) return <QueryError q={trees} />;
   if (trees.isLoading) return <Skeleton lines={6} label="Chargement des versions…" />;
   const list = trees.data ?? [];
   return (
@@ -76,7 +76,7 @@ function Findings({ items, empty }: { items: DtFinding[]; empty: string }) {
 
 function Version({ uuid }: { uuid: string }) {
   const v = useQuery({ queryKey: ["dt-version", uuid], queryFn: () => api<DtVersion>(`/dt/versions/${uuid}`) });
-  if (v.isError) return <p className="error" role="alert">{(v.error as Error).message}</p>;
+  if (v.isError) return <QueryError q={v} />;
   if (!v.data) return <Skeleton lines={6} label="Chargement de la version…" />;
   const { tree, bricks, findings } = v.data;
   return (
@@ -96,7 +96,7 @@ function Version({ uuid }: { uuid: string }) {
 
 function Compare({ a, b }: { a: string; b: string }) {
   const c = useQuery({ queryKey: ["dt-compare", a, b], queryFn: () => api<DtCompare>(`/dt/compare?a=${a}&b=${b}`) });
-  if (c.isError) return <p className="error" role="alert">{(c.error as Error).message}</p>;
+  if (c.isError) return <QueryError q={c} />;
   if (!c.data) return <Skeleton lines={6} label="Comparaison…" />;
   const d = c.data;
   return (
@@ -162,7 +162,7 @@ const SEV_ORDER = ["critical", "high", "medium", "low", "info", "unknown"];
 /** Quick wins: the updates that remove the most open CVEs from what runs, exploited and critical first. */
 export function QuickWins({ qs }: { qs: URLSearchParams }) {
   const q = useQuery({ queryKey: ["dt-quickwins", qs.toString()], queryFn: () => api<DtQuickWin[]>(`/dt/quickwins?${qs}`) });
-  if (q.isError) return <p className="error" role="alert">{(q.error as Error).message}</p>;
+  if (q.isError) return <QueryError q={q} />;
   if (!q.data) return <Skeleton lines={6} label="Chargement des gains rapides…" />;
   const wins = q.data;
   return (
@@ -204,7 +204,7 @@ export function QuickWins({ qs }: { qs: URLSearchParams }) {
 
 export function Exceptions({ qs }: { qs: URLSearchParams }) {
   const q = useQuery({ queryKey: ["dt-exceptions", qs.toString()], queryFn: () => api<{ exceptions: DtException[]; not_concerned: DtException[] }>(`/dt/exceptions?${qs}`) });
-  if (q.isError) return <p className="error" role="alert">{(q.error as Error).message}</p>;
+  if (q.isError) return <QueryError q={q} />;
   if (!q.data) return <Skeleton lines={6} label="Chargement des exceptions…" />;
   const { exceptions, not_concerned } = q.data;
   const where = (e: DtException) => <>{e.path ? <Link to={`/p/${e.instance}/${e.path}?vue=vulnerabilites`}>{e.brick}</Link> : e.brick}<span className="muted small vuln-title">{e.tree} · {e.version}</span><Where instance={e.instance} path={e.path} /></>;

@@ -18,6 +18,9 @@ function Where() {
 
 function page(at = "/") {
   vi.stubGlobal("fetch", async (url: string) => {
+    // The workspace names, for the line under each project: not a search, so not counted.
+    if (url.endsWith("/instances")) return { ok: true, status: 200, json: async () => [{ slug: "toulon", name: "GitLab Toulon" }] };
+    if (url.endsWith("/groups")) return { ok: true, status: 200, json: async () => [] };
     asked.push(url);
     return { ok: true, status: 200, json: async () => ({ items: new URL(url, "http://x").searchParams.get("q") === "rien" ? [] : ROWS }) };
   });
@@ -41,7 +44,7 @@ test("« / » focuses the field, the arrows pick a project and Enter opens it", 
   fireEvent.keyDown(document.body, { key: "/" });
   expect(document.activeElement).toBe(box);
   fireEvent.change(box, { target: { value: "notif" } });
-  expect(await screen.findByText("toulon · data")).toBeTruthy();
+  expect(await screen.findByText("GitLab Toulon · data")).toBeTruthy();
   // One request for the pause in typing, at most eight rows.
   expect(asked).toEqual(["/api/v1/projects?q=notif&limit=8"]);
   fireEvent.keyDown(box, { key: "ArrowDown" });
@@ -58,7 +61,7 @@ test("one letter asks nothing, an unknown name says so, Escape closes", async ()
   await new Promise((r) => setTimeout(r, 300));
   expect(asked).toEqual([]);
   fireEvent.change(box, { target: { value: "rien" } });
-  expect(await screen.findByText("Aucun projet ne contient « rien »")).toBeTruthy();
+  expect(await screen.findByText("Aucun projet ne contient « rien » dans son nom ou son chemin")).toBeTruthy();
   fireEvent.keyDown(box, { key: "Escape" });
   expect(box.getAttribute("aria-expanded")).toBe("false");
 });
@@ -73,14 +76,14 @@ test("« / » typed in another field stays in that field", () => {
   other.remove();
 });
 
-test("empty, the field offers the projects opened before, without asking the server", () => {
+test("empty, the field offers the projects opened before, without asking the server", async () => {
   localStorage.setItem("periskope-recent", JSON.stringify([{ instance: "toulon", path: "data/notifications" }]));
   const box = page("/p/brest/plateforme/notifications");
   fireEvent.focus(box);
   // The project on screen is not offered: only the one opened before it.
   expect(screen.getAllByRole("option")).toHaveLength(1);
   expect(screen.getByRole("listbox").getAttribute("aria-label")).toBe("Projets ouverts récemment");
-  expect(screen.getByText("toulon · data")).toBeTruthy();
+  expect(await screen.findByText("GitLab Toulon · data")).toBeTruthy();
   fireEvent.keyDown(box, { key: "Enter" });
   expect(screen.getByText("page : /p/toulon/data/notifications")).toBeTruthy();
   expect(asked).toEqual([]);
@@ -104,7 +107,7 @@ test("the highlight never points past the list, even after the list shrank", () 
 test("Enter after Escape opens nothing: the list it would pick from is no longer on screen", async () => {
   const box = page();
   fireEvent.change(box, { target: { value: "notif" } });
-  expect(await screen.findByText("toulon · data")).toBeTruthy();
+  expect(await screen.findByText("GitLab Toulon · data")).toBeTruthy();
   fireEvent.keyDown(box, { key: "Escape" });
   fireEvent.keyDown(box, { key: "Enter" });
   expect(screen.getByText("page : /")).toBeTruthy();

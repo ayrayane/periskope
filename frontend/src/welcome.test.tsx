@@ -17,8 +17,9 @@ afterEach(() => { cleanup(); localStorage.clear(); });
 test("the guide shows on a first visit, with the scope's own first steps, and stays hidden once hidden", () => {
   render(<MemoryRouter><Page /></MemoryRouter>);
   expect(screen.getByRole("heading", { name: "Par où commencer" })).toBeTruthy();
-  expect(screen.getByRole("link", { name: "api" }).getAttribute("href")).toBe("/p/gl/g/api");
-  expect(screen.getByText(/manque dans 3 projets sur 9/)).toBeTruthy();
+  expect(screen.getByText(/manque dans 3 projets sur les 9 où elle a pu être vérifiée/)).toBeTruthy();
+  // No list of « the latest » projects: a developer looks for their own, the search does that.
+  expect(screen.queryByRole("link", { name: "api" })).toBeNull();
   expect(screen.getByText(/à corriger tout de suite/).textContent).toContain("2 vulnérabilités");
   fireEvent.click(screen.getByRole("button", { name: "Masquer ce guide" }));
   cleanup();
