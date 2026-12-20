@@ -94,7 +94,8 @@ dependencyTrack:
   sources: nvd,github,osv          # DT mirrors whose freshness is watched (older than 2 days: alert)
 
 # Argo CD, read only (hourly): each application's deployment journal (GitOps revision, image digests, date, actor), tied to the GitLab
-# project it deploys by the annotation periskope.io/project: group/project (else by its image path in GitLab's registry).
+# project it deploys by the annotation periskope.io/project: group/project, else by its image path in GitLab's registry, else by the
+# image's label org.opencontainers.image.source (read in signing.harborHosts and the registries of signing.registriesSecret).
 argocd:
   url: ""                          # e.g. https://argocd.internal
   tokenSecret: periskope-argocd    # Secret with key token: a read-only Argo CD account (applications, get)

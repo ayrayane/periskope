@@ -62,7 +62,7 @@ export default function Vulnerabilities() {
   if (late) listQs.set("late", "true");
   if (kev) listQs.set("kev", "true");
   if (response) listQs.set("response", response);
-  const list = useQuery({ queryKey: ["vulns", listQs.toString()], enabled: byCve, queryFn: () => api<{ measured: number; items: VulnItem[]; sla_hours: Sla }>(`/vulnerabilities?${listQs}`), placeholderData: keepPreviousData });
+  const list = useQuery({ queryKey: ["vulns", listQs.toString()], enabled: byCve, queryFn: () => api<{ measured: number; items: VulnItem[] }>(`/vulnerabilities?${listQs}`), placeholderData: keepPreviousData });
   const projects = useQuery({
     queryKey: ["vuln-projects", key, scope.toString()], enabled: !!key,
     queryFn: () => api<VulnProject[]>(`/vulnerabilities/projects?${new URLSearchParams({ ...Object.fromEntries(scope), key: key! })}`),
@@ -190,7 +190,7 @@ export default function Vulnerabilities() {
                       </td>
                       <td><SevTag s={v.severity} /></td>
                       <td><Response r={v.response} /> <Exploitation kev={v.kev} epss={v.epss} /> <CertTags v={v} /></td>
-                      <td><Age since={v.detected_at} overdue={v.overdue > 0} deadline={list.data!.sla_hours[v.response]} />
+                      <td><Age since={v.detected_at} overdue={v.overdue > 0} deadline={v.deadline_at} />
                         {v.overdue > 0 && v.overdue < v.projects && <span className="muted small vuln-title">{v.overdue} projet{v.overdue > 1 ? "s" : ""} sur {v.projects}</span>}</td>
                       <td className="num">{v.projects}</td>
                     </tr>
@@ -225,7 +225,7 @@ export default function Vulnerabilities() {
                           <tr key={`${p.instance}/${p.path}`}>
                             <td><Link to={`/p/${p.instance}/${p.path}`} title={p.path}>{p.path.split("/").at(-1)}</Link><span className="muted small vuln-title">{name(p.instance)} · {group(p.path)}</span></td>
                             <td>{SCANNER[p.type] ?? p.type}{p.trees && <span className="muted small vuln-title">{p.trees.join(", ")}{p.components?.length ? ` · ${p.components.join(", ")}` : ""}</span>}</td>
-                            <td><Response r={p.response} /><span className="vuln-title"><Age since={p.detected_at} overdue={p.overdue} deadline={list.data?.sla_hours[p.response]} /></span></td>
+                            <td><Response r={p.response} /><span className="vuln-title"><Age since={p.detected_at} overdue={p.overdue} deadline={p.deadline_at} /></span></td>
                             <td><Score score={p.score} coverage={p.coverage} /></td>
                           </tr>
                         ))}
@@ -358,7 +358,7 @@ function Coverage({ s, bucket, onBucket, projects, loading, name }: {
 const day = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString("fr-FR") : "");
 const STALE_MS = 2 * 86_400_000;
 
-/** Correction deadlines by SSVC response, counted from the first detection, how many are past them, and how fresh every CVE source is. */
+/** Correction deadlines by SSVC response, how many are past them, and how fresh every CVE source is. */
 function Deadlines({ v, feeds, sources }: { v: NonNullable<Summary["vulns"]>; feeds: Summary["feeds"]; sources: Source[] }) {
   const late = RESPONSES.reduce((n, [k]) => n + (v.overdue[k] ?? 0), 0);
   const feed = (name: string, f: Feed) => !f.configured ? `${name} non configuré`

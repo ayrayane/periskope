@@ -232,9 +232,13 @@ const responseOf = (f: Finding, topics: string[]) => {
   if (e >= 0.1) return exposed && strong ? "immediate" : exposed ? "out_of_cycle" : "scheduled";
   return exposed && strong ? "out_of_cycle" : exposed ? "scheduled" : "deferred";
 };
-const late = (f: Finding, topics: string[]) => {
+const dueAt = (f: Finding, topics: string[]) => {
   const h = SLA[responseOf(f, topics)];
-  return !!h && Date.parse(f.detected_at) + h * 3_600_000 < Date.now();
+  return h ? iso(Date.parse(f.detected_at) + h * 3_600_000) : null;
+};
+const late = (f: Finding, topics: string[]) => {
+  const at = dueAt(f, topics);
+  return !!at && Date.parse(at) < Date.now();
 };
 function vulnSummary(items: Demo[]) {
   const measured = items.filter((x) => x.vulns);
@@ -371,7 +375,7 @@ function dtRoute(p: string, q: URLSearchParams): unknown {
       else if (places.some((pl) => pl.brick === brickName(x)) || BRICKS.some((y) => y === x && (y.findings ?? []).some((v) => v.key === key))) fixed.push(row);
     }
     for (const x of PROJECTS) for (const f of x.findings ?? []) if (f.key === key) ledger.push({ instance: x.instance, path: x.path, opened_at: f.detected_at, closed_at: null,
-      response: responseOf(f, x.topics), deadline_at: SLA[responseOf(f, x.topics)] ? iso(Date.parse(f.detected_at) + SLA[responseOf(f, x.topics)] * 3_600_000) : null });
+      response: responseOf(f, x.topics), deadline_at: dueAt(f, x.topics) });
     if (key === "CVE-2022-22965") ledger.push({ instance: BRICKS[0].instance, path: BRICKS[0].path, opened_at: iso(NOW - 300 * DAY), closed_at: iso(NOW - 250 * DAY), response: "immediate", deadline_at: iso(NOW - 293 * DAY) });
     if (!places.length && !ledger.length) throw new DemoError(404, "CVE introuvable.");
     return { key, nvd: NVD[key] ?? null, places, fixed_in: fixed, ledger, issues: ISSUES.filter((x) => x.key === key), issue_instances: [...new Set(ledger.map((l) => l.instance))] };
@@ -500,13 +504,15 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
   }
   if (p === "/vulnerabilities") {
     const measured = inScope(q).filter((x) => x.findings), needle = q.get("q")?.toLowerCase();
-    const groups = new Map<string, { key: string; cve: boolean; title: string; severity: string; projects: number; detected_at: string; overdue: number; response: string }>();
+    const groups = new Map<string, { key: string; cve: boolean; title: string; severity: string; projects: number; detected_at: string; deadline_at: string | null; overdue: number; response: string }>();
     for (const [f, x] of measured.flatMap((x) => x.findings!.map((f) => [f, x] as const))) {
       const t = x.topics;
       if (needle && !f.key.toLowerCase().includes(needle) && !f.title.toLowerCase().includes(needle)) continue;
-      const g = groups.get(f.key) ?? { key: f.key, cve: f.cve, title: f.title, severity: f.severity, projects: 0, detected_at: f.detected_at, overdue: 0, response: "deferred" };
+      const g = groups.get(f.key) ?? { key: f.key, cve: f.cve, title: f.title, severity: f.severity, projects: 0, detected_at: f.detected_at, deadline_at: null, overdue: 0, response: "deferred" };
       g.projects++;
       if (late(f, t)) g.overdue++;
+      const at = dueAt(f, t);
+      if (at && (!g.deadline_at || at < g.deadline_at)) g.deadline_at = at;
       const r = CERT.final(x, f).response;
       if (RESP.indexOf(r) < RESP.indexOf(g.response)) g.response = r;
       Object.assign(g, { kev: KEV.has(f.key), epss: epssOf(f.key), percentile: null });
@@ -520,7 +526,7 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
     return { measured: measured.length, sla_hours: SLA, items: [...groups.values()].filter((g) => !q.get("severity") || g.severity === q.get("severity")).sort((a, b) => RESP.indexOf(a.response) - RESP.indexOf(b.response) || rank(a.severity) - rank(b.severity) || b.projects - a.projects || a.key.localeCompare(b.key)) };
   }
   if (p === "/vulnerabilities/projects") {
-    return inScope(q).flatMap((x) => (x.findings ?? []).filter((f) => f.key === q.get("key")).map((f) => ({ instance: x.instance, path: x.path, score: x.score, coverage: x.coverage, severity: f.severity, type: DT_TYPES.has(f.type) && dtTrees(x) ? "dependency_track" : f.type, detected_at: f.detected_at, overdue: late(f, x.topics),
+    return inScope(q).flatMap((x) => (x.findings ?? []).filter((f) => f.key === q.get("key")).map((f) => ({ instance: x.instance, path: x.path, score: x.score, coverage: x.coverage, severity: f.severity, type: DT_TYPES.has(f.type) && dtTrees(x) ? "dependency_track" : f.type, detected_at: f.detected_at, deadline_at: dueAt(f, x.topics), overdue: late(f, x.topics),
       ...CERT.final(x, f), kev: KEV.has(f.key), epss: epssOf(f.key), ...(DT_TYPES.has(f.type) && dtTrees(x) ? { trees: dtTrees(x), components: [] } : {}) })))
       .sort((a, b) => SEV.indexOf(a.severity) - SEV.indexOf(b.severity) || a.instance.localeCompare(b.instance) || a.path.localeCompare(b.path));
   }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.17.2-skinless — 2026-12-20
+
+- Argo CD: an application whose image path is not its GitLab path (GitLab `test/demo`, Harbor `base_image/demo`) is tied to its project by the image's label `org.opencontainers.image.source`, after the annotation `periskope.io/project` and the image path, which still win. Set it in the shared CI template (`--label "org.opencontainers.image.source=$CI_PROJECT_URL"`) on every image: one without its own inherits its base image's. Read only in the declared registries; images of several projects still need the annotation. See `docs/prerequis.md`.
+- Registries that keep their layers on object storage: the redirect is followed (https only, without the registry's login). Cosign signatures there were reported as invalid.
+- Correction deadline: the vulnerability lists show the server's date. They added the delay to the detection, so a CVE that entered KEV after its detection showed too early a date, or none, and counted too many days late. The rule itself is unchanged, and now written in the help and the settings: from the detection, or from the entry into KEV when it comes later. `GET /vulnerabilities` returns `deadline_at`.
+- Documentation catches up with 1.15 to 1.17: the specification (`docs/spec.md`) covers workspaces, the screens, the CVE sheet, the deadline and the reopened CVE, `/groups/overview` and `/vulnerabilities`; the README a Dependency-Track per workspace, the CERT-FR feed and the air-gap mirrors of NVD and OSV (GitHub source off, `MAL-` records kept); `docs/prerequis.md` the Harbor and Nexus of each workspace.
+
 ## 1.17.1-skinless — 2026-12-20
 
 **Upgrade straight to 1.17.1 from anything older than 1.14: 1.17.0 cannot be installed there.** Its migration job waited for the `periskope-valkey` Secret, which the release only creates afterwards. The job now receives the database address and the owning Dependency-Track workspace (`PERISKOPE_DT_INSTANCE`, needed by migration 0021), nothing else.

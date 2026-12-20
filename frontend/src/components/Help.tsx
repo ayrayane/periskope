@@ -42,7 +42,7 @@ export const GLOSSARY = {
   cve: "Common Vulnerabilities and Exposures : l'identifiant public d'une faille connue, par exemple CVE-2021-44228 (Log4Shell).",
   cvss: "Common Vulnerability Scoring System : la note de gravité d'une faille, de 0 à 10 (critique à partir de 9). Periskope l'ajuste au contexte du projet grâce à son profil d'exposition.",
   ssvc: "Stakeholder-Specific Vulnerability Categorization : une méthode (CISA) qui décide de l'urgence d'une faille d'après son exploitation, l'exposition du projet et son impact, plutôt que sa seule sévérité. Elle donne quatre réponses : Immédiat, Hors cycle, Planifié, Différé, chacune avec son délai.",
-  delai: "Chaque réponse SSVC a un délai de correction. Passé ce délai, la vulnérabilité est « hors délai » et le tableau de bord la compte comme telle.",
+  delai: "Chaque réponse SSVC a un délai de correction. Il part de la détection par Dependency-Track ; si la CVE, déjà détectée, entre ensuite dans KEV, il repart de cette entrée. Passé ce délai, la vulnérabilité est « hors délai » et le tableau de bord la compte comme telle.",
   kev: "Known Exploited Vulnerabilities : le catalogue de la CISA des failles exploitées dans la nature. Une CVE au KEV est attaquée aujourd'hui.",
   epss: "Exploit Prediction Scoring System : la probabilité qu'une CVE soit exploitée dans les 30 jours, publiée chaque jour par FIRST. Au-dessus de 10 %, l'exploitation est jugée probable.",
   certfr: "Les avis et alertes du CERT-FR (ANSSI). Une CVE visée par une alerte CERT-FR est signalée dans les listes.",

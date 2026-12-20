@@ -536,11 +536,13 @@ async def list_vulnerabilities(me: Me, instance: str | None = None, namespace: s
         f"SELECT f->>'key' AS key, bool_or((f->>'cve')::boolean) AS cve, min(f->>'title') AS title, min({RANK}) AS rank, count(*) AS projects,"
         f" min({respond_rank(r.response)}) AS rrank, bool_or({KEV}) AS kev, max({EPSS}) AS epss, max(e.percentile) AS percentile,"
         f" bool_or(cf.cve IS NOT NULL) AS certfr, bool_or(coalesce((f->>'contested')::boolean, false)) AS contested, bool_or(cd.id IS NOT NULL) AS decided,"
-        f" min((f->>'detected_at')::timestamptz) AS detected_at, count(*) FILTER (WHERE {overdue(r)}) AS overdue"
+        f" min((f->>'detected_at')::timestamptz) AS detected_at, count(*) FILTER (WHERE {overdue(r)}) AS overdue,"
+        # The earliest one: the date the CVE is worked towards, as on its sheet.
+        f" min({r.start} + make_interval(hours => {r.deadline})) AS deadline_at"
         f" FROM projects p JOIN project_status s ON s.project_id = p.id, {FINDINGS} WHERE {where}"
         f" GROUP BY 1{having} ORDER BY rrank, rank, overdue DESC, projects DESC, key LIMIT 1000", *params)
     return {"measured": measured, "sla_hours": r.hours,
-            "items": [{**{k: x[k] for k in ("key", "cve", "title", "projects", "detected_at", "overdue", "kev", "certfr", "contested", "decided", "epss", "percentile")},
+            "items": [{**{k: x[k] for k in ("key", "cve", "title", "projects", "detected_at", "deadline_at", "overdue", "kev", "certfr", "contested", "decided", "epss", "percentile")},
                        "severity": SEVERITIES[x["rank"] - 1], "response": RESPONSES[x["rrank"] - 1]} for x in rows]}
 
 

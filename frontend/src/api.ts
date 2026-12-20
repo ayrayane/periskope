@@ -79,11 +79,11 @@ export interface Vulns { critical: number; high: number; medium: number; low: nu
 
 /** SSVC response (D14): it sets the correction deadline (Immédiat, Hors cycle, Planifié; Différé has none). */
 export type Response = "immediate" | "out_of_cycle" | "scheduled" | "deferred";
-export interface VulnItem { key: string; cve: boolean; title: string; severity: keyof Vulns; projects: number; detected_at: string | null; overdue: number; response: Response; kev: boolean; epss: number | null; percentile: number | null;
+export interface VulnItem { key: string; cve: boolean; title: string; severity: keyof Vulns; projects: number; detected_at: string | null; deadline_at: string | null; overdue: number; response: Response; kev: boolean; epss: number | null; percentile: number | null;
   // A CERT-FR alert, sources that disagree on the CVSS score, a CERT decision in force. Older APIs do not send them.
   certfr?: boolean; contested?: boolean; decided?: boolean }
 // envs, trees, components: where Dependency-Track finds it (type dependency_track).
-export interface VulnProject { instance: string; path: string; score: number | null; coverage: number | null; severity: keyof Vulns; type: string; detected_at: string | null; overdue: boolean; response: Response; kev: boolean; epss: number | null; envs?: string[] | null; trees?: string[] | null; components?: string[] | null }
+export interface VulnProject { instance: string; path: string; score: number | null; coverage: number | null; severity: keyof Vulns; type: string; detected_at: string | null; deadline_at: string | null; overdue: boolean; response: Response; kev: boolean; epss: number | null; envs?: string[] | null; trees?: string[] | null; components?: string[] | null }
 /** A project's open vulnerabilities, counted by SSVC response, past their deadline and exploited (KEV). */
 export interface VulnByProject { instance: string; path: string; score: number | null; coverage: number | null; total: number; overdue: number; kev: number; by_response: Record<Response, number> }
 /** Correction deadlines in hours by SSVC response (Différé has none). */

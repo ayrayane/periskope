@@ -848,7 +848,7 @@
  },
  "deploy.gitops_journal": {
   "steps": [
-   "Déclarer l'application dans Argo CD depuis le dépôt GitOps, et lui donner l'annotation periskope.io/project: groupe/projet.",
+   "Déclarer l'application dans Argo CD depuis le dépôt GitOps. Elle se rattache au projet par l'annotation periskope.io/project: groupe/projet, ou par l'étiquette org.opencontainers.image.source=$CI_PROJECT_URL posée sur l'image au build.",
    "Épingler chaque image par digest dans le dépôt GitOps (registre/projet/image@sha256:…), jamais par tag seul.",
    "Synchroniser par Argo CD (auto-sync ou un compte nominatif) : la révision, la date et l'acteur restent dans son historique."
   ],

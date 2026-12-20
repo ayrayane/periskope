@@ -70,12 +70,12 @@ export function Due({ at }: { at: number }) {
   return at < Date.now() ? <span className="age-late small"><span className="due">échue le {on}</span> <span className="badge tone-fail">+{span((Date.now() - at) / 3_600_000)}</span></span> : <span className="due">avant le {on}</span>;
 }
 
-/** How long a vulnerability has been open, and whether it is past the correction deadline of its severity. */
-export function Age({ since, overdue, deadline }: { since: string | null; overdue: boolean; deadline?: number }) {
+/** How long a vulnerability has been open, and its correction deadline as the server gives it: it may run from a later date than the detection (KEV). */
+export function Age({ since, overdue, deadline }: { since: string | null; overdue: boolean; deadline: string | null }) {
   if (!since) return <span className="muted small">date inconnue</span>;
   const age = span((Date.now() - Date.parse(since)) / 3_600_000);
-  const dueAt = deadline ? Date.parse(since) + deadline * 3_600_000 : null;
-  const title = `Ouverte depuis ${age}${deadline ? `, délai de correction : ${span(deadline)}` : ""}`;
+  const dueAt = deadline ? Date.parse(deadline) : null;
+  const title = `Ouverte depuis ${age}`;
   // Late: the date it fell due and by how much, not the age, which read as the delay itself.
   return overdue
     ? <span title={title}>{dueAt ? <Due at={dueAt} /> : <span className="age-late">{age} <span className="badge tone-fail">hors délai</span></span>}</span>

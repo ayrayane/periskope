@@ -3,22 +3,24 @@ digest, date, actor) tied to the GitLab project it deploys, and the cosign signa
 Periskope itself (oci.py).
 
 An application names its GitLab project with the annotation `periskope.io/project: group/project`; without it, an image whose
-registry path is a project's path (GitLab's container registry) ties it. `periskope.io/environment: test | prod` says where it runs;
-without it, the destination namespace matched against argocd.environments (one cluster for every environment).
+registry path is a project's path (GitLab's container registry) ties it, else the project its image says it was built from (label
+`org.opencontainers.image.source`, for a Harbor whose paths are not GitLab's). `periskope.io/environment: test | prod` says where it
+runs; without it, the destination namespace matched against argocd.environments (one cluster for every environment).
 Its sync status, health and last operation are the installer's report."""
 from __future__ import annotations
 
 import fnmatch
 import json
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
 import asyncpg
 import httpx
 import structlog
-from periskope_core.settings import env, secret
+from periskope_core.settings import env, instances, secret
 
-from periskope_scheduler import oci
+from periskope_scheduler import oci, storage
 
 log = structlog.get_logger()
 ANNOTATION = "periskope.io/project"
@@ -49,6 +51,22 @@ def owner(app: dict[str, Any], paths: list[str]) -> str | None:
             if (ref.repo == p or ref.repo.startswith(p + "/")) and (best is None or len(p) > len(best)):
                 best = p
     return best
+
+
+def project_path(source: str | None, gitlab: str) -> str | None:
+    """group/project when the source is a project of this GitLab; None for another host (an upstream image names its own GitHub)."""
+    if not source:
+        return None
+    url, base = httpx.URL(source), httpx.URL(gitlab)
+    root = base.path.rstrip("/") + "/"
+    return url.path.removeprefix(root).strip("/").removesuffix(".git") if url.host == base.host and url.path.startswith(root) else None
+
+
+async def built_from(app: dict[str, Any], paths: dict[str, int], gitlab: str, registry: Callable[[str], oci.Registry | None]) -> str | None:
+    """The GitLab project the application's images were built from. Images of several projects: none, the annotation has to say which."""
+    refs = [oci.parse(i) for i in (app.get("status") or {}).get("summary", {}).get("images") or []]
+    found = {project_path(await reg.source(r), gitlab) for r in refs if r and (reg := registry(r.host))} & paths.keys()
+    return found.pop() if len(found) == 1 else None
 
 
 def environment(app: dict[str, Any]) -> str | None:
@@ -86,6 +104,17 @@ async def sync(db: asyncpg.Pool, argo: httpx.AsyncClient | None = None, registri
     registries = {} if registries is None else registries
     logins = oci.credentials(secret("periskope-registries") / ".dockerconfigjson")
     pubkeys = oci.keys(secret("periskope-cosign"))
+    gitlab = instances().get(instance)
+    before = {r["app"]: r["path"] for r in await db.fetch("SELECT d.app, p.path FROM deployments d JOIN projects p ON p.id = d.project_id WHERE d.current")}
+
+    def registry(host: str) -> oci.Registry | None:
+        if host not in registries and own_regs:
+            registries[host] = oci.Registry(host, logins.get(host), verify=trust())
+        return registries.get(host)
+
+    # Labels are read in our registries only: an image Periskope does not follow may come from anywhere.
+    ours = {*storage.harbor_hosts(), *logins}
+    labelled = lambda host: registry(host) if host in ours else None
     try:
         resp = await argo.get("/api/v1/applications")
         resp.raise_for_status()
@@ -93,6 +122,15 @@ async def sync(db: asyncpg.Pool, argo: httpx.AsyncClient | None = None, registri
         rows, verified = [], 0
         for app in apps:
             path = owner(app, list(paths))
+            if path is None and gitlab:
+                name = (app.get("metadata") or {}).get("name")
+                try:
+                    path = await built_from(app, paths, gitlab.url, labelled)
+                except (httpx.HTTPError, httpx.InvalidURL, ValueError, KeyError, TypeError, AttributeError) as e:
+                    # Registry down, or a malformed image: the application keeps its project until the label reads again.
+                    # Without the query of a URL: object storage signs its links there.
+                    log.warning("image_source_unreadable", app=name, error=str(e).split("?")[0])
+                    path = before.get(name)
             project = paths.get(path or "")
             entries = journal(app)
             images = []
@@ -102,9 +140,7 @@ async def sync(db: asyncpg.Pool, argo: httpx.AsyncClient | None = None, registri
                     if ref is None:
                         images.append({"ref": image, "image": None, "digest": None, "pinned": False})
                         continue
-                    if ref.host not in registries and own_regs:
-                        registries[ref.host] = oci.Registry(ref.host, logins.get(ref.host), verify=trust())
-                    reg = registries.get(ref.host)
+                    reg = registry(ref.host)
                     # Deployed by tag: the digest it points to now, marked unpinned (the journal itself then names no digest).
                     digest = ref.digest or (await reg.digest(ref) if reg else None)
                     images.append({"ref": image, "image": ref.image, "digest": digest, "pinned": bool(ref.digest)})

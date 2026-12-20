@@ -5,7 +5,8 @@ Periskope ne crée rien et n'écrit nulle part (sauf « Corriger dans GitLab »)
 | Quoi | Où | Qui le crée | Preuves | Sans |
 |---|---|---|---|---|
 | Compte Argo CD en lecture | Argo CD | plateforme | journal GitOps, signature vérifiée, même digest test → prod | non mesuré |
-| Annotations des applications Argo CD (facultatives) | manifeste `Application` | équipe projet (ou modèle d'ApplicationSet) | rattachement au projet, environnement | chemin de l'image, namespace : voir § 2 |
+| Annotations des applications Argo CD (facultatives) | manifeste `Application` | équipe projet (ou modèle d'ApplicationSet) | rattachement au projet, environnement | chemin ou étiquette de l'image, namespace : voir § 2 |
+| Étiquette `org.opencontainers.image.source` sur chaque image | modèle de CI commun | plateforme | rattachement au projet quand le chemin Harbor n'est pas celui de GitLab | annotation à poser : voir § 2 |
 | Paire de clés cosign | coffre de la CI + Secret `periskope-cosign` | plateforme | signature vérifiée | échec |
 | Règle d'immuabilité Harbor, `ALLOW_ONCE` Nexus | Harbor, Nexus (Crossplane) | plateforme | conservation immuable | échec |
 | Compte robot en lecture Harbor et Nexus | Harbor, Nexus (Crossplane) + Secret `periskope-registries` | plateforme | signature, conservation | non mesuré |
@@ -39,6 +40,8 @@ supply:
   allowedSources: []   # Harbor et Nexus ci-dessus sont déjà autorisés ; n'ajouter que les autres (registre GitLab…)
 ```
 
+Un workspace qui a ses propres Harbor et Nexus les nomme dans son entrée de `instances` (`harborHosts`, `nexusUrl`, `nexusRepositories`, et `dtUrl` pour son Dependency-Track) ; un champ vide reprend la valeur de `signing` ci-dessus. Les sources autorisées d'un projet sont celles de son workspace.
+
 ## 2. Argo CD
 
 Un compte local en lecture seule, sans droit de synchroniser :
@@ -64,7 +67,15 @@ metadata:
     periskope.io/environment: prod         # test ou prod
 ```
 
-- Sans `periskope.io/project`, l'application est rattachée au projet GitLab dont le chemin est celui de l'image (`registre/cms/portail…` → `cms/portail`). Si le chemin ne correspond à aucun projet, l'application n'est rattachée à rien ; un projet en production (topic `prod` ou arbre Dependency-Track) sans application rattachée échoue sur les preuves de déploiement.
+- Sans `periskope.io/project`, l'application est rattachée au projet GitLab dont le chemin est celui de l'image (`registre/cms/portail…` → `cms/portail`). Si le chemin ne correspond à aucun projet (GitLab `test/demo`, Harbor `base_image/demo`), Periskope lit l'étiquette `org.opencontainers.image.source` de l'image. Sans elle non plus, l'application n'est rattachée à rien ; un projet en production (topic `prod` ou arbre Dependency-Track) sans application rattachée échoue sur les preuves de déploiement.
+- L'étiquette se pose au build, une fois pour toutes dans le modèle de CI commun ; sa valeur est l'adresse du projet GitLab :
+
+  ```yaml
+  - /kaniko/executor … --label "org.opencontainers.image.source=$CI_PROJECT_URL"
+  - docker build … --label "org.opencontainers.image.source=$CI_PROJECT_URL" .
+  ```
+
+  Elle doit être posée sur **toutes** les images : une image qui n'a pas la sienne hérite de celle de son image de base, et l'application serait rattachée au projet de cette base. Une adresse d'un autre serveur (GitHub pour une image tierce) est ignorée. Si les images d'une application viennent de plusieurs projets GitLab, Periskope ne choisit pas : c'est l'annotation qui le dit. L'étiquette ne se lit que dans les registres déclarés (les Harbor des workspaces, `harborHosts` ou à défaut `signing.harborHosts`, et ceux du Secret `periskope-registries`) ; si Harbor range ses images dans un stockage objet, le scheduler doit aussi pouvoir joindre ce stockage en HTTPS.
 - Sans `periskope.io/environment`, l'environnement vient du namespace de destination, d'après les motifs déclarés une fois dans le chart (un seul cluster pour tous les environnements) :
 
   ```yaml
@@ -79,9 +90,9 @@ metadata:
 Créés par Crossplane, ils doivent porter :
 
 - **Harbor** : dans chaque projet qui garde des images livrées, une règle d'immuabilité sur tous les dépôts (`**`) et tous les tags (`**`).
-- **Nexus** : les dépôts Maven *hosted* de release en politique d'écriture `ALLOW_ONCE` (une version publiée ne se remplace pas). Listés dans `signing.nexusRepositories`.
+- **Nexus** : les dépôts Maven *hosted* de release en politique d'écriture `ALLOW_ONCE` (une version publiée ne se remplace pas). Listés dans `nexusRepositories` du workspace, à défaut `signing.nexusRepositories`.
 - **Un compte en lecture pour Periskope**, créé par le même Crossplane :
-  - Harbor : compte robot au niveau des projets, droits `repository: pull` (lire digest et signature cosign), `immutable-tag: list`, `log: list` ;
+  - Harbor : compte robot au niveau des projets, droits `repository: pull` (lire digest, étiquette et signature cosign), `immutable-tag: list`, `log: list` ;
   - Nexus : un utilisateur avec le privilège `nx-repository-admin-maven-<dépôt>-read` sur chaque dépôt listé.
 
   Noms exacts des droits à vérifier selon la version de Harbor et Nexus.

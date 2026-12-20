@@ -1,6 +1,6 @@
 # Periskope
 
-Periskope measures DSOMM evidence on GitLab projects without asking the teams anything: which of the 54 retained checks pass, which are missing and how to get them. Specification: the "Spécifications — Periskope" document.
+Periskope measures DSOMM evidence on GitLab projects without asking the teams anything: which of the retained checks pass, which are missing and how to get them. Specification: [docs/spec.md](docs/spec.md).
 
 ## Layout
 
@@ -8,12 +8,12 @@ Periskope measures DSOMM evidence on GitLab projects without asking the teams an
 | --- | --- |
 | `packages/core` | Check catalogue, DSOMM 5.0.2 activities, scoring and scope rules (the only place they live) |
 | `packages/clients` | Async GitLab client: read-only, token file re-read on 401, per-instance quota |
-| `packages/checks` | The check registry and the 54 checks: GitLab, repository, SonarQube, Dependency-Track trees and the vulnerability ledger |
+| `packages/checks` | The check registry and the 74 checks: GitLab, repository, SonarQube, Dependency-Track trees, the vulnerability ledger, Argo CD and the registries |
 | `packages/db` | PostgreSQL schema (Alembic), run lifecycle, `Viewer.where()` scope filter |
 | `services/collector` | ARQ worker for one GitLab instance: analyses, project sync, memberships |
 | `services/scheduler` | Webhook receiver and nightly tasks (sync 00:30, catch-up 01:00, rollup 05:00) |
 | `services/api` | FastAPI on `/api/v1`, Keycloak bearer tokens |
-| `frontend` | React + Vite: portfolio and project page |
+| `frontend` | React + Vite: overview by workspace and group, vulnerabilities and CVE sheets, project page, report, scoping, administration |
 | `chart/periskope` | Helm chart; deployment values live in the `periskope-deploy` project |
 
 `import-linter` keeps the boundaries: core imports nothing else, checks only core and clients, the API never the collectors, clients or checks.
@@ -96,14 +96,15 @@ A project is **measured** when its last analysis succeeded; « Non mesurés » a
 ## Vulnerability response (KEV, EPSS, SSVC)
 
 Each open CVE shows its severity (CVSS in the project's environment) and an SSVC response, which sets its correction deadline
-(Immédiat 7 days, Hors cycle 30, Planifié 90, Différé none; admin settings, counted from the first detection), with the KEV and EPSS
-badges that explain it. There is one scale of urgency, the response: lists sort by it, the indicators, the « Immédiat » alert and the
+(Immédiat 7 days, Hors cycle 30, Planifié 90, Différé none; admin settings, counted from the detection, or from the entry into KEV
+when that comes later), with the KEV and EPSS badges that explain it. There is one scale of urgency, the response: lists sort by it, the indicators, the « Immédiat » alert and the
 DSOMM evidence `ledger.*` count by it (the P1–P4 priority of 1.10 is gone; the ledger keeps its column for history). The SSVC response (CISA's deployer tree, reduced to what
 Periskope knows): exploitation from KEV and EPSS, exposure from the environment (a `prod` tree in Dependency-Track, else the `prod`
 topic; a project without environment counts as prod), automatable from the CVSS vector (network, no privilege, no user) or a
 critical severity. Exploited in prod → Immédiat; exploited elsewhere, likely exploited in prod, or automatable/critical in prod →
-Hors cycle; likely exploited elsewhere or any other finding in prod → Planifié; the rest → Différé. The network has no Internet: the scheduler reads
-both feeds each night (admin setting `feeds_at`, 00:15), from the official sites or an internal copy.
+Hors cycle; likely exploited elsewhere or any other finding in prod → Planifié; the rest → Différé. A third feed, `vulnFeeds.certfrUrl`
+(an internal JSON mirror of the CERT-FR alerts), counts as exploited like KEV. The network has no Internet: the scheduler reads
+the feeds each night (admin setting `feeds_at`, 00:15), from the official sites or an internal copy.
 
 ```yaml
 vulnFeeds:   # with Internet access (direct, or through proxy)
@@ -127,8 +128,13 @@ nothing counts as exploited, the response follows severity and exposure alone.
 
 ## Dependency-Track
 
-Dependency-Track is required on every instance: without it the level-1 activity « Inventory of production components »
-stays unknown, so no project reaches the « socle N1 ».
+Dependency-Track is required on every workspace (one GitLab and its tools): without it the level-1 activity « Inventory of
+production components » stays unknown, so no project reaches the « socle N1 ».
+
+Each workspace may name its own DT in `instances[]`: `dtUrl` and `dtApiKeySecret` (default Secret `dtrack-<slug>`, key `apiKey`,
+same team permissions). A workspace without one uses `dependencyTrack.url`, which belongs to `dependencyTrack.instance`. Each DT
+is read for its own workspace: a sync never removes what another brought, and one DT down leaves the others read. A DT configured
+but that has sent nothing yet makes its evidence « indéterminée », and the pages say so instead of showing green zeros.
 
 With `dependencyTrack.url`, the scheduler reads DT every hour, read only (an API key whose team has VIEW_PORTFOLIO,
 VIEW_VULNERABILITY and SYSTEM_CONFIGURATION_READ, the last one to read when the CVE sources were last mirrored; Secret
@@ -182,7 +188,8 @@ of a CVE (every version, DT's decision, versions already updated, history); the 
 
 ## Without Internet (air-gap)
 
-Periskope itself calls only GitLab, Keycloak and the two feed URLs: no CDN, no web font, no telemetry. On a closed network:
+Periskope calls only what its values name: GitLab, SonarQube, Dependency-Track, Keycloak, the KEV, EPSS and CERT-FR feed URLs, and
+when set Argo CD, Harbor, Nexus and the object storage a registry redirects its layers to (https only): no CDN, no web font, no telemetry. On a closed network:
 
 1. **Images** in the internal registry (Harbor or Nexus): `image.repository` and `image.frontend` (built by the `vX.Y.Z` tag), plus the
    two third-party images, copied once per version:
@@ -197,7 +204,21 @@ Periskope itself calls only GitLab, Keycloak and the two feed URLs: no CDN, no w
 3. **Cluster prerequisites**, already installed from their own mirrored images: CloudNativePG, the Keycloak operator (see above),
    and only if enabled KEDA (`keda`), Crossplane (`crossplane`) and the Prometheus operator (`monitoring`).
 4. **Private CA** of Keycloak, GitLab and Nexus: a ConfigMap with `ca.crt`, named in `oidc.caConfigMap`.
-5. **Dependency-Track**: its own mirrors of NVD, GitHub and OSV (daily copy in Nexus); Periskope only needs DT's URL.
+5. **Dependency-Track** mirrors its sources from internal static copies, brought daily through the airlock with their SHA-256;
+   Periskope only needs DT's URL.
+   - NVD: the JSON 2.0 feeds `nvdcve-2.0-<year>.json.gz` and their `.meta` once, then `nvdcve-2.0-modified` daily, on an internal
+     web server with NVD's layout (not the `.zip`).
+   - OSV: for each ecosystem used, `https://osv-vulnerabilities.storage.googleapis.com/<Ecosystem>/all.zip` and `modified_id.csv`,
+     plus the `<ID>.json` files unzipped beside them: between two full reads DT fetches each modified record alone (DT 4's
+     `OsvDownloadTask`; DT 5's calls not checked). DT's OSV base URL points at the root; its « Test » button checks the layout.
+   - The GitHub source off: it calls github.com's GraphQL API, which no static copy serves. OSV carries the GitHub advisories,
+     and Periskope finds the fixing versions there.
+   - OSV's `MAL-…` records describe malicious packages (45 % of PyPI's in December 2026), with indicators of compromise and
+     sometimes exploit snippets. They are plain JSON, but an airlock antivirus may stop them: agree on it with the security team.
+     Keep them: they are how DT flags a dependency on a known malicious package. On import, accept only files that parse as
+     JSON and match their SHA-256, and open them in no tool that interprets them.
+   - Repository analysis (the « latest version » of the quick wins) pointed at the Nexus proxies of Maven Central, npm…, else
+     it stays empty.
 6. **KEV and EPSS**: the daily Nexus copy above (`{date}` URLs, filled by a scheduled job on a runner that has Internet). Without it, Periskope works and the response ignores exploitation.
 
 7. **NVD records**: each CVE sheet shows the NVD record (description, weaknesses, dates, references) that DT keeps in its own NVD

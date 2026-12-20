@@ -22,6 +22,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
 MANIFESTS = ("application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json,"
              " application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json")
 SIGNATURE = "dev.cosignproject.cosign/signature"
+SOURCE = "org.opencontainers.image.source"
 API_HOSTS = {"docker.io": "registry-1.docker.io", "index.docker.io": "registry-1.docker.io"}
 
 
@@ -103,6 +104,7 @@ class Registry:
         # Docker Hub's API does not answer on the name images use.
         self.http = httpx.AsyncClient(base_url=f"https://{API_HOSTS.get(host, host)}", timeout=httpx.Timeout(30, connect=10), verify=verify, transport=transport)
         self.tokens: dict[str, str] = {}
+        self.sources: dict[Ref, str | None] = {}
 
     async def get(self, repo: str, path: str, accept: str | None = None) -> httpx.Response:
         headers = {"Accept": accept} if accept else {}
@@ -112,6 +114,9 @@ class Registry:
         if r.status_code == 401 and repo not in self.tokens and (token := await self.token(repo, r.headers.get("www-authenticate", ""))):
             self.tokens[repo] = token
             return await self.get(repo, path, accept)
+        # A registry on object storage (S3) redirects its blobs there; httpx drops the login when the host changes.
+        if path.startswith("blobs/") and r.next_request and r.next_request.url.scheme == "https":
+            return await self.http.send(r.next_request)
         return r
 
     async def token(self, repo: str, challenge: str) -> str | None:
@@ -134,6 +139,23 @@ class Registry:
         """The digest a tag points to now."""
         r = await self.get(ref.repo, f"manifests/{ref.tag or 'latest'}", MANIFESTS)
         return r.headers.get("docker-content-digest") if r.status_code == 200 else None
+
+    async def source(self, ref: Ref) -> str | None:
+        """The repository an image says it was built from: an annotation, else the label its build set. Raises when it cannot be read."""
+        if ref not in self.sources:
+            self.sources[ref] = await self._source(ref.repo, ref.digest or ref.tag or "latest")
+        return self.sources[ref]
+
+    async def _source(self, repo: str, reference: str) -> str | None:
+        manifest = (await self.get(repo, f"manifests/{reference}", MANIFESTS)).raise_for_status().json()
+        if named := (manifest.get("annotations") or {}).get(SOURCE):
+            return named
+        if platforms := manifest.get("manifests"):
+            # One image per platform, all from the same build; « unknown » is an attestation, not an image.
+            image = next((m for m in platforms if (m.get("platform") or {}).get("os") != "unknown"), None)
+            return await self._source(repo, image["digest"]) if image else None
+        config = (await self.get(repo, f"blobs/{manifest['config']['digest']}")).raise_for_status().json()
+        return ((config.get("config") or {}).get("Labels") or {}).get(SOURCE)
 
     async def signature(self, repo: str, digest: str, pubkeys: dict[str, Any]) -> tuple[bool, str | None, str]:
         """Whether the digest carries a cosign signature valid under one of the keys: (verified, key id, why)."""

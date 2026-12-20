@@ -91,6 +91,70 @@ def test_journal_and_signatures(client, database_url, tmp_path, monkeypatch):  #
     assert not lib["signatures"][0]["verified"] and "invalide" in lib["signatures"][0]["detail"]
 
 
+def labelled(images: dict[str, object]) -> httpx.MockTransport:
+    """A Harbor on object storage: each repository's `1.0` is an index whose amd64 image carries that label; config blobs redirect to S3."""
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "s3.test":
+            assert "authorization" not in request.headers      # the registry's login stays with the registry
+            return httpx.Response(200, json={"config": {"Labels": {"org.opencontainers.image.source": images[request.url.path[1:]]}}})
+        repo, kind, what = request.url.path.removeprefix("/v2/").rsplit("/", 2)
+        if images[repo] == "down":
+            return httpx.Response(503)
+        if "authorization" not in request.headers:
+            return httpx.Response(401, headers={"WWW-Authenticate": 'Bearer realm="https://harbor.test/token",service="x"'})
+        if kind == "blobs":
+            return httpx.Response(307, headers={"Location": f"https://s3.test/{repo}?X-Amz-Signature=s"})
+        if what == "1.0":
+            return httpx.Response(200, headers={"Docker-Content-Digest": GOOD}, json={"manifests": [
+                {"digest": "sha256:attestation", "platform": {"os": "unknown"}}, {"digest": "sha256:amd64", "platform": {"os": "linux"}}]})
+        return httpx.Response(200, json={"config": {"digest": "sha256:config"}}) if what == "sha256:amd64" else httpx.Response(404)
+    return httpx.MockTransport(lambda r: httpx.Response(200, json={"token": "t"}) if r.url.path == "/token" else handle(r))
+
+
+def test_application_tied_by_its_image_source(client, database_url, tmp_path, monkeypatch):  # noqa: F811
+    """Harbor's paths are not GitLab's: the label its build set names the project."""
+    from periskope_scheduler import argocd, oci
+    monkeypatch.setenv("PERISKOPE_SECRETS_DIR", str(tmp_path))
+    monkeypatch.setenv("PERISKOPE_ARGOCD_INSTANCE", "gl")
+    monkeypatch.setenv("PERISKOPE_HARBOR_HOSTS", "harbor.test")
+    images = {"base_image/demo": "https://gitlab.test/team-a/app.git", "base_image/lib": "https://gitlab.test/team-a/sub/lib",
+              "team-a/app": "https://gitlab.test/team-a/sub/lib", "mirror/nginx": "https://github.com/team-a/app", "base_image/odd": 12}
+    apps = [app("labelled", ["harbor.test/base_image/demo:1.0", "harbor.test/mirror/nginx:1.0"]),
+            app("path-first", ["harbor.test/team-a/app:1.0"]),                                        # an inherited label does not win
+            app("annotated", ["harbor.test/base_image/demo:1.0"], annotation="team-a/sub/lib"),
+            app("two-projects", ["harbor.test/base_image/demo:1.0", "harbor.test/base_image/lib:1.0"]),
+            app("upstream", ["harbor.test/mirror/nginx:1.0"]), app("malformed", ["harbor.test/base_image/odd:1.0"]),
+            app("elsewhere", ["quay.test/x/y:1.0"])]                                                  # not our registry: never asked
+
+    def sync() -> dict[str, str | None]:
+        async def run():
+            pool = await connect(database_url)
+            argo = httpx.AsyncClient(base_url="https://argo.test", transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"items": apps})))
+            regs = {h: oci.Registry(h, ("u", "p"), transport=labelled(images)) for h in ("harbor.test", "quay.test")}
+            await argocd.sync(pool, argo, regs)
+            rows = await pool.fetch("SELECT d.app, p.path FROM deployments d LEFT JOIN projects p ON p.id = d.project_id WHERE d.current")
+            await pool.close()
+            return {r["app"]: r["path"] for r in rows}
+        return asyncio.run(run())
+
+    async def empty():
+        pool = await connect(database_url)
+        await pool.execute("TRUNCATE deployments, oci_signatures")
+        await pool.close()
+
+    asyncio.run(empty())
+    tied = {"labelled": "team-a/app", "path-first": "team-a/app", "annotated": "team-a/sub/lib", "two-projects": None,
+            "upstream": None, "malformed": None, "elsewhere": None}
+    assert sync() == tied
+    # Harbor does not answer for an hour: the application keeps its project, then follows its label again.
+    images["base_image/demo"] = "down"
+    assert sync() == tied
+    images["base_image/demo"] = "https://gitlab.test/team-a/sub/lib"
+    assert sync() == tied | {"labelled": "team-a/sub/lib", "two-projects": "team-a/sub/lib"}
+    # A GitLab served under a path of its host.
+    assert argocd.project_path("https://gitlab.test/forge/team-a/app", "https://gitlab.test/forge/") == "team-a/app"
+
+
 def test_a_signature_of_another_digest_proves_nothing():
     from periskope_scheduler import oci
     copied = {GOOD: signed(GOOD, about=OTHER)}

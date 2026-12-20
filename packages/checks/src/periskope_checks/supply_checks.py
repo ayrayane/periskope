@@ -179,7 +179,7 @@ async def deployments(ctx: Context) -> tuple[list[dict[str, Any]] | None, Outcom
         # Not annotated is no way out: a project known to run in prod (a delivered version, or its topic) must have its application.
         prod = any(b.get("running") and b.get("env") == "prod" for b in t.get("bricks") or []) or "prod" in ((await ctx.project()) or {}).get("topics", [])
         if prod:
-            return None, Outcome.fail("en production (Dependency-Track ou topic prod), mais aucune application Argo CD rattachée : annotation periskope.io/project manquante ?")
+            return None, Outcome.fail("en production (Dependency-Track ou topic prod), mais aucune application Argo CD rattachée : ni annotation periskope.io/project, ni image construite par ce projet (étiquette org.opencontainers.image.source) ?")
         return None, Outcome.not_applicable("aucune application Argo CD ne déploie ce projet")
     return t["deployments"], None
 

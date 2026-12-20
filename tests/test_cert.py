@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import sys
+from datetime import datetime, timedelta
 
 import pytest
 from periskope_db import Viewer, connect, decisions, environment
@@ -284,6 +285,27 @@ def test_queue_per_project_and_decision_rules(ctx, database_url):
     assert lapsed == {one["id"]: "expired"}
     # The menu counts CVEs, not lines.
     assert api.get("/api/v1/cert/queue").json()["total"] == 1
+
+
+def test_deadline_runs_from_kev_when_it_comes_after_the_detection(ctx, database_url):
+    api = ctx
+    api.who["v"] = CERT
+    key = "CVE-2099-1001"                 # detected 30 days ago
+
+    def started():
+        """When the deadline of team-a/app runs from, and whether it is past."""
+        app = where(api, key)["team-a/app"]
+        listed = next(x for x in api.get("/api/v1/vulnerabilities").json()["items"] if x["key"] == key)
+        assert listed["deadline_at"] == min(p["deadline_at"] for p in where(api, key).values())      # the list and the projects give one date
+        delay = api.get(f"/api/v1/cves/{key}/context").json()["sla_hours"][app["response"]]
+        return datetime.fromisoformat(app["deadline_at"]) - timedelta(hours=delay), datetime.fromisoformat(app["detected_at"]), app["overdue"]
+
+    asyncio.run(sql(database_url, "INSERT INTO vuln_kev (cve, date_added, ransomware) VALUES ($1, current_date - 400, true)", key))
+    start, detected, late = started()
+    assert start == detected and late      # already in KEV when detected: from the detection
+    added = asyncio.run(sql(database_url, "UPDATE vuln_kev SET date_added = current_date - 2 WHERE cve = $1 RETURNING date_added::timestamptz", key))
+    start, _, late = started()
+    assert start == added and not late     # detected first, in KEV 2 days ago: from its entry into KEV
 
 
 def test_retain_a_source(ctx, database_url):

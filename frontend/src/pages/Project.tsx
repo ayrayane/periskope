@@ -2,7 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { Activity, ActivityStatus, api, ApiError, Branch, BranchScore, DEMO, Check, CheckResult, Diff, DtQuickWin, Project as P, projectUrl, RoadmapItem, Run, Sla, Summary, VulnItem } from "../api";
+import { Activity, ActivityStatus, api, ApiError, Branch, BranchScore, DEMO, Check, CheckResult, Diff, DtQuickWin, Project as P, projectUrl, RoadmapItem, Run, Summary, VulnItem } from "../api";
 import BranchPicker from "../components/BranchPicker";
 import ScoreChart from "../components/ScoreChart";
 import FixGuide from "../components/FixGuide";
@@ -408,7 +408,7 @@ function Checks({ results, checks, url, instance }: { results: Record<string, Ch
 /** The project's own open vulnerabilities, most urgent first; each opens its tracking sheet. */
 function ProjectVulns({ project, count }: { project: P; count: number }) {
   const list = useQuery({ queryKey: ["vulns", "project", project.instance, project.path],
-    queryFn: () => api<{ items: VulnItem[]; sla_hours: Sla }>(`/vulnerabilities?${new URLSearchParams({ instance: project.instance, project: project.path })}`) });
+    queryFn: () => api<{ items: VulnItem[] }>(`/vulnerabilities?${new URLSearchParams({ instance: project.instance, project: project.path })}`) });
   const wins = useQuery({ queryKey: ["dt-quickwins", "project", project.instance, project.path], enabled: !!project.dt,
     queryFn: () => api<DtQuickWin[]>(`/dt/quickwins?${new URLSearchParams({ instance: project.instance })}`),
     select: (all) => all.filter((w) => w.projects.some((x) => x.instance === project.instance && x.path === project.path)) });
@@ -434,7 +434,7 @@ function ProjectVulns({ project, count }: { project: P; count: number }) {
               {fixedIn[v.key] && <span className="small vuln-title t-pass">Corrigée par {fixedIn[v.key]}</span>}</td>
             <td><SevTag s={v.severity} /></td>
             <td><Response r={v.response} /> <Exploitation kev={v.kev} epss={v.epss} /></td>
-            <td><Age since={v.detected_at} overdue={v.overdue > 0} deadline={list.data.sla_hours[v.response]} /></td>
+            <td><Age since={v.detected_at} overdue={v.overdue > 0} deadline={v.deadline_at} /></td>
           </tr>
         ))}
       </tbody>
