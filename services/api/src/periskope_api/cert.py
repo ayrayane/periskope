@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path
+from periskope_core.settings import env
 from periskope_db import Viewer, decisions, environment, vulns
 from periskope_db import settings as hot
 from periskope_db.vulns import EPSS, EXPLOITED, EXPOSED, FINDINGS, KEV, RESPONSES, SEVERITY, applies, rules
@@ -280,7 +281,9 @@ def router(state: dict[str, Any], current, audit, scoped) -> APIRouter:
                 if s["score"] >= sources.get(source, {}).get("score", -1):
                     sources[source] = {"source": source, **s}
         threshold = (await hot.load(db)).epss_high_pct / 100
-        return {"key": key, "facts": {**facts, "kev": facts["kev_added"] is not None or any(p["kev"] for p in projects), "threshold": threshold},
+        return {"key": key, "facts": {**facts, "kev": facts["kev_added"] is not None or any(p["kev"] for p in projects), "threshold": threshold,
+                                      # Feeds read or not: « no CERT-FR alert » is only true of a feed someone configured.
+                                      "kev_read": bool(env("KEV_URL", "")), "certfr_read": bool(env("CERTFR_URL", ""))},
                 "sources": sorted(sources.values(), key=lambda s: -s["score"]),
                 "contested": any(p["contested"] for p in projects),
                 "projects": [{k: v for k, v in dict(p).items() if k not in ("scores", "contested", "kev", "epss_seen")} for p in projects],

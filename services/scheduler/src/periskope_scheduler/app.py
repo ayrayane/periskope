@@ -70,9 +70,8 @@ def webhook_secret(instance: str) -> str:
 
 @app.post("/hooks/gitlab/{instance}", status_code=202)
 async def gitlab_hook(instance: str, request: Request, x_gitlab_token: str = Header("")) -> dict:
-    if instance not in state["instances"]:
-        raise HTTPException(404)
-    expected = webhook_secret(instance)
+    # The same refusal for an unknown workspace: without the secret, nobody learns which ones exist.
+    expected = webhook_secret(instance) if instance in state["instances"] else ""
     # An empty secret file must not accept requests that send no token at all.
     if not expected or not hmac.compare_digest(x_gitlab_token.encode(), expected.encode()):
         raise HTTPException(401)
@@ -199,10 +198,11 @@ async def sync_projects() -> None:
 async def catch_up() -> None:
     """Every active project not already checked today, instance by instance on its own queue."""
     log.info("stuck_runs_failed", runs=await runs.fail_stuck(state["db"]))
+    today = datetime.now(TZ).date()
+    # Due before the day ends, not only at this hour: a project analysed yesterday afternoon would else wait for tomorrow's night.
     rows = await state["db"].fetch(
         "SELECT p.id, p.instance FROM projects p JOIN project_state s ON s.project_id = p.id"
-        " WHERE p.enabled AND s.next_due_at <= now() ORDER BY s.next_due_at")
-    today = datetime.now(TZ).date()
+        " WHERE p.enabled AND s.next_due_at < $1 ORDER BY s.next_due_at", datetime.combine(today + timedelta(days=1), time.min, tzinfo=TZ))
     for r in rows:
         await state["arq"].enqueue_job("analyse_project", r["id"], "nightly", _queue_name=queue(r["instance"]), _job_id=f"night:{r['id']}:{today}")
     log.info("catch_up_queued", projects=len(rows))

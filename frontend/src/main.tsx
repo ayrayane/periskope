@@ -4,12 +4,12 @@ import { lazy, StrictMode, Suspense, useEffect, useLayoutEffect, useRef, useStat
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, MemoryRouter, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { api, ApiError, meQuery } from "./api";
-import { Callback, RequireAuth, useUser, userManager } from "./auth";
+import { Callback, forgetSession, RequireAuth, useUser, userManager } from "./auth";
 import { Brand } from "./components/Brand";
 import { branding } from "./lib/branding";
 import QuickFind from "./components/QuickFind";
 import { Glossary } from "./components/Help";
-import { NotFound } from "./components/status";
+import { NotFound, PageGuard } from "./components/status";
 import Portfolio from "./pages/Portfolio";
 import { RequireRights } from "./rights";
 
@@ -106,7 +106,7 @@ function AccountMenu({ name }: { name: string }) {
           <span><strong>{name}</strong><span className="muted">{demo ? "Démo · données fictives" : "Connecté"}</span></span>
         </p>
         <button type="button" ref={out} className="account-out" disabled={demo} title={demo ? "Pas de session dans la démo" : undefined}
-          onClick={() => userManager().then((m) => m.signoutRedirect())}>
+          onClick={() => { forgetSession(); void userManager().then((m) => m.signoutRedirect()); }}>
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><path d="m16 17 5-5-5-5" /><path d="M21 12H9" />
           </svg>
@@ -196,6 +196,7 @@ function Shell() {
         <div role="status">{!!me.data?.pending?.length && !me.data.reads_all && (
           <p className="notice">Vos droits GitLab ne sont pas encore lus sur {me.data.pending.join(", ")} : des projets peuvent manquer. Cette page se mettra à jour toute seule.</p>
         )}</div>
+        <PageGuard path={pathname}>
         <Suspense fallback={<p className="page-status" role="status">Chargement…</p>}>
         <Routes>
           <Route path="/" element={<Portfolio />} />
@@ -213,6 +214,7 @@ function Shell() {
           <Route path="*" element={<NotFound />} />
         </Routes>
         </Suspense>
+        </PageGuard>
       </main>
     </>
   );

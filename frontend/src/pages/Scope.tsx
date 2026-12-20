@@ -7,6 +7,8 @@ import Select from "../components/Select";
 import { practice } from "../labels";
 
 type Where = { instance?: string; project?: string };
+// The levels as the API names them, and as the screens do.
+const LEVEL: Record<string, string> = { organisation: "tous les workspaces", instance: "workspace", projet: "projet" };
 const qs = (w: Where) => new URLSearchParams(Object.entries(w).filter(([, v]) => v) as [string, string][]).toString();
 
 export function ScopeEditor({ where, canEdit }: { where: Where; canEdit: boolean }) {
@@ -18,7 +20,7 @@ export function ScopeEditor({ where, canEdit }: { where: Where; canEdit: boolean
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [reason, setReason] = useState("");
   const titles = useMemo(() => Object.fromEntries((checks.data ?? []).map((c) => [c.id, c.title])), [checks.data]);
-  const here = where.project ? "projet" : where.instance ? "workspace" : "tenant";
+  const here = where.project ? "projet" : where.instance ? "instance" : "organisation";
 
   const save = useMutation({
     mutationFn: (body: { decision: "retained" | "excluded"; ids: string[] }) =>
@@ -66,7 +68,7 @@ export function ScopeEditor({ where, canEdit }: { where: Where; canEdit: boolean
           <label>Motif <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Pourquoi écarter" required aria-describedby="bulk-reason-help" /></label>
           <button type="button" className="primary" disabled={reason.trim().length < 3 || save.isPending || !acting.length} onClick={() => {
             // A bulk exclusion leaves every project's score at once and is undone line by line: asked once more.
-            if (window.confirm(`Écarter ${acting.length} élément${acting.length > 1 ? "s" : ""} au niveau ${here} ? ${acting.length > 1 ? "Ils sortent" : "Il sort"} du score de tous les projets concernés.`)) save.mutate({ decision: "excluded", ids: acting });
+            if (window.confirm(`Écarter ${acting.length} élément${acting.length > 1 ? "s" : ""} ${where.project ? "pour ce projet" : where.instance ? "pour tout le workspace" : "pour tous les workspaces"} ? ${acting.length > 1 ? "Ils sortent" : "Il sort"} ${where.project ? "de son score" : "du score de tous les projets concernés"}.`)) save.mutate({ decision: "excluded", ids: acting });
           }}>Écarter</button>
           <button type="button" className="secondary" disabled={save.isPending || !acting.length} onClick={() => save.mutate({ decision: "retained", ids: acting })}>Retenir</button>
           {reason.trim().length < 3 && <span id="bulk-reason-help" className="muted small">Écarter demande un motif (3 caractères au moins), lu par les équipes.</span>}
@@ -99,7 +101,7 @@ export function ScopeEditor({ where, canEdit }: { where: Where; canEdit: boolean
               <td>{r.reason ?? <span className="muted">—</span>}</td>
               <td className="small">
                 {r.level === "défaut" ? null : <>
-                  {r.inherited ? `héritée (${r.level})` : r.level}{r.author && <span className="muted"> · {r.author}{r.updated_at && `, ${when(r.updated_at)}`}</span>}
+                  {r.inherited ? `héritée (${LEVEL[r.level] ?? r.level})` : LEVEL[r.level] ?? r.level}{r.author && <span className="muted"> · {r.author}{r.updated_at && `, ${when(r.updated_at)}`}</span>}
                 </>}
                 {canEdit && !r.inherited && r.level === here && <> <button type="button" className="link" aria-label={`Retirer la décision sur ${r.target_id}`} disabled={withdraw.isPending} onClick={() => { if (window.confirm(`Retirer la décision sur ${r.target_id} ? Le réglage hérité s'appliquera de nouveau.`)) withdraw.mutate(r); }}>retirer</button></>}
               </td>

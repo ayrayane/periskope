@@ -10,6 +10,7 @@ import { Help } from "../components/Help";
 import { ENVS, EnvFilter, ExportBar, HeatmapCard, OverviewCards, scopeQuery, TrendCard } from "../components/Pilot";
 import { Freshness, NotFound, PracticeCell, QueryError, Score, Skeleton, when } from "../components/status";
 import Radar from "../components/Radar";
+import { useUrlSearch } from "../components/TableTools";
 import { dimension, practice } from "../labels";
 import { FAMILIES, FamilyIcon, familySlot } from "../components/Dsomm";
 import { span } from "../components/Vulns";
@@ -55,7 +56,6 @@ export default function Portfolio() {
   const scroller = useRef<HTMLDivElement>(null);
   // Rows wrap on a phone: each one is measured instead of assumed 56 px high.
   const virtual = useVirtualizer({ count: rows.length, getScrollElement: () => scroller.current, estimateSize: () => 64, overscan: 10 });
-  const [search, setSearch] = useState(params.get("q") ?? "");
   const items = virtual.getVirtualItems();
   const lastIndex = items.at(-1)?.index ?? 0;
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = projects;
@@ -63,17 +63,13 @@ export default function Portfolio() {
     if (lastIndex >= rows.length - 5 && hasNextPage && !isFetchingNextPage) fetchNextPage();
   }, [lastIndex, rows.length, hasNextPage, isFetchingNextPage, fetchNextPage]);
 
-  // The search goes to the URL (and the API) 300 ms after the last keystroke, not on each one.
-  useEffect(() => {
-    const id = setTimeout(() => { if ((params.get("q") ?? "") !== search) set("q", search || null); }, 300);
-    return () => clearTimeout(id);
-  }, [search]);
   const set = (key: string, value: string | null) => {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
     else next.delete(key);
     setParams(next, { replace: key === "q" });
   };
+  const [search, setSearch] = useUrlSearch(params.get("q") ?? "", (q) => set("q", q));
   // Names read A to Z first, scores and dates highest first; a second click on the same column reverses it.
   const usual = (key: Sort) => (key === "name" ? "asc" : "desc");
   const dir = params.get("dir") === "asc" || params.get("dir") === "desc" ? params.get("dir") : usual(sort);
@@ -97,7 +93,7 @@ export default function Portfolio() {
   const scopeQs = scopeQuery(instance, namespace, env);
   const summary = useQuery({ queryKey: ["projects-summary", scopeQs], queryFn: () => api<Summary>(`/projects/summary?${scopeQs}`), staleTime: 30_000, placeholderData: keepPreviousData });
   const dt = useQuery({ queryKey: ["dt-work", scopeQs], queryFn: () => api<DtWork>(`/dt/work?${scopeQs}`), staleTime: 60_000 }).data;
-  const { instances } = useScopeData();
+  const { instances, groups, groupsRead } = useScopeData();
   const inst = instances.find((i) => i.slug === instance);
   const title = namespace ? namespace.split("/").at(-1)! : inst?.name ?? (instance && instances.length ? instance : instance ? "" : "Tableau de bord");
   const gitlabUrl = inst && `${inst.url.replace(/\/$/, "")}/${namespace ?? ""}`;
@@ -108,7 +104,9 @@ export default function Portfolio() {
   const tabUrl = (key: Tab, filter?: Record<string, string>) => {
     const next = new URLSearchParams(params);
     if (key === TABS[0][0]) next.delete("onglet"); else next.set("onglet", key);
+    // From a figure: only what it counts, not what was typed in the list before.
     if (filter) {
+      next.delete("q");
       for (const [k] of FILTERS) next.delete(k);
       for (const [k, v] of Object.entries(filter)) next.set(k, v);
     }
@@ -130,8 +128,8 @@ export default function Portfolio() {
   const overdue = Object.values(s?.vulns?.overdue ?? {}).reduce((a, b) => a + b, 0);
   // The work a lead has to hand out, most urgent first; a line appears only when there is something behind it.
   const work = (!s ? [] : [
-    [overdue, "Vulnérabilités hors délai", "Ouvertes depuis plus longtemps que le délai de leur réponse SSVC", `/vulnerabilites?vue=projets&${scopeQs}`],
-    [s.vulns?.by_response.immediate ?? 0, "Vulnérabilités à traiter en Immédiat", `Exploitées ou très probablement exploitées, en prod : à corriger en ${s.vulns?.sla_hours.immediate ? span(s.vulns.sla_hours.immediate) : "7 j"}`, `/vulnerabilites?${scopeQs}`],
+    [overdue, "Vulnérabilités hors délai", "Ouvertes depuis plus longtemps que le délai de leur réponse SSVC", `/vulnerabilites?retard=1&${scopeQs}`],
+    [s.vulns?.by_response.immediate ?? 0, "Vulnérabilités à traiter en Immédiat", `Exploitées ou très probablement exploitées, en prod : à corriger en ${s.vulns?.sla_hours.immediate ? span(s.vulns.sla_hours.immediate) : "7 j"}`, `/vulnerabilites?reponse=immediate&${scopeQs}`],
     [dt?.no_sbom?.length ?? 0, "Déployées sans SBOM", "Briques qui tournent sans SBOM dans Dependency-Track : leur zéro CVE ne prouve rien", `/vulnerabilites?vue=versions&${scopeQs}`],
     [dt?.by_tag?.length ?? 0, "Déployées par tag", "Briques déployées par tag et non par digest : l'image peut changer sans que le SBOM suive", `/vulnerabilites?vue=versions&${scopeQs}`],
     [dt?.expired_exceptions ?? 0, "Exceptions expirées", "Risques acceptés dont l'échéance est passée : à revoir avec le référent et le RSSI", `/vulnerabilites?vue=exceptions&${scopeQs}`],
@@ -160,7 +158,7 @@ export default function Portfolio() {
     <>
       <div className="kpis" aria-label="Chiffres clés" role="group">
         <div className="kpi kpi-score">
-          <Score score={s?.score ?? null} coverage={s?.coverage ?? null} size="lg" />
+          {s ? <Score score={s.score} coverage={s.coverage} size="lg" /> : <span className="score score-lg muted">—</span>}
           <span className="kpi-label">Score moyen <Help term="score" label="le score" /><br />{s ? `${s.measured} mesuré${s.measured > 1 ? "s" : ""} sur ${s.total}` : "– mesurés sur –"}</span>
         </div>
         {/* Green only when no evaluated project misses its foundation: a green 0 would read as good news. The count to complete is the filter's. */}
@@ -205,7 +203,7 @@ export default function Portfolio() {
     </>
   );
 
-  const analyse = nothing || (s && (
+  const analyse = nothing || (!s ? summary.isLoading && <Skeleton lines={8} label="Chargement de l'analyse…" /> : (
     <div className="dash analyse">
       <Levers gaps={s.gaps} />
       <Gaps gaps={s.gaps} />
@@ -226,9 +224,10 @@ export default function Portfolio() {
     </div>
   ));
 
+  const filtered = !!params.get("q") || FILTERS.some(([k]) => params.has(k));
   const inventaire = (
     <section className="my-projects" aria-labelledby="my-projects-title">
-      <h2 id="my-projects-title">{s && s.envs.total <= 15 ? "Mes projets" : "Tous les projets du périmètre"} <span className="muted small">{s ? s.total : ""}</span></h2>
+      <h2 id="my-projects-title">{filtered ? "Projets filtrés" : s && s.envs.total <= 15 ? "Mes projets" : "Tous les projets du périmètre"} <span className="muted small">{!s ? "" : filtered ? (projects.isSuccess ? `${rows.length}${projects.hasNextPage ? " et plus" : ""} sur ${s.total}` : "") : s.total}</span></h2>
       {env === "none" && <p className="muted small">Ces projets ne portent aucun des topics <span className="mono">prod</span>, <span className="mono">test</span> ou <span className="mono">dev</span>. Ajoutez-en un dans GitLab (Paramètres › Général › Topics) : le projet est classé à la synchronisation suivante.</p>}
       <form className="filters" role="search" onSubmit={(e) => e.preventDefault()}>
         <label className="search">
@@ -245,13 +244,14 @@ export default function Portfolio() {
 
       {projects.isError && <QueryError q={projects} />}
       {projects.isLoading && <Skeleton lines={6} label="Chargement des projets…" />}
-      {projects.isSuccess && rows.length === 0 && (search || FILTERS.some(([k]) => params.has(k))) ? (
+      {projects.isSuccess && rows.length === 0 && filtered ? (
         <p className="empty">Aucun projet ne correspond à ces filtres. <button type="button" className="link" onClick={() => {
           const next = new URLSearchParams(params);
           for (const [k] of FILTERS) next.delete(k);
           next.delete("q");
           setSearch("");
           setParams(next);
+          document.querySelector<HTMLInputElement>(".filters input[type=search]")?.focus();
         }}>Effacer les filtres</button></p>
       ) : projects.isSuccess && rows.length === 0 && (
         <p className="empty">{env && env !== "none"
@@ -299,6 +299,8 @@ export default function Portfolio() {
   );
 
   if (instance && instances.length && !inst) return <NotFound why={`Aucun workspace « ${instance} » dans votre périmètre.`} />;
+  if (namespace && groupsRead && !reading && !groups.some((g) => g.instance === instance && `${g.path}/`.startsWith(`${namespace}/`)))
+    return <NotFound why={`Aucun groupe « ${namespace} » dans votre périmètre.`} />;
   return (
     <div className="with-nav">
     <GroupNav instance={instance} namespace={namespace} />
@@ -308,7 +310,7 @@ export default function Portfolio() {
           {instance && <ScopeCrumbs instance={namespace ? instance : undefined} namespace={namespace?.split("/").slice(0, -1).join("/") || undefined} instances={instances} />}
           <div className="title-row">
             <h1 id="portfolio-title" tabIndex={-1}>{title}</h1>
-            {!welcome && <button type="button" className="btn-soft" onClick={() => setWelcome(true)}>Par où commencer ?</button>}
+            {!welcome && <button type="button" className="btn-soft" onClick={() => { setWelcome(true); requestAnimationFrame(() => document.getElementById("welcome-title")?.focus()); }}>Par où commencer ?</button>}
             {gitlabUrl && !DEMO && <a className="gitlab-link" href={gitlabUrl} target="_blank" rel="noreferrer">Ouvrir dans GitLab ↗<span className="sr-only"> (nouvel onglet)</span></a>}
           </div>
           <p className="hero-sub">{instance
@@ -393,12 +395,12 @@ export function Gaps({ gaps: all }: { gaps: Summary["gaps"] }) {
                   <span className="gap-body">
                     <span className="gap-name" title={g.activity}>{practice(g.activity)}</span>
                     <span className="gap-meta"><span className="gap-level" title={`Niveau DSOMM ${g.level}`}>N{g.level}</span>{dimension(g.dimension)}</span>
-                    <span className="gap-bar" role="img" aria-label={`Manque dans ${pct} % des projets mesurés`}><span style={{ width: `${pct}%` }} /></span>
-                    <span className="muted small">Manque dans {pct} % des projets</span>
+                    <span className="gap-bar" role="img" aria-label={`À compléter dans ${pct} % des projets mesurés`}><span style={{ width: `${pct}%` }} /></span>
+                    {g.partial > 0 && <span className="muted small">dont partielle dans {g.partial}</span>}
                   </span>
                   <span className="gap-pct">
                     <span>{g.missing}<small> / {g.measured}</small></span>
-                    <span className="gap-cap">projet{g.measured > 1 ? "s" : ""} sans</span>
+                    <span className="gap-cap">à compléter</span>
                   </span>
                 </li>
               );

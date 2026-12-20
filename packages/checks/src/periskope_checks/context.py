@@ -28,6 +28,7 @@ MAX_TREE_SECONDS = 120
 FIXED_FILES = (".gitignore", ".pre-commit-config.yaml", ".editorconfig", "lefthook.yml", ".husky/pre-commit",
                "CODEOWNERS", ".gitlab/CODEOWNERS", "docs/CODEOWNERS", "SECURITY.md", ".gitlab/SECURITY.md", "docs/SECURITY.md")
 SONAR_METRICS = "ncloc,vulnerabilities,security_hotspots,security_hotspots_reviewed,duplicated_lines_density"
+DOCKERFILE = r"(^|/)(Docker|Container)file[^/]*$"
 # The files repository checks read: security docs, Dockerfiles, CODEOWNERS, pre-commit config.
 READ_FILES = (r"(^|/)(SECURITY|PATCH[_-]?POLICY|security[_-]policy)(\.md|\.rst|\.txt)?$|(^|/)(Docker|Container)file[^/]*$|^(\.gitlab/|docs/)?CODEOWNERS$|^\.pre-commit-config\.yaml$"
               # Where dependencies come from: lock files and the package managers' registry settings.
@@ -274,6 +275,10 @@ class Context:
             return None
         jobs = [p.get("jobs") or {} for alias in ("any", "branch", "tags") for p in nodes(project, alias) or []]
         return ({j["name"] for js in jobs for j in js.get("nodes") or [] if ran(j)}, any((js.get("pageInfo") or {}).get("hasNextPage") for js in jobs))
+
+    def dt_silent(self) -> bool:
+        """Dependency-Track is configured for the workspace but nothing of it was read: what it would prove is unknown, not missing."""
+        return bool(self.tracking and self.tracking.get("dt_configured") and not self.tracking.get("dt"))
 
     def dt_sboms(self) -> list[str]:
         """Versions of the project running in a Dependency-Track tree with their SBOM: Dependency-Track analyses their components."""

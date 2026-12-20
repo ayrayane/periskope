@@ -122,7 +122,7 @@ export function Help({ term, label }: { term: Term; label?: string }) {
         setAt({ top: r.bottom + 8, left: Math.max(8, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 8)) });
         setOpen(!open);
       }}>
-        <span aria-hidden="true">?</span><span className="sr-only">Qu'est-ce que {label ?? term} ?</span>
+        <span aria-hidden="true">?</span><span className="sr-only">Aide : {label ?? term}</span>
       </button>
       {open && <span id={id} role="note" className="help-pop" style={at}>{GLOSSARY[term]}</span>}
     </span>

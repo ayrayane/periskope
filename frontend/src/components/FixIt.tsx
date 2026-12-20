@@ -51,6 +51,7 @@ export default function FixIt({ url, instance, check, kind }: { url: string; ins
           {preview.isPending ? "Préparation…" : kind === "mr" ? "Proposer une merge request" : "Corriger dans GitLab"}
         </button>
       )}
+      {!p && <p className="muted small">Le changement vous est d'abord montré : rien n'est modifié avant votre accord. GitLab peut vous demander de vous connecter.</p>}
       {p && (
         <div className="fixit-preview" tabIndex={-1}>
           <p><strong>{p.summary}</strong></p>

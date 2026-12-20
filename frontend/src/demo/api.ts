@@ -473,7 +473,8 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
     const dims = [...new Set(ACTIVITIES.map((a) => a.dimension))].sort();
     const gaps = ACTIVITIES.filter((a) => a.level <= TARGET).map((a) => {
       const measured = sc.filter((x) => ["implemented", "partial", "not_implemented"].includes(x.statuses![a.name].status));
-      return { activity: a.name, level: a.level, dimension: a.dimension, missing: measured.filter((x) => x.statuses![a.name].status !== "implemented").length, measured: measured.length };
+      return { activity: a.name, level: a.level, dimension: a.dimension, missing: measured.filter((x) => x.statuses![a.name].status !== "implemented").length,
+        partial: measured.filter((x) => x.statuses![a.name].status === "partial").length, measured: measured.length };
     }).filter((g) => g.missing).sort((a, b) => b.missing - a.missing || a.level - b.level);
     return {
       envs: { prod: count("prod"), test: count("test"), dev: count("dev"), none: all.filter((x) => !x.topics.length).length, total: all.length },
@@ -514,6 +515,7 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
     }
     const rank = (s: string) => SEV.indexOf(s as (typeof SEV)[number]);
     for (const g of groups.values()) Object.assign(g, CERT.flags(g.key, measured.filter((x) => x.findings!.some((f) => f.key === g.key))));
+    for (const [k, g] of groups) if ((q.get("late") && !g.overdue) || (q.get("kev") && !(g as { kev?: boolean }).kev) || (q.get("response") && g.response !== q.get("response"))) groups.delete(k);
     if (q.get("contested")) for (const [k, g] of groups) if (!(g as { contested?: boolean }).contested) groups.delete(k);
     return { measured: measured.length, sla_hours: SLA, items: [...groups.values()].filter((g) => !q.get("severity") || g.severity === q.get("severity")).sort((a, b) => RESP.indexOf(a.response) - RESP.indexOf(b.response) || rank(a.severity) - rank(b.severity) || b.projects - a.projects || a.key.localeCompare(b.key)) };
   }
@@ -535,6 +537,7 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
     const sc = inScope(q).filter((x) => x.score != null), now = avg(sc.map((x) => x.score!)) ?? 0;
     return {
       months: Array.from({ length: 11 }, (_, k) => ({ month: `2026-${String(k + 1).padStart(2, "0")}-01`, score: Math.max(3, now - (10 - k) * 2.1 + Math.sin(k * 1.7) * 2.5), projects: sc.length })),
+      change: sc.length ? { since: "2026-10-01", delta: 2.1, projects: sc.length } : null,
       declining: sc.filter((x) => before(x) != null && x.score! < before(x)! - Number(q.get("drop") ?? 5)).sort((a, b) => a.score! - before(a)! - (b.score! - before(b)!)).slice(0, 10)
         .map((x) => ({ instance: x.instance, path: x.path, score: x.score, before: before(x), since: iso(NOW - 30 * DAY), comparable: true })),
     };
@@ -594,7 +597,7 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
         const score = Math.max(0, Math.min(100, (last.score ?? 0) + (delta as number)));
         // The reference branch is the project's last analysis itself: same run, same date as the header and the history.
         const at = i === 0 ? last.finished_at : iso(NOW - i * DAY);
-        return { branch, last_id: i === 0 ? last.id : last.id + i, last_status: "succeeded", last_at: at, run_id: last.id, score, coverage: last.coverage, finished_at: at, commit_sha: last.commit_sha };
+        return { branch, comparable: i < 3, last_id: i === 0 ? last.id : last.id + i, last_status: "succeeded", last_at: at, run_id: last.id, score, coverage: last.coverage, finished_at: at, commit_sha: last.commit_sha };
       });
     }
     if (projMatch[3] === "/runs") return { items: [...proj.history].reverse(), next_cursor: null };
@@ -608,7 +611,7 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
     const all = [
       { at: iso(NOW - 2 * 3600_000), actor: "cellule.cyber", action: "decision.create", target: "CVE-2023-26136", before: null, after: { response: "scheduled", reason: "Dépendance de test uniquement" } },
       { at: iso(NOW - 26 * 3600_000), actor: "lead.plateforme", action: "run.launch", target: `${PROJECTS[0].instance}:${PROJECTS[0].path}`, before: null, after: { branch: "main" } },
-      { at: iso(NOW - 3 * DAY), actor: "admin", action: "scope.exclude", target: "sonar.false_positive", before: { decision: "retained" }, after: { decision: "excluded", reason: "SonarQube pas encore raccordé" } },
+      { at: iso(NOW - 3 * DAY), actor: "admin", action: "scope.exclude", target: "organisation/check:sonar.false_positive", before: { decision: "retained" }, after: { decision: "excluded", reason: "SonarQube pas encore raccordé" } },
       { at: iso(NOW - 5 * DAY), actor: "cellule.cyber", action: "profile.create", target: "Exposé internet, données personnelles", before: null, after: { exposure: "internet" } },
       { at: iso(NOW - 9 * DAY), actor: "admin", action: "settings.update", target: "exception_days", before: { value: 60 }, after: { value: 90 } },
     ];

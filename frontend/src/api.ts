@@ -7,6 +7,9 @@ export class ApiError extends Error {
   }
 }
 
+// Has the API accepted this session's token once? A refusal later is a session that ended, not a sign-in set up wrong.
+let accepted = false;
+
 export const DEMO = import.meta.env.VITE_DEMO === "1";
 
 /** A link from an answer (GitLab's web_url, a fix's docs): http(s) only, never a javascript: URL. */
@@ -30,10 +33,11 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     // Refused token: the sign-in page takes over with the API's reason, never an automatic redirect that could loop on Keycloak.
     if (res.status === 401) {
       await (await userManager()).removeUser();
-      window.dispatchEvent(new CustomEvent(SIGNED_OUT, { detail: body?.detail }));
+      window.dispatchEvent(new CustomEvent(SIGNED_OUT, { detail: { why: body?.detail, accepted } }));
     }
-    throw new ApiError(res.status, body?.detail ?? (res.status >= 500 ? `Periskope n'a pas pu répondre (erreur ${res.status}).` : `Erreur ${res.status}`), body);
+    throw new ApiError(res.status, body?.detail ?? (res.status >= 500 ? `Periskope n'a pas pu répondre (erreur ${res.status}).` : res.status === 403 ? "Action refusée : vos droits ne la permettent pas." : `Erreur ${res.status}`), body);
   }
+  accepted = true;
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
@@ -41,7 +45,9 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 export async function download(path: string): Promise<void> {
   if (DEMO) throw new ApiError(403, "Les exports sont désactivés dans la démo.");
   const user = await (await userManager()).getUser();
-  const res = await fetch(`/api/v1${path}`, { headers: user ? { Authorization: `Bearer ${user.access_token}` } : {} });
+  const res = await fetch(`/api/v1${path}`, { headers: user ? { Authorization: `Bearer ${user.access_token}` } : {} }).catch(() => {
+    throw new ApiError(0, "Serveur Periskope injoignable : vérifiez la connexion, puis réessayez.");
+  });
   if (!res.ok) throw new ApiError(res.status, `Erreur ${res.status}`);
   const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "periskope.csv";
   const url = URL.createObjectURL(await res.blob());
@@ -52,6 +58,8 @@ export async function download(path: string): Promise<void> {
 
 export interface Trend {
   months: { month: string; score: number; projects: number }[];
+  // The last month's move, on the projects measured both months only.
+  change: { since: string; delta: number; projects: number } | null;
   // comparable: both scores computed on the same check catalogue.
   declining: { instance: string; path: string; score: number; before: number; since: string; comparable: boolean }[];
 }
@@ -81,7 +89,7 @@ export interface VulnByProject { instance: string; path: string; score: number |
 /** Correction deadlines in hours by SSVC response (Différé has none). */
 export type Sla = Partial<Record<Response, number>>;
 /** One analysed branch of a project: its latest run and its latest successful score. */
-export interface BranchScore { branch: string; last_id: number; last_status: Run["status"]; last_at: string; run_id: number | null; score: number | null; coverage: number | null; finished_at: string | null; commit_sha: string | null }
+export interface BranchScore { comparable: boolean; branch: string; last_id: number; last_status: Run["status"]; last_at: string; run_id: number | null; score: number | null; coverage: number | null; finished_at: string | null; commit_sha: string | null }
 
 /** The practices behind a score, up to the target level: done, partial, missing (absent), not verified, and how many are expected. */
 export interface Practices { done: number; partial: number; missing: number; unknown: number; counted: number }
@@ -89,7 +97,7 @@ export interface Practices { done: number; partial: number; missing: number; unk
 export type VulnCoverage = "reporting" | "clean" | "blind" | "unmeasured";
 
 export interface Summary { total: number; analysed: number; measured: number; foundation_missing: number; score: number | null; coverage: number | null; below_target: number; failed: number; never: number; high: number; mid: number; low: number; dimensions: Record<string, number>;
-  gaps: { activity: string; level: number; dimension: string; missing: number; measured: number }[];
+  gaps: { activity: string; level: number; dimension: string; missing: number; partial: number; measured: number }[];
   lowest: { instance: string; path: string; score: number; coverage: number; last_success_at: string | null }[];
   // Projects with every level-1 practice in place; compared with their score 30 days ago (compared: those with such a history); never analysed or last analysis failed.
   foundation_ok: number; improving: number; declining: number; compared: number; unmeasured: number;
@@ -317,7 +325,8 @@ export interface CveProject {
 }
 export interface CveContext {
   key: string;
-  facts: { kev: boolean; kev_added: string | null; ransomware: boolean | null; certfr: string | null; certfr_title: string | null; certfr_published: string | null;
+  // kev_read, certfr_read: is that feed configured at all? Without it, « no alert » means nothing.
+  facts: { kev: boolean; kev_read?: boolean; certfr_read?: boolean; kev_added: string | null; ransomware: boolean | null; certfr: string | null; certfr_title: string | null; certfr_published: string | null;
     epss: number | null; percentile: number | null; epss_peak: number | null; above_since: string | null; threshold: number };
   sources: { source: string; vector: string; score: number }[];
   contested: boolean; projects: CveProject[]; decisions: Decision[]; can_decide: boolean; can_propose: string[]; sla_hours: Sla;

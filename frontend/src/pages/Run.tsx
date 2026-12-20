@@ -26,6 +26,7 @@ export default function Run() {
   });
   const checks = useQuery({ queryKey: ["checks"], queryFn: () => api<Check[]>("/checks"), staleTime: Infinity });
   const { instances } = useScopeData();
+  if (!/^\d+$/.test(id!)) return <NotFound why={`« ${id} » n'est pas un numéro d'analyse.`} />;
   if (run.isError) return (run.error as ApiError).status === 404 ? <NotFound why="Cette analyse n'existe pas ou n'est pas dans votre périmètre." /> : <QueryError q={run} />;
   if (!run.data) return <Skeleton lines={6} label="Chargement de l'analyse…" />;
   const r = run.data;
@@ -57,9 +58,11 @@ export default function Run() {
       {r.status === "failed" && <p className="error" role="alert">Analyse impossible : {r.error}</p>}
       {(r.status === "queued" || r.status === "running") && <p className="empty">Analyse {r.status === "queued" ? "en file d'attente" : "en cours"} : la page se met à jour toute seule.</p>}
       {/* Laid out once the comparison is in, so the evidence below does not jump down when it lands. */}
-      {done && !diff.isLoading && (
+      {checks.isError && <QueryError q={checks} />}
+      {done && !checks.data && checks.isLoading && <Skeleton lines={8} label="Chargement des preuves…" />}
+      {done && checks.data && !diff.isLoading && (
         <>
-          <DiffView diff={diff.data} error={diff.error as Error | null} id={r.id}
+          <DiffView checks={checks.data} diff={diff.data} error={diff.error as Error | null} id={r.id}
             title={reference ? "Changements depuis l'analyse précédente" : "Comparaison avec la branche de référence"} />
           <section className="group">
             <h2>Preuves</h2>
@@ -91,7 +94,7 @@ export default function Run() {
   );
 }
 
-function DiffView({ diff, error, id, title }: { diff?: Diff; error: Error | null; id: number; title: string }) {
+function DiffView({ diff, error, id, title, checks }: { diff?: Diff; error: Error | null; id: number; title: string; checks: Check[] }) {
   if (error) return <p className="muted">{error.message}</p>;
   if (!diff) return null;
   const d = diff;
@@ -100,7 +103,7 @@ function DiffView({ diff, error, id, title }: { diff?: Diff; error: Error | null
     list.length > 0 && (
       <div className="diff-group">
         <h3 className={tone}>{label} ({list.length})</h3>
-        <ul>{list.map((x) => <li key={x.check} title={x.check}>{x.after_message}{x.before_message && x.before_message !== x.after_message && <span className="muted small"> (avant : {x.before_message})</span>}</li>)}</ul>
+        <ul>{list.map((x) => <li key={x.check} title={x.check}><strong>{checks.find((c) => c.id === x.check)?.title ?? x.check}</strong>{x.after_message && ` : ${x.after_message}`}{x.before_message && x.before_message !== x.after_message && <span className="muted small"> (avant : {x.before_message})</span>}</li>)}</ul>
       </div>
     );
   return (

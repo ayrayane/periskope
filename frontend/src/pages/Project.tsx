@@ -1,6 +1,6 @@
 // Project page: score and coverage first, the launch button for maintainers, then activities, checks, to-do and history.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Activity, ActivityStatus, api, ApiError, Branch, BranchScore, DEMO, Check, CheckResult, Diff, DtQuickWin, Project as P, projectUrl, RoadmapItem, Run, Sla, Summary, VulnItem } from "../api";
 import BranchPicker from "../components/BranchPicker";
@@ -48,6 +48,8 @@ export default function Project() {
   const [branchInvalid, setBranchInvalid] = useState(false);
   // The page stays mounted from one project to the next: a branch picked on the previous one is not this one's.
   useEffect(() => { setBranch(null); setBranchInvalid(false); }, [url]);
+
+  const landed = useMemo(() => params.get("vue"), [url]);
 
   const project = useQuery({ queryKey: ["project", url], queryFn: () => api<P>(url) });
   const scope = useScopeData();
@@ -101,6 +103,8 @@ export default function Project() {
   const tabs = TABS.filter(([key]) => (key !== "cadrage" || p.can_launch) && (p.last_run || !["activites", "preuves", "a-faire"].includes(key)) && (key !== "vulnerabilites" || p.last_run || p.vulns || p.dt));
   const asked = params.get("vue") as Tab | null;
   const tab: Tab = tabs.some(([k]) => k === asked) ? asked! : tabs[0][0];
+  // From a figure or a link above the tabs: the list it opens is brought on screen, not changed out of sight.
+  const openTab = (key: Tab) => { selectTab(key); requestAnimationFrame(() => { const t = document.getElementById(`tab-${key}`); t?.focus({ preventScroll: true }); t?.scrollIntoView({ block: "start" }); }); };
   const selectTab = (key: Tab) => setParams((prev) => { const n = new URLSearchParams(prev); n.set("vue", key); return n; });
   const results = p.last_run?.results ?? {};
   const running = !!activeStatus && ACTIVE.includes(activeStatus);
@@ -119,13 +123,13 @@ export default function Project() {
           </div>
           <p className="muted">
             <span className="mono">{p.path}</span>{gitlab && <> sur {gitlab.name}</>} · branche de référence <code>{p.default_branch}</code> · niveau cible {p.target_level}
-            {p.last_run && <> · analysé <time dateTime={p.last_run.finished_at ?? undefined} title={when(p.last_run.finished_at)}>{p.last_run.finished_at ? ago(p.last_run.finished_at) : "—"}</time> sur <code>{p.last_run.commit_sha.slice(0, 8)}</code></>}
+            {p.last_run && <> · analysé <time dateTime={p.last_run.finished_at ?? undefined} title={when(p.last_run.finished_at)}>{p.last_run.finished_at ? ago(p.last_run.finished_at) : "—"}</time> sur {gitlab && !DEMO ? <a href={`${gitlab.url.replace(/\/$/, "")}/${p.path}/-/commit/${p.last_run.commit_sha}`} target="_blank" rel="noreferrer"><code>{p.last_run.commit_sha.slice(0, 8)}</code><span className="sr-only"> (commit dans GitLab, nouvel onglet)</span></a> : <code>{p.last_run.commit_sha.slice(0, 8)}</code>}</>}
           </p>
           {p.last_run && <Since run={p.last_run.id} />}
         </div>
         <div className="head-score">
           <Score score={p.score} coverage={p.coverage} size="lg" />
-          {counts ? <PracticeCounts p={counts} onMissing={() => selectTab("a-faire")} />
+          {counts ? <PracticeCounts p={counts} onMissing={() => openTab("a-faire")} />
             : p.last_run && activities.isLoading && <Skeleton lines={3} label="Chargement des pratiques…" />}
           {p.score != null && <span className="muted small">Comment lire ces chiffres <Help term="chiffres" label="le score et la couverture" /></span>}
         </div>
@@ -149,7 +153,8 @@ export default function Project() {
       {p.last_error && <p className="notice">Dernière analyse impossible : {p.last_error}. Le score affiché reste celui de la dernière analyse réussie.</p>}
 
       {!p.last_run && <p className="empty">Pas encore analysé : il le sera à la prochaine revue nocturne{p.can_launch ? ", ou dès maintenant avec « Lancer une analyse »" : ". Un mainteneur du projet peut aussi la lancer d'ici"}.</p>}
-      {p.last_run && <NextSteps project={p} url={url} activities={activities.data?.items ?? []} checks={checks.data ?? []} onAll={() => selectTab("a-faire")} />}
+      {/* A link to one view (?vue=) shows it first; these steps open the « À faire » tab anyway. */}
+      {p.last_run && !landed && <NextSteps project={p} url={url} activities={activities.data?.items ?? []} checks={checks.data ?? []} onAll={() => openTab("a-faire")} />}
 
       <div role="tablist" aria-label="Vues du projet" className="tabs">
         {tabs.map(([key, label], i) => (
@@ -175,12 +180,16 @@ export default function Project() {
           <>
           <p className="panel-intro">Les pratiques DevSecOps attendues <Help term="activite" label="une pratique" /> et leur état <Help term="statuts" label="les statuts" />, rangées par dimension.</p>
           {/* Mounted once the catalogue is in: its filter opens on what is left to do, which it cannot tell from an empty list. */}
-          {activities.data && <Activities project={p} checks={checks.data ?? []} results={results} activities={activities.data.items} />}
+          {activities.isError && <QueryError q={activities} />}
+          {activities.isLoading && <Skeleton lines={8} label="Chargement des pratiques…" />}
+          {activities.data && <Activities project={p} url={url} checks={checks.data ?? []} results={results} activities={activities.data.items} />}
           </>
         ) : tab === "preuves" ? (
           <>
           <p className="panel-intro">Chaque contrôle automatique <Help term="preuve" label="une preuve" />, ce qu'il a constaté et, s'il échoue, comment le corriger.
             Un résultat faux ou sans objet pour ce projet ? Un mainteneur l'écarte avec son motif dans l'onglet Cadrage : le motif et son auteur restent visibles.</p>
+          {checks.isError && <QueryError q={checks} />}
+          {checks.isLoading && <Skeleton lines={8} label="Chargement des preuves…" />}
           {checks.data && <Checks results={results} checks={checks.data} url={url} instance={p.instance} />}
           </>
         ) : tab === "vulnerabilites" ? (
@@ -191,7 +200,7 @@ export default function Project() {
             {p.vulns && total(p.vulns) > 0 && <ProjectVulns project={p} count={total(p.vulns)} />}
             {p.dt && <p className="muted small">Dépendances et images d'après Dependency-Track ; code, secrets et application d'après GitLab. <Link to={`/vulnerabilites?vue=projets&q=${encodeURIComponent(p.path)}`}>Voir ce projet dans la page Vulnérabilités</Link></p>}
             {!p.dt && results["gitlab.sbom_artifact"]?.status === "fail" && <p className="notice">Aucun SBOM CycloneDX publié par le pipeline : GitLab ne peut pas rapprocher les dépendances des CVE, un zéro ici ne prouve rien.</p>}
-            {p.vulns && gitlab && !DEMO && <a href={`${gitlab.url.replace(/\/$/, "")}/${p.path}/-/security/vulnerability_report`} target="_blank" rel="noreferrer">Voir le détail dans GitLab ↗<span className="sr-only"> (nouvel onglet)</span></a>}
+            {p.vulns && gitlab?.enterprise && !DEMO && <a href={`${gitlab.url.replace(/\/$/, "")}/${p.path}/-/security/vulnerability_report`} target="_blank" rel="noreferrer">Voir le détail dans GitLab ↗<span className="sr-only"> (nouvel onglet)</span></a>}
             {p.vulns && total(p.vulns) > 0 && <p className="small false-positive"><strong>Faux positif ou risque accepté ?</strong>{" "}
               {p.dt ? <>Déclarez-le dans le fichier VEX du dépôt <Help term="vex" label="VEX" /> (justification, ou exception avec échéance) : Dependency-Track le relit et la CVE sort des comptes.</>
                 : <>Dans le rapport de vulnérabilités de GitLab, ouvrez la vulnérabilité et passez-la à « Rejetée » avec sa raison (faux positif, risque accepté…) : elle sort des comptes à la synchronisation suivante.</>}</p>}
@@ -235,7 +244,10 @@ function Since({ run }: { run: number }) {
   );
 }
 
-function Activities({ project, checks, results, activities }: { project: P; checks: Check[]; results: Record<string, CheckResult>; activities: Activity[] }) {
+function Activities({ project, url, checks, results, activities }: { project: P; url: string; checks: Check[]; results: Record<string, CheckResult>; activities: Activity[] }) {
+  // Every evidence green and the practice still partial: the practice it rests on is missing, and the roadmap knows which.
+  const roadmap = useQuery({ queryKey: ["roadmap", url], queryFn: () => api<RoadmapItem[]>(`${url}/roadmap`), enabled: !!project.last_run });
+  const capped = new Map((roadmap.data ?? []).filter((i) => i.status === "partial").map((i) => [i.activity, i.blocked_by]));
   const byDimension = new Map<string, Activity[]>();
   for (const a of activities) byDimension.set(a.dimension, [...(byDimension.get(a.dimension) ?? []), a]);
   // A dimension's score goes with its coverage too: share of its counted activities actually measured.
@@ -318,6 +330,8 @@ function Activities({ project, checks, results, activities }: { project: P; chec
                             const ok = mine.filter((c) => results[c.id]?.status === "pass" && c.scope?.decision !== "excluded");
                             return ok.length > 0 && <li className="muted" title={ok.map((c) => c.title).join("\n")}><CheckMark status="pass" /><span>{ok.length === mine.length ? ok.map((c) => c.title).join(" · ") : `${ok.length} autre${ok.length > 1 ? "s" : ""} preuve${ok.length > 1 ? "s" : ""} en place`}</span></li>;
                           })()}
+                          {mine.length > 0 && mine.every((c) => results[c.id]?.status === "pass") && !!capped.get(a.name)?.length
+                            && <li><CheckMark status="unknown" /><span>Plafonnée tant que manque : {capped.get(a.name)!.map(practice).join(", ")}</span></li>}
                         </ul></td>
                       </tr>
                     );
@@ -459,6 +473,7 @@ function Todo({ url, targetLevel, checks }: { url: string; targetLevel: number; 
         <li key={a.activity}>
           <h2><span title={a.activity}>{practice(a.activity)}</span> <span className="muted small">niveau {a.level}{a.status === "partial" ? " · partielle" : ""}</span></h2>
           {a.blocked_by.length > 0 && <p className="muted small">Prérequis : {a.blocked_by.map(practice).join(", ")}</p>}
+          {a.steps.length === 0 && a.blocked_by.length > 0 && <p>Ses preuves sont validées : elle reste partielle tant que {a.blocked_by.length > 1 ? "ces prérequis ne sont pas en place" : "ce prérequis n'est pas en place"}.</p>}
           <ul>
             {a.steps.map((s) => <li key={s.check}>{s.action ?? s.message}<Tier fix={fixes[s.check]} />{s.action && <><br /><span className="muted small">Constat : {s.message}</span></>}<FixGuide fix={fixes[s.check]} about={s.action ?? s.message} /></li>)}
           </ul>
@@ -497,7 +512,8 @@ function Branches({ url, project, busy, onLaunch }: { url: string; project: P; b
             {shown.map((name) => {
               const g = live.find((b) => b.name === name), s = byName.get(name);
               const active = s && ACTIVE.includes(s.last_status);
-              const delta = s?.score != null && ref != null && name !== project.default_branch ? Math.round(s.score - ref) : null;
+              // No gap between two catalogues: part of it would be the catalogue's, not the branch's.
+              const delta = s?.score != null && ref != null && s.comparable && name !== project.default_branch ? Math.round(s.score - ref) : null;
               return (
                 <tr key={name}>
                   <td><code>{name}</code>{g?.default && <span className="badge tone-not_applicable branch-tag">référence</span>}
@@ -505,7 +521,7 @@ function Branches({ url, project, busy, onLaunch }: { url: string; project: P; b
                     {!g && gitlab.data && <span className="muted small"> · supprimée dans GitLab</span>}</td>
                   <td>{g ? when(g.committed_at) : "—"}</td>
                   <td>{s?.score != null ? <Link to={`/r/${s.run_id}`}><Score score={s.score} coverage={s.coverage} /><span className="sr-only"> : analyse de {name}</span></Link> : <span className="muted small">jamais analysée</span>}</td>
-                  <td>{delta == null ? "" : <span className={delta < 0 ? "t-fail" : delta > 0 ? "t-pass" : "muted"}>{delta > 0 ? "+" : ""}{delta}</span>}</td>
+                  <td>{delta == null ? (s?.score != null && !s.comparable && name !== project.default_branch ? <span className="muted small" title="Analysée avec un autre catalogue de preuves que la référence : relancez l'analyse pour comparer">non comparable</span> : "") : <span className={delta < 0 ? "t-fail" : delta > 0 ? "t-pass" : "muted"}>{delta > 0 ? "+" : ""}{delta}</span>}</td>
                   <td>{s ? <>{s.last_status === "succeeded" ? when(s.finished_at) : <span className={`badge ${active ? "tone-running" : "tone-fail"}`}>{RUN_LABEL[s.last_status]}</span>}</> : "—"}</td>
                   {project.can_launch && <td>{g && <button type="button" className="secondary" disabled={busy || active} onClick={() => onLaunch(name)}>{active ? "En cours…" : "Analyser"}</button>}</td>}
                 </tr>
@@ -533,7 +549,7 @@ function History({ url, defaultBranch }: { url: string; defaultBranch: string | 
             {runs.data.items.map((r) => (
               <tr key={r.id}>
                 <td><Link to={`/r/${r.id}`}>{when(r.created_at)}</Link></td>
-                <td>{r.trigger === "user" ? `à la demande (${r.requested_by})` : TRIGGER[r.trigger] ?? r.trigger}</td>
+                <td>{r.trigger === "user" ? `à la demande${r.requested_by ? ` (${r.requested_by})` : ""}` : TRIGGER[r.trigger] ?? r.trigger}</td>
                 <td><code>{r.branch}</code></td>
                 <td>{RUN_LABEL[r.status]}{r.error && <span className="muted small"> — {r.error}</span>}</td>
                 <td>{r.score != null ? `${Math.round(r.score)}/100 · couverture ${Math.round(r.coverage ?? 0)} %` : "—"}</td>

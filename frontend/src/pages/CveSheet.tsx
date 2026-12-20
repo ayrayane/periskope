@@ -5,9 +5,9 @@ import { Link, useParams } from "react-router-dom";
 import { Where } from "../components/GroupNav";
 import { api, ApiError, CveContext, CveSheet as Sheet, DtPlace, NvdRecord, safeHref } from "../api";
 import { DecisionForm, DecisionsCard, ProjectsCard, ThreatCard, useCveContext } from "../components/CertPanel";
-import { treeKind } from "../components/Dtrack";
-import { QueryError, Skeleton } from "../components/status";
-import { CveLink, Response, SevTag, Severity } from "../components/Vulns";
+import { DtNotice, treeKind } from "../components/Dtrack";
+import { NotFound, QueryError, Skeleton } from "../components/status";
+import { CveLink, Due, Response, SevTag, Severity } from "../components/Vulns";
 
 const SEVERITIES = ["critical", "high", "medium", "low", "info", "unknown"];
 const day = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString("fr-FR") : "—");
@@ -29,10 +29,14 @@ export default function CveSheet() {
   const outside = ctx.error instanceof ApiError && ctx.error.status === 404;
   // The most severe in our projects, as the response above: the header names the worst case.
   const worst = c?.projects.map((p) => p.env_severity).sort((a, b) => SEVERITIES.indexOf(a) - SEVERITIES.indexOf(b))[0];
+  // Known of nobody: no project, no source, no catalogue. A page of dashes would say the opposite.
+  if (q.isError && q.error instanceof ApiError && q.error.status === 404 && (outside || (c && !c.projects.length && !c.decisions.length && !c.sources.length && !c.facts.kev && !c.facts.certfr && c.facts.epss == null)))
+    return <NotFound why={`${key} n'est connue ni de vos projets, ni de Dependency-Track, ni des catalogues suivis. Vérifiez l'identifiant.`} />;
   return (
     <article className="cve-sheet">
       <nav className="crumbs" aria-label="Fil d'Ariane"><Link to={`/vulnerabilites?cve=${encodeURIComponent(key)}`}>Vulnérabilités</Link></nav>
       <Hero cveKey={key} sheet={q.data} c={c} holds={holds} worst={worst ?? first?.severity} open={open.length} />
+      <DtNotice />
       {q.data?.nvd && <NvdCard r={q.data.nvd} />}
       {c && (
         <div className="vulns-split cert-split">
@@ -41,9 +45,8 @@ export default function CveSheet() {
             <ProjectsCard c={c} />
             <DecisionsCard c={c} />
           </div>
-          {/* In no project, a decision is a rare preventive one: folded, so the sheet reads as what it is, a CVE that touches nothing here. */}
-          {(c.can_decide || c.can_propose.length > 0) && (c.projects.length > 0 ? <DecisionForm key={c.key} c={c} />
-            : <details className="card"><summary>Décider quand même (décision préventive)</summary><DecisionForm key={c.key} c={c} /></details>)}
+          {/* A decision is about a project: without one open, the API refuses it. */}
+          {(c.can_decide || c.can_propose.length > 0) && c.projects.length > 0 && <DecisionForm key={c.key} c={c} />}
         </div>
       )}
       {ctx.isError && <QueryError q={ctx} />}
@@ -53,9 +56,9 @@ export default function CveSheet() {
       {q.data && (
         <>
           <section className="card" aria-labelledby="places-title">
-            <h2 id="places-title">Versions touchées {open.length > 0 ? <span className="badge tone-fail">{open.length} ouverte{open.length > 1 ? "s" : ""} en service</span> : <span className="badge tone-pass">aucune ouverte en service</span>}</h2>
+            <h2 id="places-title">Versions touchées {open.length > 0 ? <span className="badge tone-fail">{open.length} ouverte{open.length > 1 ? "s" : ""} en service</span> : q.data.places.length > 0 && <span className="badge tone-pass">aucune ouverte en service</span>}</h2>
             <p className="card-sub">Chaque version de brique où Dependency-Track trouve la CVE, et la décision prise dans Dependency-Track (fichier VEX du dépôt).</p>
-            {q.data.places.length === 0 ? <p className="muted">Dependency-Track ne la trouve dans aucune version visible : elle vient de GitLab (voir l'historique).</p> : (
+            {q.data.places.length === 0 ? <p className="muted">Dependency-Track ne la trouve dans aucune version que vous voyez.</p> : (
               <table aria-labelledby="places-title" className="vuln-table">
                 <thead><tr><th scope="col">Version</th><th scope="col">Brique</th><th scope="col">Composant</th><th scope="col">Corriger</th><th scope="col">État</th><th scope="col">Décision dans Dependency-Track</th></tr></thead>
                 <tbody>
@@ -174,7 +177,6 @@ function Hero({ cveKey, sheet, c, holds, worst, open }: { cveKey: string; sheet?
   // The earliest deadline among the projects still open: the date the whole sheet works towards.
   const deadline = (c?.projects.map((p) => p.deadline_at) ?? sheet?.ledger.filter((l) => !l.closed_at).map((l) => l.deadline_at) ?? [])
     .filter((d): d is string => !!d).sort()[0];
-  const late = deadline && new Date(deadline) < new Date();
   const projects = c?.projects.length ?? new Set(sheet?.ledger.filter((l) => !l.closed_at).map((l) => `${l.instance}/${l.path}`)).size;
   const targets = [...new Set(sheet?.places.filter((p) => p.status === "open" && p.fix === "fixed").map((p) => `${p.component_name?.split(":").at(-1)} → ${p.fixed_in}`))];
   const noFix = sheet?.places.some((p) => p.status === "open" && p.fix === "no_fix");
@@ -190,11 +192,11 @@ function Hero({ cveKey, sheet, c, holds, worst, open }: { cveKey: string; sheet?
           <CveLink k={cveKey} /></p>
       </div>
       <dl className="cve-hero-facts">
-        {/* No place at all is not « none open »: Dependency-Track does not see this CVE, it came from GitLab. */}
-        <div><dt>En service</dt><dd className={!sheet?.places.length ? "muted" : open ? "t-fail" : "t-pass"}>{!sheet ? "—" : !sheet.places.length ? "non suivie par Dependency-Track"
+        {/* No place at all is not « none open »: Dependency-Track holds no version with this CVE, or was not read. */}
+        <div><dt>En service</dt><dd className={!sheet?.places.length ? "muted" : open ? "t-fail" : "t-pass"}>{!sheet ? "—" : !sheet.places.length ? "inconnue de Dependency-Track"
           : open ? `${open} version${open > 1 ? "s" : ""} ouverte${open > 1 ? "s" : ""}` : "aucune ouverte"}</dd></div>
         <div><dt>Projets touchés</dt><dd>{projects || "—"}</dd></div>
-        <div><dt>Échéance</dt><dd className={late ? "t-fail" : undefined}>{deadline ? `${late ? "dépassée, " : ""}${day(deadline)}` : c || sheet ? "aucune" : "—"}</dd></div>
+        <div><dt>Échéance</dt><dd>{deadline ? <Due at={Date.parse(deadline)} /> : c || sheet ? "aucune" : "—"}</dd></div>
         <div><dt>Corriger</dt><dd>{targets.length === 1 ? targets[0] : targets.length ? `${targets.length} mises à jour` : noFix ? "aucun correctif publié" : sheet?.places.length ? "version à vérifier" : "—"}
           {major && <> <span className="badge tone-warn" title="Change de version majeure : l'API peut changer, à tester avant de livrer">majeure</span></>}</dd></div>
       </dl>

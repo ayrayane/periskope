@@ -536,3 +536,24 @@ async def test_scans_and_settings_the_administrators_enforce(tmp_path):
     data["policies"] = None
     out = await run_all(context(data, tmp_path), ["gitlab.secret_detection", "gitlab.approvals_required", "gitlab.no_force_push"])
     assert {o.status for o in out.values()} == {CheckStatus.FAIL}
+
+
+async def test_a_silent_dependency_track_is_not_the_projects_failure(tmp_path):
+    data = good()
+    artifacts("JUNIT")(data)
+    data["tracking"] = {"dt": False, "dt_configured": True, "followed": False, "bricks": [], "ledger": []}
+
+    async def status():
+        ctx = context(data, tmp_path)
+        return {(await REGISTRY[c].fn(ctx)).status for c in ("dt.sca", "gitlab.sbom_artifact")}
+    assert await status() == {CheckStatus.UNKNOWN}
+    # No Dependency-Track at all for the workspace: publishing an SBOM is the project's to do.
+    data["tracking"]["dt_configured"] = False
+    assert await status() == {CheckStatus.FAIL}
+
+
+async def test_no_image_to_scan_without_a_dockerfile(tmp_path):
+    data = good()
+    ci({"test": {"script": ["pytest"]}})(data)
+    data["tree"] = [f for f in data["tree"] if f["path"] != "Dockerfile"]
+    assert (await REGISTRY["gitlab.image_secret_scan"].fn(context(data, tmp_path))).status == CheckStatus.NOT_APPLICABLE

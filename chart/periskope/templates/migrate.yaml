@@ -21,8 +21,18 @@ spec:
       restartPolicy: OnFailure
       {{- include "periskope.pod" . | nindent 6 }}
       containers:
+        # No Secret the release itself brings: on an upgrade this hook runs before the release's own objects (the Valkey password of
+        # 1.14.0 held back every upgrade from an older version). The workspace of the global Dependency-Track is for migration 0021,
+        # which drops the rows read so far when it does not know whose they are.
         - name: migrate
-          {{- include "periskope.container" . | nindent 10 }}
+          image: {{ include "periskope.image" . }}
+          {{- with .Values.image.pullPolicy }}
+          imagePullPolicy: {{ . }}
+          {{- end }}
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          env:
+            - { name: PERISKOPE_DATABASE_URL, valueFrom: { secretKeyRef: { name: periskope-db-app, key: uri } } }
+            - { name: PERISKOPE_DT_INSTANCE, value: {{ .Values.dependencyTrack.instance | default (first .Values.instances).slug | quote }} }
           args: [migrate]
           volumeMounts: [{ name: tmp, mountPath: /tmp }]
       volumes: [{ name: tmp, emptyDir: {} }]

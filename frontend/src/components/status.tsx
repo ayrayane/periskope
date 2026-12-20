@@ -1,18 +1,42 @@
 // Shared visual vocabulary: score with its coverage, and statuses that never show "unknown" as a failure.
 import { ApiError, type ActivityStatus, type CheckStatus, type Practices } from "../api";
-import { useEffect, type CSSProperties } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Component, useEffect, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
-/** A form with unsaved changes: the browser asks before the tab is closed or reloaded. */
+/** A form with unsaved changes: asked before the tab is closed or reloaded, and before a link of the page leaves it. */
 export function useUnsaved(dirty: boolean) {
   useEffect(() => {
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    // In the capture phase, before the router takes the click.
+    const leave = (e: MouseEvent) => {
+      const a = (e.target as Element | null)?.closest?.("a[href]");
+      if (!a || a.getAttribute("target") === "_blank" || e.ctrlKey || e.metaKey || e.shiftKey || window.confirm("Quitter sans enregistrer vos modifications ?")) return;
+      e.preventDefault(); e.stopPropagation();
+    };
     addEventListener("beforeunload", warn);
-    return () => removeEventListener("beforeunload", warn);
+    document.addEventListener("click", leave, true);
+    return () => { removeEventListener("beforeunload", warn); document.removeEventListener("click", leave, true); };
   }, [dirty]);
 }
 import { brandIcon } from "../lib/branding";
+
+/** A page that cannot show: most often a tab left open while a new version was installed, whose files are no longer there. */
+export class PageGuard extends Component<{ path: string; children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) { return { error }; }
+  componentDidUpdate(before: { path: string }) { if (this.state.error && before.path !== this.props.path) this.setState({ error: null }); }
+  render() {
+    const e = this.state.error;
+    if (!e) return this.props.children;
+    const stale = /dynamically imported module|module script|preload/i.test(e.message);
+    return <div className="empty" role="alert"><h1 tabIndex={-1}>Cette page n'a pas pu s'afficher</h1>
+      <p>{stale ? "Une nouvelle version de Periskope a sans doute été installée, ou la connexion est coupée. Rechargez la page." : "Rechargez la page. Si cela recommence, transmettez le détail à l'administrateur de Periskope."}</p>
+      {!stale && <p className="muted small mono">{e.message}</p>}
+      <button type="button" className="primary" onClick={() => location.reload()}>Recharger la page</button></div>;
+  }
+}
 
 type IconName = "check" | "cross" | "question" | "dash" | "half";
 
@@ -154,8 +178,11 @@ export const when = (iso: string | null) =>
 const RELATIVE = new Intl.RelativeTimeFormat("fr", { numeric: "auto" });
 /** « il y a 3 jours », « hier », « il y a 5 heures »: freshness read at a glance, the exact date in the title. */
 export const ago = (iso: string) => {
-  const hours = (Date.parse(iso) - Date.now()) / 3_600_000;
-  return Math.abs(hours) < 24 ? RELATIVE.format(Math.round(hours), "hour") : RELATIVE.format(Math.round(hours / 24), "day");
+  const at = new Date(iso), hours = (at.getTime() - Date.now()) / 3_600_000;
+  if (Math.abs(hours) < 1) return "il y a moins d'une heure";
+  // Days by the calendar: yesterday at 01:00 is « hier », thirty-nine hours later too.
+  const midnight = (d: Date) => new Date(d).setHours(0, 0, 0, 0);
+  return Math.abs(hours) < 24 ? RELATIVE.format(Math.round(hours), "hour") : RELATIVE.format(Math.round((midnight(at) - midnight(new Date())) / 86_400_000), "day");
 };
 
 /** The state of a measured project: up to date, or how old its last success is once a nightly run has been missed. */
@@ -173,6 +200,9 @@ export function NotFound({ why = "Cette adresse ne mène à aucune page." }: { w
 /** A read that failed: what happened and, when trying again can help (server or network, not a refusal), the button to do so. */
 export function QueryError({ q }: { q: { error: unknown; refetch: () => unknown; isFetching: boolean } }) {
   const e = q.error as Error;
+  const client = useQueryClient();
   const retry = !(e instanceof ApiError) || e.status === 0 || e.status >= 500;
-  return <p className="error" role="alert">{e.message}{retry && <> <button type="button" className="link" disabled={q.isFetching} onClick={() => void q.refetch()}>{q.isFetching ? "Nouvel essai…" : "Réessayer"}</button></>}</p>;
+  // An outage rarely hits one block alone: one click asks again for everything the page is missing.
+  const again = () => { void q.refetch(); void client.refetchQueries({ type: "active", predicate: (x) => x.state.status === "error" }, { cancelRefetch: false }); };
+  return <p className="error" role="alert">{e.message}{retry && <> <button type="button" className="link" disabled={q.isFetching} onClick={again}>{q.isFetching ? "Nouvel essai…" : "Réessayer"}</button></>}</p>;
 }

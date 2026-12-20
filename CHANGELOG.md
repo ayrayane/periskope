@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.17.1-skinless — 2026-12-20
+
+**Upgrade straight to 1.17.1 from anything older than 1.14: 1.17.0 cannot be installed there.** Its migration job waited for the `periskope-valkey` Secret, which the release only creates afterwards. The job now receives the database address and the owning Dependency-Track workspace (`PERISKOPE_DT_INSTANCE`, needed by migration 0021), nothing else.
+
+Found by eight testers on a running installation (access, accuracy against GitLab, outages, accessibility, administrator, developer, tech lead, security). Access held: no project, group or CVE shown outside the reader's GitLab rights; 120 evidences compared with GitLab, none wrong.
+
+- Dependency-Track configured but silent is no longer good news: its evidences are « indéterminée », and the pages that read it say « n'a encore rien transmis » (or since when it was not read) instead of green zeros. The CVE sheet says when the KEV or CERT-FR feed is not configured.
+- Nightly review: a project analysed during the afternoon was skipped the next night; every project due before the end of the day is taken.
+- Indicators: a CVE that comes back within seven days was not fixed, and no longer counts as such. The comparison of two analyses keeps to the evidences both know; the gap between branches shows only when they were judged by the same catalogue; the trend compares the same projects at both dates.
+- Links from « Travail à faire » open the list they count: the vulnerability list gains the filters « Hors délai », « Exploitées (KEV) » and by response. A search field follows Back; the CSV export says when it is filtered, gives local dates and the figures of the screens.
+- Outages: a tab left open during an upgrade showed a blank page at the next click, it now says to reload; blocks that could not be read say so instead of vanishing or showing zeros; « Réessayer » asks again for everything missing. A session that ends says so, and a link opened in a new tab reuses the Keycloak session.
+- Administration: an outage keeps the page and the settings being typed; a stopped scheduler, a missing collector and a refused token are explained with what to do; a service that does not answer is no longer taken for a refused key; « Réintégrer » asks first. Leaving unsaved settings by a link asks too. The journal reads in words.
+- Cadrage: decisions taken for all workspaces or one workspace can be withdrawn again from the screen. A practice whose evidences all pass but stays partial names the practice that caps it.
+- Evidences: an SBOM or image-secret evidence is not held against a project it does not concern; the push message names the branch and the roles. Fixes: registry sign-in for Trivy, a current Docker for the nightly scan, what to do when `include:` already exists.
+- API: an unknown filter is refused after identity and role, never before; a path with a trailing slash is not redirected.
+- Accessibility: focus no longer lost when a button disappears; 200 % zoom without sideways scrolling; radar labels at 12 px; a link to one view of a project shows that view first. The printed report no longer overlaps.
+
 ## 1.17.0-skinless — 2026-12-19
 
 - Home: an overview card per workspace, then per group and subgroup, the most urgent first (CVE in Immédiat, then overdue, then score); a click goes one level down, where the same view starts again; a group's own projects open in the inventory. Every page head is a textured banner, the sonar of the new page background; the CVE sheet opens on a hero with the urgency, the projects, the deadline and the version that fixes it.

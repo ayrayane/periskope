@@ -30,6 +30,14 @@ export const useUser = () => useContext(UserContext);
 
 const DEMO_USER = { profile: { preferred_username: "démo" }, access_token: "", expired: false } as unknown as User;
 
+// Tokens stay in this tab (session storage). A link opened in a new tab asks Keycloak once, without a page, whether the session there still
+// holds: « signed » remembers that this browser signed in, « tried » that this tab has asked.
+const SIGNED = "periskope-signed-in", TRIED = "periskope-sso-tried";
+const store = (s: () => Storage, k: string, v: string | null) => { try { if (v) s().setItem(k, v); else s().removeItem(k); } catch { /* no storage: the button remains */ } };
+const read = (s: () => Storage, k: string) => { try { return s().getItem(k); } catch { return null; } };
+const here = () => (location.pathname === "/callback" ? "/" : location.pathname + location.search);
+export const forgetSession = () => store(() => localStorage, SIGNED, null);
+
 /** What went wrong at sign-in, in words a person can act on; the raw message stays for whoever administers Keycloak. */
 export interface Problem { title: string; hint: string; detail?: string }
 
@@ -64,8 +72,7 @@ export function Login({ error, expired }: { error?: Problem | null; expired?: bo
     setBusy(true);
     setFailed(null);
     try {
-      const back = location.pathname === "/callback" ? "/" : location.pathname + location.search;
-      await (await userManager()).signinRedirect({ state: back });
+      await (await userManager()).signinRedirect({ state: here() });
     } catch (e) {
       setFailed(problem(e, await authority()));
       setBusy(false);
@@ -105,14 +112,19 @@ export function RequireAuth({ children }: { children: ReactNode }) {
     let stop: (() => void) | undefined;
     userManager().then(async (m) => {
       const u = await m.getUser();
+      if ((!u || u.expired) && read(() => localStorage, SIGNED) && !read(() => sessionStorage, TRIED)) {
+        store(() => sessionStorage, TRIED, "1");
+        return m.signinRedirect({ state: here(), prompt: "none" });
+      }
       setExpired(!!u?.expired);
       setUser(u && !u.expired ? u : null);
       // A renewal that fails ends the session: the sign-in page says so instead of a failing screen.
       stop = m.events.addSilentRenewError(() => { setExpired(true); setUser(null); });
     }).catch(async (e) => { setError(problem(e, await authority())); setUser(null); });
     const refused = (e: Event) => {
-      const why = (e as CustomEvent<string | undefined>).detail;
-      setError({ title: "Periskope refuse votre jeton", hint: "Keycloak vous a bien connecté, mais l'API n'accepte pas le jeton reçu (client, audience ou e-mail non vérifié). Transmettez le détail à l'administrateur de Periskope.", detail: why });
+      const { why, accepted } = (e as CustomEvent<{ why?: string; accepted?: boolean }>).detail;
+      forgetSession();
+      setError(accepted ? { title: "Votre session a pris fin", hint: "Reconnectez-vous : vous reviendrez sur cette page.", detail: why } : { title: "Periskope refuse votre jeton", hint: "Keycloak vous a bien connecté, mais l'API n'accepte pas le jeton reçu (client, audience ou e-mail non vérifié). Transmettez le détail à l'administrateur de Periskope.", detail: why });
       setUser(null);
     };
     window.addEventListener(SIGNED_OUT, refused);
@@ -134,8 +146,19 @@ export function Callback() {
   useEffect(() => {
     userManager()
       .then((m) => m.signinRedirectCallback())
-      .then((u) => navigate(safeReturn(u.state), { replace: true }))
-      .catch(async (e) => setError(problem(e, await authority())));
+      .then((u) => {
+        store(() => localStorage, SIGNED, "1");
+        store(() => sessionStorage, TRIED, null);
+        navigate(safeReturn(u.state), { replace: true });
+      })
+      .catch(async (e) => {
+        // The silent question answered « no session »: the sign-in page, without calling it an error.
+        if (/^(login|interaction|consent|account_selection)_required$/.test(e?.error ?? "")) { forgetSession(); navigate(safeReturn(e.state ?? e.userState), { replace: true }); return; }
+        // Back to the sign-in's own address, long used, while this tab is signed in: home, not « your request has expired ».
+        const u = await userManager().then((m) => m.getUser()).catch(() => null);
+        if (u && !u.expired) { navigate("/", { replace: true }); return; }
+        setError(problem(e, await authority()));
+      });
   }, [navigate]);
   return error ? <Login error={error} /> : <p className="page-status" role="status">Connexion…</p>;
 }

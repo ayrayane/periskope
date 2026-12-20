@@ -2,13 +2,22 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { Where } from "./GroupNav";
-import { api, DtBrick, DtCompare, DtException, DtFinding, DtQuickWin, DtTree, DtVersion } from "../api";
-import { QueryError, Skeleton } from "./status";
+import { api, DtBrick, DtCompare, DtException, DtFinding, DtQuickWin, DtTree, DtVersion, DtWork } from "../api";
+import { QueryError, Skeleton, when } from "./status";
 import { Response, SevTag } from "./Vulns";
 
 const day = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString("fr-FR") : "");
 const ENV: Record<string, string> = { prod: "Production", test: "Test", dev: "Développement", none: "Hors version livrée" };
 export const treeKind = (env: string | null) => (env ? ENV[env] ?? env : "Version livrée");
+
+/** What Dependency-Track last said, when it matters: never read, its empty lists prove nothing; not read for two days, they are old. */
+export function DtNotice() {
+  const dt = useQuery({ queryKey: ["dt-work", ""], queryFn: () => api<DtWork>("/dt/work?"), staleTime: 60_000 }).data;
+  if (!dt?.configured) return null;
+  if (!dt.synced_at) return <p className="notice"><strong>Dependency-Track n'a encore rien transmis.</strong> Une liste vide ne prouve donc rien ici : un administrateur voit son état dans Administration › Clés du scheduler.</p>;
+  if (Date.now() - Date.parse(dt.synced_at) < 2 * 86_400_000) return null;
+  return <p className="notice"><strong>Dependency-Track n'a pas été lu depuis le {when(dt.synced_at)}.</strong> Les CVE parues ou corrigées depuis n'apparaissent pas.</p>;
+}
 
 /** Every delivered version; one to open, two to compare (?version=, ?avec=). */
 export function Versions() {
@@ -169,7 +178,7 @@ export function QuickWins({ qs }: { qs: URLSearchParams }) {
     <section className="card" aria-labelledby="qw-title">
       <h2 id="qw-title">Gains rapides</h2>
       <p className="card-sub">Chaque ligne est une version de dépendance qui porte des CVE ouvertes dans ce qui tourne, et la plus petite version qui les corrige toutes (avis GitHub lus dans Dependency-Track). Une montée majeure peut casser l'API : elle se planifie avec des tests. Une dépendance transitive se met à jour par celle qui l'apporte.</p>
-      {wins.length === 0 ? <p className="muted">Aucune CVE ouverte sur une dépendance.</p> : (
+      {wins.length === 0 ? <p className="muted">Aucune mise à jour à proposer : Dependency-Track ne voit aucune CVE ouverte sur une dépendance.</p> : (
         <table aria-labelledby="qw-title" className="vuln-table">
           <thead><tr><th scope="col">Dépendance</th><th scope="col">Mise à jour</th><th scope="col">CVE retirées</th><th scope="col">Projets</th></tr></thead>
           <tbody>

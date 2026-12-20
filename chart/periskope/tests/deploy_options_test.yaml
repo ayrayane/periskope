@@ -1,5 +1,5 @@
 suite: options de déploiement
-templates: [database.yaml, api.yaml, frontend.yaml, keycloak.yaml, config.yaml]
+templates: [database.yaml, api.yaml, frontend.yaml, keycloak.yaml, config.yaml, migrate.yaml]
 set:
   host: periskope.test
   instances:
@@ -38,3 +38,13 @@ tests:
     set: { keycloakClient: { enabled: true } }
     asserts:
       - equal: { path: spec.client.roles, value: [viewer, maintainer, auditor, cert, admin] }
+  - it: migrates on an upgrade without any Secret the release adds, knowing whose Dependency-Track rows they are
+    template: migrate.yaml
+    release: { upgrade: true }
+    asserts:
+      - equal: { path: 'metadata.annotations["helm.sh/hook"]', value: pre-upgrade }
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - { name: PERISKOPE_DATABASE_URL, valueFrom: { secretKeyRef: { name: periskope-db-app, key: uri } } }
+            - { name: PERISKOPE_DT_INSTANCE, value: gl-prod }

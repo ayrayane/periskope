@@ -87,6 +87,11 @@ def overdue(r: Rules) -> str:
     return f"({r.start} + make_interval(hours => {r.deadline}) < now())"
 
 
+# A closure that held: the same finding back within the week was no fix (a scan or a source missing for an hour), and counts as none.
+HELD = ("NOT EXISTS (SELECT 1 FROM vuln_ledger x WHERE x.project_id = l.project_id AND x.key = l.key"
+        " AND x.opened_at >= l.closed_at AND x.opened_at < l.closed_at + interval '7 days')")
+
+
 async def ledger(db: asyncpg.Pool) -> dict[str, int]:
     """Opens a ledger row for each open finding not yet in it, keeps its priority and deadline current, closes those gone."""
     r = await rules(db)

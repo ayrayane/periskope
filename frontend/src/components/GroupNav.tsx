@@ -1,6 +1,7 @@
 // Navigation by GitLab instance, then group and subgroup, as GitLab itself nests them. Counts and scores roll up to parents.
 import { useQuery } from "@tanstack/react-query";
 import { useLayoutEffect, useState } from "react";
+import { QueryError } from "./status";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, Group, Instance, meQuery, tenantLabel } from "../api";
 
@@ -42,7 +43,7 @@ function ScoreChip({ n }: { n: Node }) {
 export function useScopeData() {
   const instances = useQuery({ queryKey: ["instances"], queryFn: () => api<Instance[]>("/instances"), staleTime: 300_000 });
   const groups = useQuery({ queryKey: ["groups"], queryFn: () => api<Group[]>("/groups"), staleTime: 60_000 });
-  return { instances: instances.data ?? [], groups: groups.data ?? [] };
+  return { instances: instances.data ?? [], groups: groups.data ?? [], groupsRead: groups.isSuccess, failed: [instances, groups].find((q) => q.isError && !q.data) };
 }
 
 /** Where a project lives, under its name: two projects of the same name on two instances or in two groups read apart. */
@@ -54,7 +55,7 @@ export function Where({ instance, path, extra }: { instance?: string | null; pat
 
 export default function GroupNav({ instance, namespace }: { instance?: string; namespace?: string }) {
   const me = useQuery(meQuery);
-  const { instances, groups } = useScopeData();
+  const { instances, groups, failed } = useScopeData();
   const scopeUrl = useScopeUrl();
   const [open, setOpen] = useState<Set<string>>(new Set());
   // The current group's ancestors open by themselves, so a shared link lands on a visible entry; before paint, so the tree does not jump.
@@ -93,6 +94,7 @@ export default function GroupNav({ instance, namespace }: { instance?: string; n
       <Link to={scopeUrl()} className={`nav-all${!instance ? " current" : ""}`} aria-current={!instance ? "page" : undefined}>
         {tenantLabel(me.data)}
       </Link>
+      {failed && <QueryError q={failed} />}
       {visible.map((i) => {
         const tree = buildTree(groups, i.slug);
         const current = instance === i.slug && !namespace;

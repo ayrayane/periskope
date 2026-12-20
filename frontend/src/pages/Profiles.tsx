@@ -8,7 +8,7 @@ import { api, ApiError, Criticality, DataKind, EnvProfile, Exposure, meQuery, Pr
 import { CRITICALITY, DATA, day, EXPOSURE, profileSummary } from "../cert";
 import { useScopeData } from "../components/GroupNav";
 import Select from "../components/Select";
-import { Skeleton, useUnsaved } from "../components/status";
+import { QueryError, Skeleton, useUnsaved } from "../components/status";
 
 type Values = Pick<EnvProfile, "name" | "exposure" | "sso" | "data" | "criticality">;
 const BLANK: Values = { name: "", exposure: "internet", sso: false, data: "sensitive", criticality: "high" };
@@ -48,8 +48,8 @@ export default function Profiles() {
   });
   const data = q.data;
   const own = useMemo(() => new Map((data?.assignments ?? []).map((a) => [`${a.instance}:${a.path}`, a.profile_id])), [data]);
-  if (q.isError) return <><h1 tabIndex={-1}>Profils d'exposition</h1><p className="error" role="alert">{(q.error as ApiError).status === 404
-    ? "Cet espace est réservé à la cellule cyber, aux auditeurs et aux administrateurs de Periskope." : (q.error as Error).message}</p></>;
+  if (q.isError) return <><h1 tabIndex={-1}>Profils d'exposition</h1>{(q.error as ApiError).status === 404
+    ? <p className="error" role="alert">Cet espace est réservé à la cellule cyber, aux auditeurs et aux administrateurs de Periskope.</p> : <QueryError q={q} />}</>;
   if (!data) return <Skeleton lines={8} label="Chargement des profils…" />;
   const byId = new Map(data.profiles.map((p) => [p.id, p]));
   const current = sel === "new" ? null : byId.get(sel ?? data.profiles.find((p) => !p.is_default)?.id ?? data.default) ?? null;
@@ -86,7 +86,7 @@ export default function Profiles() {
           <section aria-labelledby="catalog-title">
             <div className="section-head">
               <h2 id="catalog-title">Catalogue</h2>
-              {!readOnly && <button type="button" className="secondary" onClick={() => setSel("new")}>Créer un profil</button>}
+              {!readOnly && <button type="button" className="btn-soft" onClick={() => setSel("new")}>Créer un profil</button>}
             </div>
             <div className="profile-cards">
               {data.profiles.map((p) => (

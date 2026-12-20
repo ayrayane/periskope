@@ -5,7 +5,7 @@ import re
 
 from periskope_core.models import Outcome
 
-from periskope_checks.context import NOT_PRODUCT, Context
+from periskope_checks.context import DOCKERFILE, NOT_PRODUCT, Context
 from periskope_checks.registry import Depends, check
 
 # Manifest → lock files that pin it.
@@ -20,7 +20,6 @@ LOCKS = {
     "build.gradle": ("gradle.lockfile",),
     "build.gradle.kts": ("gradle.lockfile",),
 }
-DOCKERFILE = r"(^|/)(Docker|Container)file[^/]*$"
 PRECOMMIT = ".pre-commit-config.yaml"
 SECURITY_HOOKS = re.compile(r"gitleaks|detect-secrets|trufflehog|bandit|semgrep|talisman|ggshield", re.IGNORECASE)
 SECURITY_TEST = r"(auth|secur|crypt|permission|access|csrf|xss|sanitiz|password|token|session)"
@@ -32,7 +31,7 @@ async def patch_policy(ctx: Context) -> Outcome:
     if docs is None:
         return Outcome.unknown("arborescence illisible")
     if not docs:
-        return await ctx.partial("aucune politique de sécurité ou de patch") or Outcome.fail("aucune politique de sécurité ou de patch")
+        return await ctx.partial("aucune politique de sécurité ou de patch") or Outcome.fail("ni SECURITY.md, ni PATCH_POLICY.md, ni security-policy.md dans le dépôt")
     texts = await ctx.files(docs[:3])
     hits = [p for p, t in texts.items() if re.search(r"patch|correctif|mise à jour|update|fix|délai|within|days|jours", t, re.IGNORECASE)]
     return Outcome.ok("politique de patch documentée", files=hits) if hits else Outcome.fail("SECURITY.md sans politique de patch", files=docs)

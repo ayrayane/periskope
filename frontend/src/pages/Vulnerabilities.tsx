@@ -1,9 +1,10 @@
 // Open vulnerabilities of the scope, by CVE (search one, see every project it touches) or by project (most impacted first).
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, DtWork, Feed, meQuery, ProjectRow, Sla, Source, Summary, tenantLabel, VulnByProject, VulnCoverage, VulnItem, VulnProject } from "../api";
-import { Exceptions, QuickWins, Versions } from "../components/Dtrack";
+import { DtNotice, Exceptions, QuickWins, Versions } from "../components/Dtrack";
+import { useUrlSearch } from "../components/TableTools";
 import { useScopeData } from "../components/GroupNav";
 import { EnvFilter, scopeQuery } from "../components/Pilot";
 import { QueryError, Score, Skeleton } from "../components/status";
@@ -19,7 +20,7 @@ const SCANNER: Record<string, string> = {
 const LEVELS: [Severity | "", string][] = [["", "Toutes les sévérités"], ["critical", "Critiques"], ["high", "Hautes"], ["medium", "Moyennes"], ["low", "Basses"]];
 
 const COVERAGE: [VulnCoverage, string, string][] = [
-  ["reporting", "Remontent des vulnérabilités", "Le rapport de vulnérabilités GitLab est alimenté."],
+  ["reporting", "Remontent des vulnérabilités", "Dependency-Track ou le rapport de vulnérabilités de GitLab en signale."],
   ["clean", "SBOM publié, aucune vulnérabilité", "Le pipeline publie un SBOM CycloneDX et GitLab n'y trouve aucune CVE : un vrai zéro."],
   ["blind", "Sans SBOM CycloneDX", "Aucun SBOM dans les artefacts du pipeline : GitLab ne peut rien rapprocher des CVE, leur zéro ne prouve rien."],
   ["unmeasured", "Non mesurés", "Jamais analysés, artefacts illisibles ou GitLab sans licence Ultimate."],
@@ -38,7 +39,7 @@ export default function Vulnerabilities() {
     setParams(next, { replace: "q" in changes });
   };
   const withCve = (k: string) => { const next = new URLSearchParams(params); next.set("cve", k); return `?${next}`; };
-  const [search, setSearch] = useState(get("q") ?? "");
+  const [search, setSearch] = useUrlSearch(get("q") ?? "", (q) => set({ q }));
   // Below 1400 px the projects come under the list: a choice brings them into view.
   const detail = useRef<HTMLElement>(null);
   const chosen = useRef(key);
@@ -50,18 +51,17 @@ export default function Vulnerabilities() {
     else if (!key && chosen.current) document.querySelector<HTMLElement>(`.vuln-key[data-key="${CSS.escape(chosen.current)}"]`)?.focus();
     chosen.current = key;
   }, [key]);
-  useEffect(() => {
-    // Only a real change of the search: a no-op write 250 ms after load would undo a click made in between.
-    const t = setTimeout(() => { if ((get("q") ?? "") !== search.trim()) set({ q: search.trim() || null }); }, 250);
-    return () => clearTimeout(t);
-  }, [search]);
-
   const scope = new URLSearchParams(scopeQuery(instance, namespace, get("env")));
   const listQs = new URLSearchParams(scope);
   if (get("q")) listQs.set("q", get("q")!);
   if (severity) listQs.set("severity", severity);
   const contested = get("conteste") === "1";
   if (contested) listQs.set("contested", "true");
+  // What the dashboard counts, as filters: past their deadline, exploited, by response.
+  const late = get("retard") === "1", kev = get("kev") === "1", response = get("reponse") ?? "";
+  if (late) listQs.set("late", "true");
+  if (kev) listQs.set("kev", "true");
+  if (response) listQs.set("response", response);
   const list = useQuery({ queryKey: ["vulns", listQs.toString()], enabled: byCve, queryFn: () => api<{ measured: number; items: VulnItem[]; sla_hours: Sla }>(`/vulnerabilities?${listQs}`), placeholderData: keepPreviousData });
   const projects = useQuery({
     queryKey: ["vuln-projects", key, scope.toString()], enabled: !!key,
@@ -76,6 +76,10 @@ export default function Vulnerabilities() {
   const dt = useQuery({ queryKey: ["dt-work", scope.toString()], queryFn: () => api<DtWork>(`/dt/work?${scope}`), staleTime: 60_000 });
   const { instances } = useScopeData();
   const name = (slug: string) => instances.find((i) => i.slug === slug)?.name ?? slug;
+  // The synthesis sits above the list: the list waits for it, instead of being pushed down under the reader's eyes.
+  const ready = !summary.isLoading;
+  // A button that goes with what it cleared leaves the keyboard on the search, not at the top of the page.
+  const refocus = () => document.querySelector<HTMLInputElement>(".filters input[type=search]")?.focus();
   const items = list.data?.items ?? [];
   const selected = list.data?.items.find((v) => v.key === key);
 
@@ -92,7 +96,7 @@ export default function Vulnerabilities() {
       <div className="tab-bar">
       <div className="status-filter" role="group" aria-label="Regrouper par">
         <button type="button" aria-pressed={byCve} onClick={() => { setSearch(""); set({ vue: null, q: null }); }}>Par CVE</button>
-        <button type="button" aria-pressed={byProject} onClick={() => { setSearch(""); set({ vue: "projets", q: null, cve: null }); }}>Par projet</button>
+        <button type="button" id="vue-projets" aria-pressed={byProject} onClick={() => { setSearch(""); set({ vue: "projets", q: null, cve: null }); }}>Par projet</button>
         {dt.data?.configured && <>
           <button type="button" aria-pressed={view === "versions"} onClick={() => { setSearch(""); set({ vue: "versions", q: null, cve: null }); }}>Par version livrée</button>
           <button type="button" aria-pressed={view === "gains"} onClick={() => { setSearch(""); set({ vue: "gains", q: null, cve: null }); }}>Gains rapides</button>
@@ -103,6 +107,8 @@ export default function Vulnerabilities() {
       </div>
 
       {/* The synthesis where it introduces the list; the delivered versions, quick wins and exceptions start with their own. */}
+      {(byCve || byProject) && !ready && <Skeleton lines={14} label="Chargement des vulnérabilités…" />}
+      {(byCve || byProject) && summary.isError && !summary.data && <QueryError q={summary} />}
       {(byCve || byProject) && summary.data && summary.data.total > 0 && <Coverage s={summary.data} bucket={bucket} onBucket={(b) => set({ couverture: b === bucket ? null : b })}
         projects={inBucket.data} loading={inBucket.isLoading} name={name} />}
       {(byCve || byProject) && summary.data?.vulns && (
@@ -116,14 +122,14 @@ export default function Vulnerabilities() {
               <Deadlines v={summary.data.vulns} feeds={summary.data.feeds} sources={summary.data.sources} />
             </div>
             <div>
-              <h3 className="vulns-sub">Projets les plus exposés {!byProject && <button type="button" className="link small" onClick={() => set({ vue: "projets", q: null, cve: null })}>Voir tous les projets</button>}</h3>
+              <h3 className="vulns-sub">Projets les plus exposés {!byProject && <button type="button" className="link small" onClick={() => { set({ vue: "projets", q: null, cve: null }); document.getElementById("vue-projets")?.focus(); }}>Voir tous les projets</button>}</h3>
               {summary.data.vulns.exposed.length === 0 ? <p className="muted">Aucune vulnérabilité critique ou haute.</p> : (
                 <ul className="exposed">
                   {summary.data.vulns.exposed.map((e) => (
                     <li key={`${e.instance}/${e.path}`}>
                       {/* The group with the name: two projects of the same name in two groups read apart. */}
                       <Link to={`/p/${e.instance}/${e.path}?vue=vulnerabilites`}>{e.path.split("/").slice(-2).join("/")}</Link>
-                      <span className="muted small" title={e.path}>{e.path}</span>
+                      <span className="muted small" title={e.path}>{e.path.split("/").length > 2 && e.path}</span>
                       <span className="badge tone-fail">{urgent(e.vulns)}</span>
                     </li>
                   ))}
@@ -134,10 +140,11 @@ export default function Vulnerabilities() {
         </section>
       )}
 
+      <DtNotice />
       {view === "versions" && <Versions />}
       {view === "gains" && <QuickWins qs={scope} />}
       {view === "exceptions" && <Exceptions qs={scope} />}
-      {(byCve || byProject) && <form className="filters" role="search" onSubmit={(e) => e.preventDefault()}>
+      {(byCve || byProject) && ready && <form className="filters" role="search" onSubmit={(e) => e.preventDefault()}>
         <label className="search">
           <span>{byProject ? "Projet" : "CVE ou titre"}</span>
           <input type="search" autoComplete="off" spellCheck={false} placeholder={byProject ? "portail, api-gateway…" : "CVE-2021-44228, log4j…"} value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -146,15 +153,20 @@ export default function Vulnerabilities() {
           options={[["", "Tous les workspaces"], ...instances.map((i) => [i.slug, i.name] as const)]} />
         {namespace && <button type="button" className="chip" onClick={() => set({ namespace: null, cve: null })} aria-label={`Retirer le filtre groupe ${namespace}`}>Groupe {namespace} ✕</button>}
         {!byProject && <Select label="Sévérité" hideLabel value={severity} onChange={(v) => set({ severite: v || null })} options={LEVELS} />}
+        {!byProject && <Select label="Réponse" hideLabel value={response} onChange={(v) => set({ reponse: v || null })}
+          options={[["", "Toutes les réponses"], ...RESPONSES.map(([k, label]) => [k, label] as const)]} />}
+        {!byProject && <button type="button" className="chip" aria-pressed={late} onClick={() => set({ retard: late ? null : "1" })}>Hors délai{late ? " ✕" : ""}</button>}
+        {!byProject && <button type="button" className="chip" aria-pressed={kev} onClick={() => set({ kev: kev ? null : "1" })}
+          title="Au catalogue KEV de la CISA : exploitées dans la nature">Exploitées (KEV){kev ? " ✕" : ""}</button>}
         {!byProject && <button type="button" className="chip" aria-pressed={contested} onClick={() => set({ conteste: contested ? null : "1" })}
           title="Les sources (NVD, GitHub, OSV) s'écartent de 2 points ou plus sur le score CVSS">Scores contestés{contested ? " ✕" : ""}</button>}
       </form>}
 
-      {byProject && <ByProject qs={listQs} sla={summary.data?.vulns?.sla_hours} name={name} />}
+      {byProject && ready && <ByProject qs={listQs} sla={summary.data?.vulns?.sla_hours} name={name} searched={search} onClear={() => { setSearch(""); set({ q: null }); refocus(); }} />}
       {byCve && list.isError && <QueryError q={list} />}
-      {byCve && list.isLoading && <Skeleton lines={8} label="Chargement des vulnérabilités…" />}
-      {byCve && list.data && list.data.measured === 0 && <p className="empty">{NOT_MEASURED}</p>}
-      {byCve && list.data && list.data.measured > 0 && (
+      {byCve && ready && list.isLoading && <Skeleton lines={8} label="Chargement des vulnérabilités…" />}
+      {byCve && ready && list.data && list.data.measured === 0 && <p className="empty">{summary.data?.total === 0 ? (get("env") ? "Aucun projet dans cet environnement." : "Aucun projet dans ce périmètre.") : NOT_MEASURED}</p>}
+      {byCve && ready && list.data && list.data.measured > 0 && (
         // Nothing chosen: the list takes the whole width; a choice opens the projects beside it.
         <div className={key ? "vulns-split" : undefined}>
           <section className="card" aria-labelledby="vuln-list-title">
@@ -162,8 +174,8 @@ export default function Vulnerabilities() {
             {/* The bar above counts each finding in each project; here one line per CVE, whatever the number of projects. */}
             <p className="card-sub">Une ligne par CVE ou faille, tous projets confondus : la barre de sévérité compte, elle, chaque occurrence dans chaque projet.
               Réponse SSVC <Help term="ssvc" label="la réponse SSVC" />, exploitation KEV <Help term="kev" label="KEV" /> et EPSS <Help term="epss" label="EPSS" />.</p>
-            {items.length === 0 ? <p className="muted">{search || severity || contested ? <>Aucune vulnérabilité ouverte ne correspond à ces filtres. <button type="button" className="link"
-              onClick={() => { setSearch(""); set({ q: null, severite: null, conteste: null }); }}>Effacer les filtres</button></> : "Aucune vulnérabilité ouverte dans ce périmètre."}</p> : (
+            {items.length === 0 ? <p className="muted">{search || severity || contested || late || kev || response ? <>Aucune vulnérabilité ouverte ne correspond à ces filtres. <button type="button" className="link"
+              onClick={() => { setSearch(""); set({ q: null, severite: null, conteste: null, retard: null, kev: null, reponse: null }); refocus(); }}>Effacer les filtres</button></> : "Aucune vulnérabilité ouverte dans ce périmètre."}</p> : (
               <table aria-labelledby="vuln-list-title" className={`vuln-table cve-list${key ? "" : " cve-list-wide"}`}>
                 {/* Fixed widths: the table never grows past its card, whatever a description holds; the identifier takes the rest. */}
                 <colgroup><col /><col className="w-sev" /><col className="w-prio" /><col className="w-age" /><col className="w-num" /></colgroup>
@@ -246,7 +258,7 @@ function group(path: string) {
 }
 
 /** Projects with open vulnerabilities, most urgent first (by SSVC response, then past deadline); more load while scrolling. */
-function ByProject({ qs, sla, name }: { qs: URLSearchParams; sla?: Sla; name: (slug: string) => string }) {
+function ByProject({ qs, sla, name, searched, onClear }: { qs: URLSearchParams; sla?: Sla; name: (slug: string) => string; searched: string; onClear: () => void }) {
   const pages = useInfiniteQuery({
     queryKey: ["vulns-by-project", qs.toString()],
     queryFn: ({ pageParam, signal }) => api<{ items: VulnByProject[]; next_offset: number | null }>(`/vulnerabilities/by-project?${new URLSearchParams({ ...Object.fromEntries(qs), offset: String(pageParam) })}`, { signal }),
@@ -270,7 +282,7 @@ function ByProject({ qs, sla, name }: { qs: URLSearchParams; sla?: Sla; name: (s
       <h2 id="by-project-title">Projets touchés, les plus impactés d'abord</h2>
       <p className="card-sub">Vulnérabilités ouvertes par réponse SSVC, qui fixe le délai de correction ;
         hors délai selon cette réponse{sla ? ` (${RESPONSES.filter(([k]) => sla[k]).map(([k, l]) => `${l.toLowerCase()} ${span(sla[k]!)}`).join(", ")})` : ""}</p>
-      {rows.length === 0 ? <p className="muted">Aucun projet avec une vulnérabilité ouverte.</p> : (
+      {rows.length === 0 ? <p className="muted">{searched ? <>Aucun projet touché ne correspond à « {searched} ». <button type="button" className="link" onClick={onClear}>Effacer la recherche</button></> : "Aucun projet avec une vulnérabilité ouverte."}</p> : (
         <table aria-labelledby="by-project-title" className="vuln-table">
           <thead><tr><th scope="col">Projet</th>{RESPONSES.map(([k, l, why]) => <th key={k} scope="col" className="num" title={why}>{l}</th>)}
             <th scope="col" className="num">Hors délai</th><th scope="col" className="num">Exploitées (KEV)</th><th scope="col" className="num">Total</th><th scope="col">Score</th></tr></thead>
@@ -336,7 +348,7 @@ function Coverage({ s, bucket, onBucket, projects, loading, name }: {
               {projects.next_cursor && <li className="muted small">Les 50 premiers seulement : choisissez un workspace ou un groupe pour affiner.</li>}
             </ul>
           ))}
-          {bucket === "blind" && <p className="small">Pour corriger : publier un rapport CycloneDX dans les artefacts du pipeline (<code>artifacts:reports:cyclonedx</code>), par exemple avec l'analyse des dépendances de GitLab.</p>}
+          {bucket === "blind" && <p className="small">Pour corriger : envoyer le SBOM de chaque version à Dependency-Track ou, avec GitLab Ultimate, publier un rapport CycloneDX dans les artefacts du pipeline (<code>artifacts:reports:cyclonedx</code>).</p>}
         </div>
       )}
     </details>

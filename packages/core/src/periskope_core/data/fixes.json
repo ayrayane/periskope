@@ -115,7 +115,8 @@
   "steps": [
    "Inclure le template Secret-Detection dans .gitlab-ci.yml (disponible dans toutes les éditions).",
    "Vérifier qu'un stage test existe : le job secret_detection s'y range.",
-   "Vérifier que le job s'exécute : un job manuel, ignoré ou dont les règles ne sont jamais remplies ne compte pas."
+   "Vérifier que le job s'exécute : un job manuel, ignoré ou dont les règles ne sont jamais remplies ne compte pas.",
+   "Si .gitlab-ci.yml a déjà une clé include:, ajouter seulement la ligne « - template: … » dessous : deux clés include: s'annulent."
   ],
   "snippet": {
    "file": ".gitlab-ci.yml",
@@ -132,13 +133,14 @@
  "gitlab.image_secret_scan": {
   "steps": [
    "Ajouter un job qui scanne l'image construite à la recherche de secrets.",
+   "Placer le job après celui qui pousse l'image, et reprendre ici l'étiquette qu'il lui donne.",
    "Faire échouer le job si un secret est trouvé (--exit-code 1).",
    "Vérifier que le job s'exécute : un job manuel, ignoré ou dont les règles ne sont jamais remplies ne compte pas."
   ],
   "snippet": {
    "file": ".gitlab-ci.yml",
    "lang": "yaml",
-   "code": "image_secrets:\n  stage: test\n  image:\n    name: aquasec/trivy:0.58.1\n    entrypoint: [\"\"]\n  script:\n    - trivy image --scanners secret --exit-code 1 \"$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA\"\n"
+   "code": "image_secrets:\n  stage: test\n  image:\n    name: aquasec/trivy:0.58.1\n    entrypoint: [\"\"]\n  variables:\n    TRIVY_USERNAME: $CI_REGISTRY_USER\n    TRIVY_PASSWORD: $CI_REGISTRY_PASSWORD\n  script:\n    - trivy image --scanners secret --exit-code 1 \"$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA\"\n"
   },
   "docs": [
    {
@@ -212,7 +214,7 @@
   "snippet": {
    "file": ".gitlab-ci.yml",
    "lang": "yaml",
-   "code": "nightly_images:\n  rules:\n    - if: $CI_PIPELINE_SOURCE == \"schedule\"\n  script:\n    - docker build --pull -t \"$CI_REGISTRY_IMAGE:nightly\" .\n"
+   "code": "nightly_images:\n  image: docker:28\n  services: [\"docker:28-dind\"]   # demande un runner qui accepte Docker-in-Docker\n  rules:\n    - if: $CI_PIPELINE_SOURCE == \"schedule\"\n  script:\n    - docker build --pull -t \"$CI_REGISTRY_IMAGE:nightly\" .\n"
   },
   "docs": [
    {
@@ -291,7 +293,8 @@
   "steps": [
    "Couvrir au moins deux couches : code (SAST), dépendances, conteneurs ou application (DAST).",
    "Le plus simple : SAST et scan de conteneurs, disponibles dans toutes les éditions.",
-   "Un SBOM dans Dependency-Track compte pour la couche dépendances."
+   "Un SBOM dans Dependency-Track compte pour la couche dépendances.",
+   "Si .gitlab-ci.yml a déjà une clé include:, ajouter seulement la ligne « - template: … » dessous : deux clés include: s'annulent."
   ],
   "snippet": {
    "file": ".gitlab-ci.yml",
@@ -368,7 +371,8 @@
   "steps": [
    "Inclure l'analyse IaC (KICS), qui couvre aussi les Dockerfile.",
    "Ou ajouter un job hadolint sur chaque Dockerfile.",
-   "Vérifier que le job s'exécute : un job manuel, ignoré ou dont les règles ne sont jamais remplies ne compte pas."
+   "Vérifier que le job s'exécute : un job manuel, ignoré ou dont les règles ne sont jamais remplies ne compte pas.",
+   "Si .gitlab-ci.yml a déjà une clé include:, ajouter seulement la ligne « - template: … » dessous : deux clés include: s'annulent."
   ],
   "snippet": {
    "file": ".gitlab-ci.yml",
@@ -469,7 +473,8 @@
   "steps": [
    "Inclure le template SAST (disponible dans toutes les éditions).",
    "Les analyseurs sont choisis selon les langages du dépôt.",
-   "Vérifier que le job s'exécute : un job manuel, ignoré ou dont les règles ne sont jamais remplies ne compte pas."
+   "Vérifier que le job s'exécute : un job manuel, ignoré ou dont les règles ne sont jamais remplies ne compte pas.",
+   "Si .gitlab-ci.yml a déjà une clé include:, ajouter seulement la ligne « - template: … » dessous : deux clés include: s'annulent."
   ],
   "snippet": {
    "file": ".gitlab-ci.yml",
@@ -884,7 +889,11 @@
    "Y publier organisation.yaml : responsable (nom, fonction), perimetre, roles (fonction, nom, périmètre), approuve_par (nom, fonction), date d'approbation, reference du dossier approuvé.",
    "Le renouveler à chaque changement et au moins une fois par an : Periskope le relève comme indice, le dossier approuvé fait foi."
   ],
-  "snippet": "responsable: { nom: \"…\", fonction: \"RSSI délégué\" }\nperimetre: \"groupe plateforme et ses projets\"\nroles:\n  - { fonction: \"correspondant sécurité\", nom: \"…\", perimetre: \"plateforme/ci\" }\napprouve_par: { nom: \"…\", fonction: \"directeur technique\" }\ndate: 2026-12-01\nreference: \"PSSI-ORG-2026-04\"\n",
+  "snippet": {
+   "file": "organisation.yaml",
+   "lang": "yaml",
+   "code": "responsable: { nom: \"…\", fonction: \"RSSI délégué\" }\nperimetre: \"groupe plateforme et ses projets\"\nroles:\n  - { fonction: \"correspondant sécurité\", nom: \"…\", perimetre: \"plateforme/ci\" }\napprouve_par: { nom: \"…\", fonction: \"directeur technique\" }\ndate: 2026-12-01\nreference: \"PSSI-ORG-2026-04\"\n"
+  },
   "docs": [
    {
     "title": "OWASP DSOMM : Each team has a security champion",
@@ -964,7 +973,11 @@
    "Donner à chacun un rôle dans securite/organisation.yaml du groupe (fonction, nom, compte GitLab, périmètre), ou le descendre en Developer.",
    "Faire approuver la mise à jour de l'organisation : la date d'approbation change."
   ],
-  "snippet": "roles:\n  - { fonction: \"mainteneur applicatif\", nom: \"…\", compte: \"m.durand\", perimetre: \"portail\" }\n",
+  "snippet": {
+   "file": "organisation.yaml",
+   "lang": "yaml",
+   "code": "roles:\n  - { fonction: \"mainteneur applicatif\", nom: \"…\", compte: \"m.durand\", perimetre: \"portail\" }\n"
+  },
   "docs": [
    {
     "title": "Rôles et permissions GitLab",
@@ -1013,7 +1026,11 @@
    "Publier chaque année dans le projet securite du groupe revue-annuelle.yaml : annee, date d'approbation, approuve_par, zones_a_risque, reference du rapport.",
    "La cartographie des zones à risque se nourrit des analyses d'incidents et des indicateurs de Periskope."
   ],
-  "snippet": "annee: 2026\ndate: 2026-12-15\napprouve_par: { nom: \"…\", fonction: \"RSSI\" }\nzones_a_risque:\n  - { zone: \"portail public\", motif: \"3 incidents d'hameçonnage\" }\nreference: \"REV-SECU-2026\"\n",
+  "snippet": {
+   "file": "revue-annuelle.yaml",
+   "lang": "yaml",
+   "code": "annee: 2026\ndate: 2026-12-15\napprouve_par: { nom: \"…\", fonction: \"RSSI\" }\nzones_a_risque:\n  - { zone: \"portail public\", motif: \"3 incidents d'hameçonnage\" }\nreference: \"REV-SECU-2026\"\n"
+  },
   "docs": [
    {
     "title": "OWASP DSOMM",

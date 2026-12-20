@@ -162,7 +162,7 @@ export function certDemo({ projects, kev, epssOf, responseOf, now }: Deps) {
     }).sort((a, b) => RESP.indexOf(a.response) - RESP.indexOf(b.response) || a.path.localeCompare(b.path));
     const e = epssOf(key);
     return {
-      key, facts: { kev: kev.has(key), kev_added: KEV_ADDED[key] ?? null, ransomware: key === "CVE-2021-44228", certfr: CERTFR[key]?.[0] ?? null, certfr_title: CERTFR[key]?.[1] ?? null,
+      key, facts: { kev_read: true, certfr_read: true, kev: kev.has(key), kev_added: KEV_ADDED[key] ?? null, ransomware: key === "CVE-2021-44228", certfr: CERTFR[key]?.[0] ?? null, certfr_title: CERTFR[key]?.[1] ?? null,
         certfr_published: CERTFR[key]?.[2] ?? null, epss: e, percentile: null, epss_peak: e, above_since: null, threshold: 0.1 },
       sources: Object.entries(SOURCES[key] ?? {}).map(([source, v]) => ({ source, vector: v, score: base(v) })).sort((a, b) => b.score - a.score),
       contested: contested(key), projects: rows, decisions: decisions.filter((d) => d.key === key).sort((a, b) => b.created_at.localeCompare(a.created_at)),

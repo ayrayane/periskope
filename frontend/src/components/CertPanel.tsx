@@ -8,7 +8,7 @@ import { Segmented } from "./TableTools";
 import { api, ApiError, CveContext, CveProject, Decision, DecisionScope, Direction, Response as Resp } from "../api";
 import { cvss, day, decisionLabel, DIRECTIONS, JUSTIFICATION, pct, REASONS, scopeLabel, STATUS, statusOf } from "../cert";
 import Select from "./Select";
-import { Response, RESPONSES, SevTag } from "./Vulns";
+import { Due, Response, RESPONSES, SevTag } from "./Vulns";
 
 const ORDER = RESPONSES.map(([k]) => k) as Resp[];
 const LABEL = Object.fromEntries(RESPONSES.map(([k, l]) => [k, l])) as Record<Resp, string>;
@@ -48,10 +48,10 @@ export function ThreatCard({ c }: { c: CveContext }) {
       <h2 id="threat-title">Menace et scores</h2>
       <p className="card-sub">Ce qu'on sait de l'exploitation, et le score CVSS de chaque source</p>
       <ul className="cert-facts">
-        <li>{f.kev ? <span className="badge tone-fail">Exploitée (KEV){f.kev_added ? ` depuis le ${day(f.kev_added)}` : ""}</span> : <span className="badge tone-muted">KEV : non</span>}
+        <li>{f.kev ? <span className="badge tone-fail">Exploitée (KEV){f.kev_added ? ` depuis le ${day(f.kev_added)}` : ""}</span> : <span className="badge tone-muted">{f.kev_read === false ? "KEV : catalogue non configuré" : "KEV : non"}</span>}
           {f.ransomware && <span className="badge tone-fail">Campagne de rançongiciel</span>}</li>
         <li>{f.certfr ? <a className="badge tone-fail" href={`https://www.cert.ssi.gouv.fr/alerte/${f.certfr}/`} target="_blank" rel="noreferrer">Alerte CERT-FR {f.certfr}{f.certfr_published ? ` du ${day(f.certfr_published)}` : ""}</a>
-          : <span className="badge tone-muted">CERT-FR : aucune alerte</span>}</li>
+          : <span className="badge tone-muted">{f.certfr_read === false ? "CERT-FR : alertes non configurées" : "CERT-FR : aucune alerte"}</span>}</li>
         <li><span className={`badge ${f.epss_peak != null && f.epss_peak >= f.threshold ? "tone-warn" : "tone-muted"}`}
           title="Probabilité d'exploitation dans les 30 jours (EPSS), au plus haut des 30 derniers jours">EPSS {pct(f.epss_peak ?? f.epss)}{f.epss != null && f.epss_peak != null && f.epss_peak > f.epss ? ` (aujourd'hui ${pct(f.epss)})` : ""} · seuil {pct(f.threshold)}</span></li>
       </ul>
@@ -95,7 +95,7 @@ function ProjectRow({ p }: { p: CveProject }) {
         {p.env_vector && <span className="muted small vuln-title mono break" title="Vecteur environnemental">{p.env_vector.split("/").filter((m) => /^(CR|IR|AR|M\w+):/.test(m)).join(" ")}</span>}</td>
       <td>{p.policy !== p.response ? <span className="cert-score"><Response r={p.policy} /> <span aria-hidden="true">→</span><span className="sr-only">devient</span> <Response r={p.response} /></span> : <Response r={p.response} />}
         {p.decision && <span className="muted small vuln-title">décision de la cellule cyber</span>}</td>
-      <td>{p.deadline_at ? day(p.deadline_at) : "sans délai"}</td>
+      <td>{p.deadline_at ? <Due at={Date.parse(p.deadline_at)} /> : "sans délai"}</td>
     </tr>
   );
 }

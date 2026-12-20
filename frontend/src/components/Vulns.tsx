@@ -60,22 +60,26 @@ export function Exploitation({ kev, epss }: { kev?: boolean; epss?: number | nul
 
 /** Days and hours as a person says them: "3 h", "12 j", "1 an". */
 export function span(hours: number) {
-  return hours < 48 ? `${Math.round(hours)} h` : hours < 730 * 24 ? `${Math.round(hours / 24)} j` : `${Math.round(hours / 8760)} an${hours >= 1.5 * 8760 ? "s" : ""}`;
+  // Non-breaking: « 36 j » never splits at the end of a line.
+  return hours < 48 ? `${Math.round(hours)}\u00a0h` : hours < 730 * 24 ? `${Math.round(hours / 24)}\u00a0j` : `${Math.round(hours / 8760)}\u00a0an${hours >= 1.5 * 8760 ? "s" : ""}`;
+}
+
+/** A correction deadline, everywhere the same: « avant le 12 déc. », and once past « échue le 12 déc. +8 j ». */
+export function Due({ at }: { at: number }) {
+  const on = new Date(at).toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
+  return at < Date.now() ? <span className="age-late small"><span className="due">échue le {on}</span> <span className="badge tone-fail">+{span((Date.now() - at) / 3_600_000)}</span></span> : <span className="due">avant le {on}</span>;
 }
 
 /** How long a vulnerability has been open, and whether it is past the correction deadline of its severity. */
 export function Age({ since, overdue, deadline }: { since: string | null; overdue: boolean; deadline?: number }) {
   if (!since) return <span className="muted small">date inconnue</span>;
   const age = span((Date.now() - Date.parse(since)) / 3_600_000);
-  // The deadline as a date: « before 12/12 » is what a developer plans with.
-  const due = deadline && !overdue ? <span className="due"> · avant le {new Date(Date.parse(since) + deadline * 3_600_000).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}</span> : null;
-  // Late: the date it fell due and by how much, not the age, which read as the delay itself.
   const dueAt = deadline ? Date.parse(since) + deadline * 3_600_000 : null;
+  const title = `Ouverte depuis ${age}${deadline ? `, délai de correction : ${span(deadline)}` : ""}`;
+  // Late: the date it fell due and by how much, not the age, which read as the delay itself.
   return overdue
-    ? <span className="age-late" title={`Ouverte depuis ${age}${deadline ? `, délai de correction : ${span(deadline)}` : ""}`}>{dueAt
-      ? <>échue le {new Date(dueAt).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} <span className="badge tone-fail">+{span((Date.now() - dueAt) / 3_600_000)}</span></>
-      : <>{age} <span className="badge tone-fail">hors délai</span></>}</span>
-    : <span className="muted small" title={deadline ? `Délai de correction : ${span(deadline)}` : undefined}>{age}{due}</span>;
+    ? <span title={title}>{dueAt ? <Due at={dueAt} /> : <span className="age-late">{age} <span className="badge tone-fail">hors délai</span></span>}</span>
+    : <span className="muted small" title={title}>{age}{dueAt && dueAt > Date.now() ? <> · <Due at={dueAt} /></> : null}</span>;
 }
 
 // SSVC responses (D14), most urgent first, with what puts a vulnerability there and the tone of their badge.

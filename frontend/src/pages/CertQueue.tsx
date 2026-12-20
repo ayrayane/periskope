@@ -6,7 +6,7 @@ import { Link } from "react-router-dom";
 import { api, ApiError, CertQueue as Queue, Decision, DtWork, meQuery, QueueKey } from "../api";
 import { cvss, day, decisionLabel, JUSTIFICATION, scopeLabel, STATUS, statusOf } from "../cert";
 import { RefuseButton } from "../components/CertPanel";
-import { Skeleton } from "../components/status";
+import { QueryError, Skeleton } from "../components/status";
 import { Response, RESPONSES } from "../components/Vulns";
 
 type Kind = keyof Queue["counts"];
@@ -56,8 +56,8 @@ export default function CertQueue() {
     },
     onSuccess: () => { setSelected(new Set()); for (const k of ["cert-queue", "cert-summary", "vulns", "cve-context", "cve-sheet"]) client.invalidateQueries({ queryKey: [k] }); },
   });
-  if (q.isError) return <><h1 tabIndex={-1}>À arbitrer</h1><p className="error" role="alert">{(q.error as ApiError).status === 404
-    ? "Cet espace est réservé à la cellule cyber, aux auditeurs et aux administrateurs de Periskope." : (q.error as Error).message}</p></>;
+  if (q.isError) return <><h1 tabIndex={-1}>À arbitrer</h1>{(q.error as ApiError).status === 404
+    ? <p className="error" role="alert">Cet espace est réservé à la cellule cyber, aux auditeurs et aux administrateurs de Periskope.</p> : <QueryError q={q} />}</>;
   const data = q.data;
   const rows: Row[] = data ? [
     ...data.threats.map((x) => keyRow("threats", x)), ...data.proposals.map((d) => decisionRow("proposals", d)),

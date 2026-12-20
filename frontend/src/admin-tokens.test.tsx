@@ -20,7 +20,7 @@ function page(collector = true) {
     if (url.endsWith("/tokens")) { checked = collector; return { ok: true, status: 202, json: async () => ({ queued: true }) }; }
     const body = url.includes("/overview")
       ? { instances: [checked ? instance("2026-12-13T09:00:00Z", "ok", "refused") : instance(BEFORE, "ok", "ok", collector)], runs_24h: [], active: [], failures_24h: [] }
-      : url.includes("/settings") ? { values: {}, changed: {} } : { items: [] };
+      : url.includes("/settings") ? { values: {}, changed: {} } : url.endsWith("/checks") ? [] : { items: [] };
     return { ok: true, status: 200, json: async () => body };
   });
   render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><Admin /></MemoryRouter></QueryClientProvider>);
@@ -51,7 +51,7 @@ test("« Vérifier les clés » asks the scheduler, then shows each source and w
       { source: "dependency-track", host: "dt.local", state: "refused" }, { source: "harbor", host: "harbor.local", state: "ok" },
       { source: "nexus", host: "nexus.local", state: "missing" }] } : null;
     const body = url.includes("/overview") ? { instances: [], sources, scheduler: true, runs_24h: [], active: [], failures_24h: [] }
-      : url.includes("/settings") ? { values: {}, changed: {} } : { items: [] };
+      : url.includes("/settings") ? { values: {}, changed: {} } : url.endsWith("/checks") ? [] : { items: [] };
     return { ok: true, status: 200, json: async () => body };
   });
   render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><Admin /></MemoryRouter></QueryClientProvider>);
@@ -69,7 +69,7 @@ test("each workspace lists its own services: its Dependency-Track and Harbor, or
       { source: "harbor", host: "harbor.local", state: "refused", workspaces: ["gl"] }, { source: "argocd", host: "argo.local", state: "ok", workspaces: [] }] };
     const other = { ...instance(BEFORE, "ok", "ok"), slug: "gl-2", name: "GitLab Brest", sonar_token: null };
     const body = url.includes("/overview") ? { instances: [instance(BEFORE, "ok", "ok"), other], sources, scheduler: true, runs_24h: [], active: [], failures_24h: [] }
-      : url.includes("/settings") ? { values: {}, changed: {} } : { items: [] };
+      : url.includes("/settings") ? { values: {}, changed: {} } : url.endsWith("/checks") ? [] : { items: [] };
     return { ok: true, status: 200, json: async () => body };
   });
   render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><Admin /></MemoryRouter></QueryClientProvider>);

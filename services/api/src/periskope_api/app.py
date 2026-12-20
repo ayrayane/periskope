@@ -6,6 +6,7 @@ import base64
 import csv
 import io
 import json
+import math
 import re
 import time
 from collections import Counter
@@ -13,6 +14,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
+from zoneinfo import ZoneInfo
 
 import asyncpg
 from arq import create_pool
@@ -60,6 +62,10 @@ async def lifespan(app: FastAPI):
 KNOWN_PARAMS: dict[int, frozenset[str]] = {}
 
 
+class UnknownParam(Exception):
+    """A filter the route does not know; answered by unknown_param."""
+
+
 def known_params(request: Request) -> None:
     """A misspelt filter (`environment` for `env`, `base` for `against`) would widen the answer without a word: refused instead."""
     route = request.scope["route"]
@@ -68,13 +74,15 @@ def known_params(request: Request) -> None:
         known = KNOWN_PARAMS[id(route)] = frozenset(
             f.alias for f in get_flat_params(route.dependant) if isinstance(f.field_info, fastapi_params.Query))
     if unknown := sorted(set(request.query_params) - known):
-        raise HTTPException(422, f"paramètre inconnu : {', '.join(unknown)} (acceptés : {', '.join(sorted(known)) or 'aucun'})")
+        raise UnknownParam(f"paramètre inconnu : {', '.join(unknown)} (acceptés : {', '.join(sorted(known)) or 'aucun'})")
 
 
 # The route map is public only when asked for (chart value api.docs): it tells an attacker where to knock.
 DOCS = env("API_DOCS", "false") == "true"
 app = FastAPI(title="Periskope", lifespan=lifespan, openapi_url="/api/v1/openapi.json" if DOCS else None,
-              docs_url="/api/v1/docs" if DOCS else None, redoc_url=None, dependencies=[Depends(known_params)])
+              docs_url="/api/v1/docs" if DOCS else None, redoc_url=None, dependencies=[Depends(known_params)],
+              # A final slash is a missing route: the redirect told a reserved route apart from none, and left for http:// behind the ingress.
+              redirect_slashes=False)
 app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 
@@ -105,6 +113,22 @@ async def http_error(_: Request, e: StarletteHTTPException) -> JSONResponse:
     answer = problem(e.status_code, e.detail)
     answer.headers.update(e.headers or {})
     return answer
+
+
+RESERVED = ("/api/v1/admin", "/api/v1/cert", "/api/v1/profiles")
+
+
+@app.exception_handler(UnknownParam)
+async def unknown_param(request: Request, e: UnknownParam) -> JSONResponse:
+    """The check runs before the token and the role are read: whoever may not call the route gets that refusal, never its filters."""
+    if not request.url.path.endswith(("/health", "/callback")):
+        try:
+            me = who() if (who := app.dependency_overrides.get(current)) else await current(request.headers.get("authorization"))
+        except HTTPException as refused:
+            return await http_error(request, refused)
+        if request.url.path.startswith(RESERVED) and not (me.admin or me.reads_all or me.cyber):
+            return problem(404, "Not Found")
+    return problem(422, str(e))
 
 
 @app.exception_handler(RequestValidationError)
@@ -423,7 +447,7 @@ async def projects_summary(me: Me, instance: str | None = None, namespace: str |
         f" count(*) FILTER (WHERE {st} = 'unknown') AS unknown, count(*) FILTER (WHERE {st} NOT IN ('not_applicable', 'out_of_scope')) AS counted"
         f" FROM projects p JOIN project_state s ON s.project_id = p.id, jsonb_each(s.statuses) d, unnest(${n}::text[], ${n + 1}::int[]) AS lv(name, level)"
         f" WHERE {where} AND lv.name = d.key AND lv.level <= p.target_level GROUP BY d.key", *params, NAMES, LEVELS)
-    gaps = sorted(({"activity": g["activity"], "level": g["level"], "missing": g["partial"] + g["not_done"], "measured": g["done"] + g["partial"] + g["not_done"]}
+    gaps = sorted(({"activity": g["activity"], "level": g["level"], "missing": g["partial"] + g["not_done"], "partial": g["partial"], "measured": g["done"] + g["partial"] + g["not_done"]}
                    for g in per if g["partial"] + g["not_done"]), key=lambda g: (-g["missing"], g["level"], g["activity"]))
     analysed = row.pop("with_statuses")
     practices_avg = {"projects": analysed, **{k: sum(g[c] for g in per) / analysed for k, c in (
@@ -473,8 +497,10 @@ RANK = rank("f->>'severity'")
 @api.get("/vulnerabilities")
 async def list_vulnerabilities(me: Me, instance: str | None = None, namespace: str | None = None, environment: Env = None, q: str | None = Query(None, max_length=100),
                                severity: Literal["critical", "high", "medium", "low", "info", "unknown"] | None = None, contested: bool = False,
+                               response: Literal["immediate", "out_of_cycle", "scheduled", "deferred"] | None = None, late: bool = False, kev: bool = False,
                                project: str | None = Query(None, max_length=500)) -> dict:
     """Open vulnerabilities of the scope grouped by CVE (by title without one): worst severity and how many projects each touches.
+    `response`, `late` (past its deadline in a project at least) and `kev` (exploited) list what the dashboard counts.
     `project` (a path, with `instance`) narrows it to one project, for its own page."""
     if project and not instance:
         raise HTTPException(422, "project se donne avec instance : un même chemin peut exister sur deux instances")
@@ -489,15 +515,23 @@ async def list_vulnerabilities(me: Me, instance: str | None = None, namespace: s
         params.append(q)
         where += f" AND (strpos(lower(f->>'key'), lower(${len(params)})) > 0 OR strpos(lower(f->>'title'), lower(${len(params)})) > 0)"
     # Filtered here, not in the page: past the 1 000 first, a severity the page filtered itself would come back incomplete.
-    having = ""
+    keep = []
     if severity:
         params.append(SEVERITIES.index(severity) + 1)
-        having = f" HAVING min({RANK}) = ${len(params)}"
+        keep.append(f"min({RANK}) = ${len(params)}")
     if contested:
         # The sources disagree on its CVSS score: the CERT arbitrates.
         where += " AND coalesce((f->>'contested')::boolean, false)"
     # shortcut: the 1 000 most severe and widespread; a search or a severity narrows the rest.
     r = await rules(state["db"])
+    if response:
+        params.append(RESPONSES.index(response) + 1)
+        keep.append(f"min({respond_rank(r.response)}) = ${len(params)}")
+    if late:
+        keep.append(f"bool_or({overdue(r)})")
+    if kev:
+        keep.append(f"bool_or({KEV})")
+    having = f" HAVING {' AND '.join(keep)}" if keep else ""
     rows = await state["db"].fetch(
         f"SELECT f->>'key' AS key, bool_or((f->>'cve')::boolean) AS cve, min(f->>'title') AS title, min({RANK}) AS rank, count(*) AS projects,"
         f" min({respond_rank(r.response)}) AS rrank, bool_or({KEV}) AS kev, max({EPSS}) AS epss, max(e.percentile) AS percentile,"
@@ -553,6 +587,12 @@ async def projects_trend(me: Me, instance: str | None = None, namespace: str | N
     months = await state["db"].fetch(
         "SELECT h.month, avg(h.score) AS score, count(*) AS projects FROM history_monthly h JOIN projects p ON p.id = h.project_id"
         f" WHERE {where} AND h.score IS NOT NULL AND h.month > now() - interval '12 months' GROUP BY h.month ORDER BY h.month", *params)
+    # The month's move on the projects measured both months: an average over other projects each month moves without anybody moving.
+    change = await state["db"].fetchrow(
+        "SELECT a.month AS since, avg(h.score - a.score) AS delta, count(*) AS projects FROM history_monthly h JOIN projects p ON p.id = h.project_id"
+        " JOIN history_monthly a ON a.project_id = h.project_id AND a.month = h.month - interval '1 month'"
+        f" WHERE {where} AND h.score IS NOT NULL AND a.score IS NOT NULL AND h.month = ${len(params) + 1} GROUP BY a.month",
+        *params, months[-1]["month"]) if months else None
     n = len(params)
     declining = await state["db"].fetch(
         # comparable: both scores computed on the same check catalogue (unknown before 1.11.0 counts as different).
@@ -563,7 +603,7 @@ async def projects_trend(me: Me, instance: str | None = None, namespace: str | N
         f" AND r.status = 'succeeded' AND r.score IS NOT NULL AND r.created_at < now() - make_interval(days => ${n + 1}::int)"
         " ORDER BY r.created_at DESC LIMIT 1) b ON true"
         f" WHERE {where} AND s.score < b.score - ${n + 2}::real ORDER BY s.score - b.score, p.path LIMIT 10", *params, days, drop)
-    return {"months": [dict(m) for m in months], "declining": [dict(d) for d in declining]}
+    return {"months": [dict(m) for m in months], "change": dict(change) if change else None, "declining": [dict(d) for d in declining]}
 
 
 def child_key(instance: str | None, namespace: str | None, params: list) -> str:
@@ -641,13 +681,23 @@ async def export_csv(me: Me, filters: Annotated[ListFilters, Depends()], instanc
     async def lines():
         buf = io.StringIO()
         w = csv.writer(buf, delimiter=";")
+        # Dates a spreadsheet reads as dates, in the time zone the screens use, named in the header; whole numbers rounded as the
+        # screens do (Python rounds 12.5 to 12).
+        tz = env("TIMEZONE", "Europe/Paris")
+
+        def when(at: datetime | None) -> str | None:
+            return at.astimezone(ZoneInfo(tz)).strftime("%Y-%m-%d %H:%M") if at else None
+
+        def whole(x: float | None) -> int | None:
+            return None if x is None else math.floor(x + 0.5)
+
         buf.write("\ufeff")  # Excel reads UTF-8 only with a BOM
         if detail:
             # Each line says which analysis it comes from: an evidence without its date, commit and catalogue proves nothing to an auditor.
             w.writerow(["instance", "groupe", "projet", "dimension", "pratique", "niveau", "dans la cible", "statut", "preuves",
-                        "analyse", "commit", "date analyse (UTC)", "catalogue"])
+                        "analyse", "commit", f"date analyse ({tz})", "catalogue"])
         else:
-            w.writerow(["instance", "groupe", "projet", "environnement", "niveau cible", "score", "couverture", "derniere reussite", "en echec",
+            w.writerow(["instance", "groupe", "projet", "environnement", "niveau cible", "score", "couverture", f"derniere reussite ({tz})", "en echec",
                         "en place", "partielles", "absentes", "indeterminees"])
         yield buf.getvalue()
         buf.seek(0)
@@ -663,12 +713,11 @@ async def export_csv(me: Me, filters: Annotated[ListFilters, Depends()], instanc
                     counts = Counter(v.get("status") for name, v in statuses.items() if ACTIVITIES[name].level <= r["target_level"])
                     w.writerow([cell(x) for x in (r["instance"], r["namespace_path"], r["path"], " ".join(e for e in ENVS if e in r["topics"]), r["target_level"],
                                 # Whole numbers, as the screens show them: « 56.3 » reads as text, or a date, in a French spreadsheet.
-                                None if r["score"] is None else round(r["score"]), None if r["coverage"] is None else round(r["coverage"]),
-                                r["last_success_at"].isoformat(timespec="minutes") if r["last_success_at"] else None, r["last_error"],
+                                whole(r["score"]), whole(r["coverage"]), when(r["last_success_at"]), r["last_error"],
                                 counts["implemented"], counts["partial"], counts["not_implemented"], counts["unknown"])])
                 else:
                     results = r["results"] or {}
-                    run = (r["run_id"], (r["commit_sha"] or "")[:12], r["finished_at"].isoformat(timespec="minutes") if r["finished_at"] else None, r["catalog_version"])
+                    run = (r["run_id"], (r["commit_sha"] or "")[:12], when(r["finished_at"]), r["catalog_version"])
                     # A project never analysed still has its line: its absence from the file would go unnoticed.
                     if not statuses:
                         w.writerow([cell(x) for x in (r["instance"], r["namespace_path"], r["path"], None, None, None, None, "jamais analysé", None, None, None, None, None)])
@@ -721,13 +770,15 @@ async def branch_scores(instance: str, path: str, me: Me) -> list[dict]:
     p = await project_row(me, instance, path)
     rows = await state["db"].fetch(
         "SELECT b.branch, last.id AS last_id, last.status AS last_status, last.created_at AS last_at,"
-        " ok.id AS run_id, ok.score, ok.coverage, ok.finished_at, ok.commit_sha"
+        " ok.id AS run_id, ok.score, ok.coverage, ok.finished_at, ok.commit_sha, ok.catalog_version"
         " FROM (SELECT DISTINCT branch FROM runs WHERE project_id = $1) b"
         " JOIN LATERAL (SELECT id, status, created_at FROM runs WHERE project_id = $1 AND branch = b.branch ORDER BY created_at DESC LIMIT 1) last ON true"
-        " LEFT JOIN LATERAL (SELECT id, score, coverage, finished_at, commit_sha FROM runs"
+        " LEFT JOIN LATERAL (SELECT id, score, coverage, finished_at, commit_sha, catalog_version FROM runs"
         "  WHERE project_id = $1 AND branch = b.branch AND status = 'succeeded' ORDER BY created_at DESC LIMIT 1) ok ON true"
         " ORDER BY b.branch <> $2, b.branch LIMIT 200", p["id"], p["default_branch"])
-    return [dict(r) for r in rows]
+    # comparable: judged on the same check catalogue as the reference's latest score; else their gap is the catalogue's too.
+    ref = next((r["catalog_version"] for r in rows if r["branch"] == p["default_branch"]), None)
+    return [{**{k: v for k, v in r.items() if k != "catalog_version"}, "comparable": ref is not None and r["catalog_version"] == ref} for r in rows]
 
 
 @api.get("/projects/{instance}/{path:path}/branches")

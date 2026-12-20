@@ -314,6 +314,17 @@ def test_ledger_indicators_and_alerts(dt_env, database_url, monkeypatch, tmp_pat
     # Detected 400 days ago, fixed today: a CVE to fix « Immédiat » (Log4Shell, exploited, in prod) fixed late, open 400 days.
     assert [(r["key"], r["response"]) for r in rows if r["key"] == "CVE-2021-44228"] == [("CVE-2021-44228", "immediate")]
     assert (this["immediate_fixed"], this["immediate_on_time"]) == (1, 0) and this["days"]["immediate"] == pytest.approx(400, abs=1)
+
+    # Back an hour later: nothing was fixed, whatever the ledger closed meanwhile.
+    async def ledger(sql):
+        pool = await connect(database_url)
+        await pool.execute(sql)
+        await pool.close()
+    asyncio.run(ledger("INSERT INTO vuln_ledger (project_id, key, opened_at, priority, response, deadline_at)"
+                       " SELECT project_id, key, closed_at + interval '1 hour', priority, response, deadline_at FROM vuln_ledger WHERE key = 'CVE-2021-44228'"))
+    this = api.get("/api/v1/indicators?months=3").json()["months"][-1]
+    assert (this["immediate_fixed"], this["days"]["immediate"]) == (0, None)
+    asyncio.run(ledger("DELETE FROM vuln_ledger WHERE key = 'CVE-2021-44228' AND closed_at IS NULL"))
     assert ind["sbom"] == {"bricks": 5, "with_sbom": 4} and ind["exceptions"] == {"active": 0, "expired": 1}   # every delivered brick; lib has none
 
     # Alerts: each new critical (here the DT critical of « mystery » has no project) once, the stale NVD mirror once a day.

@@ -23,7 +23,7 @@ export default function Welcome({ s, analyse, onClose }: { s?: Summary; analyse:
   return (
     <section className="card welcome" aria-labelledby="welcome-title">
       <div className="welcome-head">
-        <h2 id="welcome-title">Par où commencer</h2>
+        <h2 id="welcome-title" tabIndex={-1}>Par où commencer</h2>
         <button type="button" className="btn-soft" onClick={onClose}>Masquer ce guide</button>
       </div>
       <p className="card-sub">Periskope vérifie chaque projet GitLab sur les pratiques DevSecOps : ce qui est en place, ce qui manque, et comment l'ajouter. Trois façons de démarrer :</p>

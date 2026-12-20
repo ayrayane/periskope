@@ -14,5 +14,5 @@ def test_diff_sorts_gains_losses_and_changes():
     assert [x["check"] for x in d["changed"]] == ["c"]
 
 
-def test_missing_check_counts_as_unknown():
-    assert diff({}, {"x": r("pass")})["gained"][0]["before"] == "unknown"
+def test_a_check_one_catalogue_does_not_know_is_no_change():
+    assert diff({"old": r("pass"), "x": r("pass")}, {"new": r("pass"), "x": r("pass")}) == {"gained": [], "lost": [], "changed": []}

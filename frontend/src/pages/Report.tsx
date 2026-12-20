@@ -4,7 +4,8 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api, DEMO, Indicators, meQuery, ProjectRow, Summary, tenantLabel } from "../api";
 import { ENVS, scopeQuery, HeatmapCard, TrendCard } from "../components/Pilot";
 import { useScopeData } from "../components/GroupNav";
-import { Freshness, QueryError, Skeleton, when } from "../components/status";
+import { DtNotice } from "../components/Dtrack";
+import { Freshness, NotFound, QueryError, Skeleton, when } from "../components/status";
 import { dimension, practice } from "../labels";
 import { NOT_MEASURED, urgent } from "../components/Vulns";
 
@@ -32,10 +33,11 @@ export default function Report() {
   const projects = useQuery({ queryKey: ["report-projects", qs], queryFn: () => allProjects(qs) });
   const indicators = useQuery({ queryKey: ["indicators", qs], queryFn: () => api<Indicators>(`/indicators?${qs}${qs ? "&" : ""}months=6`) });
   const s = summary.data;
-  const scope = (namespace ? `Groupe ${namespace}${inst ? ` · ${inst.name}` : ""}` : inst ? inst.name : tenantLabel(me.data))
+  const scope = (namespace ? `Groupe ${namespace} · ${inst?.name ?? instance}` : inst ? inst.name : instance ?? tenantLabel(me.data))
     + (env ? ` · Environnement : ${ENVS.find(([k]) => k === env)?.[1] ?? env}` : "");
   const today = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeStyle: "short" }).format(new Date());
 
+  if (instance && instances.length && !inst) return <NotFound why={`Aucun workspace « ${instance} » dans votre périmètre.`} />;
   if (summary.isError) return <QueryError q={summary} />;
   if (!s) return <Skeleton lines={8} label="Préparation du rapport…" />;
   const weakest = Object.entries(s.dimensions).sort((a, b) => a[1] - b[1])[0];
@@ -46,7 +48,7 @@ export default function Report() {
         <button type="button" className="btn-ink" onClick={() => window.print()}>Imprimer ou enregistrer en PDF</button>
         <span className="muted small">Dans la fenêtre d'impression, choisissez « Enregistrer au format PDF ».</span>
       </div>}
-      <header className="report-head">
+      <header className="report-head banner">
         <p className="report-eyebrow">Rapport DevSecOps · référentiel OWASP DSOMM 5.0.2</p>
         <h1 id="report-title" tabIndex={-1}>{scope}</h1>
         <p className="muted">Établi par Periskope le {today}, à partir des dernières analyses de la branche de référence de chaque projet.</p>
@@ -65,6 +67,8 @@ export default function Report() {
         <div><b>{s.failed}</b><span>en échec (source injoignable)</span></div>
       </section>
 
+      <DtNotice />
+      {indicators.isError && <QueryError q={indicators} />}
       {indicators.isLoading ? <Skeleton lines={6} label="Chargement des indicateurs…" /> : indicators.data && indicators.data.months.length > 0 && <Kpis i={indicators.data} open={s.vulns} />}
 
       <section className="report-block">
@@ -175,8 +179,8 @@ function Kpis({ i, open }: { i: Indicators; open: Summary["vulns"] }) {
           <span>CVE Immédiat encore ouvertes aujourd'hui, dont {open.overdue.immediate ?? 0} hors délai</span></div>}
         <div><b className={last.days.immediate != null && last.days.immediate > 7 ? "t-fail" : ""}>{days(last.days.immediate)}</b><span>délai moyen de correction d'une CVE Immédiat</span></div>
         <div><b className={trend > 0 ? "t-fail" : trend < 0 ? "t-pass" : ""}>{last.overdue_stock}</b><span>CVE ouvertes hors délai ({trend > 0 ? `+${trend} sur un mois` : trend < 0 ? `${trend} sur un mois` : "stable sur un mois"})</span></div>
-        <div><b className={i.sbom && i.sbom.bricks && i.sbom.with_sbom < i.sbom.bricks ? "t-fail" : "t-pass"}>{i.sbom?.bricks ? `${Math.round((100 * i.sbom.with_sbom) / i.sbom.bricks)} %` : "—"}</b>
-          <span>briques en prod avec un SBOM{i.sbom ? ` (${i.sbom.with_sbom} sur ${i.sbom.bricks})` : " (Dependency-Track non configuré)"}</span></div>
+        <div><b className={!i.sbom?.bricks ? "" : i.sbom.with_sbom < i.sbom.bricks ? "t-fail" : "t-pass"}>{i.sbom?.bricks ? `${Math.round((100 * i.sbom.with_sbom) / i.sbom.bricks)} %` : "—"}</b>
+          <span>briques en prod avec un SBOM{!i.sbom ? " (Dependency-Track non configuré)" : !i.sbom.bricks ? " (aucune brique connue de Dependency-Track)" : ` (${i.sbom.with_sbom} sur ${i.sbom.bricks})`}</span></div>
         <div><b className={i.exceptions?.expired ? "t-fail" : ""}>{i.exceptions ? i.exceptions.expired : "—"}</b><span>exceptions expirées, sur {i.exceptions ? i.exceptions.active + i.exceptions.expired : 0} acceptées</span></div>
         {(() => {
           const n = (k: keyof typeof decided) => decided[k] ?? 0;

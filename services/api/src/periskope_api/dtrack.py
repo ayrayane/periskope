@@ -13,7 +13,7 @@ from periskope_core.versions import below, fixed_in, package
 from periskope_db import Viewer
 from periskope_db import settings as hot
 from periskope_db.dt import OUTSIDE
-from periskope_db.vulns import RESPONSES
+from periskope_db.vulns import HELD, RESPONSES
 
 # Status of a DT finding: open, not concerned (VEX: not affected, false positive), an accepted exception, or resolved.
 STATUS = ("CASE WHEN f.state = 'RESOLVED' THEN 'resolved' WHEN f.state IN ('NOT_AFFECTED', 'FALSE_POSITIVE') THEN 'not_concerned'"
@@ -258,11 +258,11 @@ def router(state: dict[str, Any], current, scoped) -> APIRouter:
         db = state["db"]
         n = len(params) + 1
         monthly = await db.fetch(
-            "SELECT m.month, count(*) FILTER (WHERE l.response = 'immediate' AND l.closed_at >= m.month AND l.closed_at < m.month + interval '1 month') AS immediate_fixed,"
+            f"SELECT m.month, count(*) FILTER (WHERE l.response = 'immediate' AND l.closed_at >= m.month AND l.closed_at < m.month + interval '1 month' AND {HELD}) AS immediate_fixed,"
             " count(*) FILTER (WHERE l.response = 'immediate' AND l.closed_at >= m.month AND l.closed_at < m.month + interval '1 month'"
-            "   AND (l.deadline_at IS NULL OR l.closed_at <= l.deadline_at)) AS immediate_on_time,"
+            f"   AND (l.deadline_at IS NULL OR l.closed_at <= l.deadline_at) AND {HELD}) AS immediate_on_time,"
             + ", ".join(f" avg(extract(epoch FROM l.closed_at - l.opened_at) / 86400) FILTER (WHERE l.response = '{k}' AND l.closed_at >= m.month"
-                        f" AND l.closed_at < m.month + interval '1 month') AS days_{k}" for k in RESPONSES) +
+                        f" AND l.closed_at < m.month + interval '1 month' AND {HELD}) AS days_{k}" for k in RESPONSES) +
             f", count(*) FILTER (WHERE l.opened_at < least(m.month + interval '1 month', now()) AND (l.closed_at IS NULL OR l.closed_at >= least(m.month + interval '1 month', now()))"
             f"   AND l.deadline_at < least(m.month + interval '1 month', now())) AS overdue_stock"
             f" FROM generate_series(date_trunc('month', now()) - make_interval(months => ${n} - 1), date_trunc('month', now()), interval '1 month') AS m(month)"

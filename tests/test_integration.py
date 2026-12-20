@@ -553,6 +553,16 @@ def test_scope_api(client, db, tmp_path):
     trend = client.get("/api/v1/projects/trend?instance=gl").json()
     assert [d["path"] for d in trend["declining"]] == ["team-a/app"] and trend["declining"][0]["before"] == 100
     assert client.get("/api/v1/projects/trend?instance=gl&days=60").json()["declining"] == []
+    # The month's move is read on the projects measured both months, not on an average whose projects changed.
+    async def two_months():
+        pool = await connect(os.environ["PERISKOPE_DATABASE_URL"])
+        await pool.execute("DELETE FROM history_monthly")
+        await pool.execute("INSERT INTO history_monthly (project_id, month, score) SELECT id, m::date, s FROM projects, (VALUES"
+                           " (7, '2026-11-01', 60), (7, '2026-12-01', 50), (8, '2026-12-01', 100)) v(g, m, s) WHERE gitlab_id = g")
+        await pool.close()
+    asyncio.run(two_months())
+    trend = client.get("/api/v1/projects/trend?instance=gl").json()
+    assert (trend["change"]["since"], trend["change"]["delta"], trend["change"]["projects"]) == ("2026-11-01", -10, 1)
     flat = client.get("/api/v1/projects/export.csv?instance=gl").text.lstrip("\ufeff").splitlines()
     assert flat[0].startswith("instance;groupe;projet;environnement") and {tuple(line.split(";")[2:4]) for line in flat[1:]} == {
         ("team-a/app", "prod"), ("team-a/sub/lib", "dev")}
@@ -568,7 +578,7 @@ def test_scope_api(client, db, tmp_path):
     assert "attachment" in detail.headers["content-disposition"] and "Gestion de versions" in detail.text and "Version control" not in detail.text
     # Each evidence line names the analysis it comes from (id, commit, date, catalogue): what an auditor needs to check it.
     rows = list(csv.reader(io.StringIO(detail.text.lstrip("\ufeff")), delimiter=";"))
-    assert rows[0][-4:] == ["analyse", "commit", "date analyse (UTC)", "catalogue"]
+    assert rows[0][-4:] == ["analyse", "commit", "date analyse (Europe/Paris)", "catalogue"]
     assert all(r[9] and r[11] for r in rows[1:] if r[7] != "jamais analysé")
     client.who["v"] = Viewer(f"s-{uuid.uuid4().hex}", "nobody")
     assert client.get("/api/v1/projects/export.csv").text.lstrip("\ufeff").count("\n") == 1  # header only
@@ -596,6 +606,9 @@ def test_admin_routes(client):
     # Not even told the area exists: the same answer as a route that does not exist.
     refused, missing = client.get("/api/v1/admin/overview"), client.get("/api/v1/admin/nothing-here")
     assert refused.status_code == missing.status_code == 404 and refused.json() == missing.json()
+    # Nor by a filter that route does not know, nor by a final slash.
+    for url in ("/api/v1/admin/audit?zz=1", "/api/v1/cert/queue?zz=1", "/api/v1/admin/overview/"):
+        assert client.get(url, follow_redirects=False).json() == missing.json(), url
     client.who["v"] = Viewer(f"s-{uuid.uuid4().hex}", "root", admin=True)
     overview = client.get("/api/v1/admin/overview").json()
     assert overview["instances"][0]["slug"] == "gl" and overview["instances"][0]["tracked"] == 4
@@ -714,13 +727,16 @@ def test_score_drop_alert_is_posted_once(database_url, tmp_path, monkeypatch):
 
 def test_stuck_run_no_longer_blocks_its_project(database_url):
     import asyncio
+    from datetime import timedelta
 
     from periskope_db import runs
     from periskope_scheduler import app as scheduler
 
+    nightly = []
+
     class Queue:
-        async def enqueue_job(self, *a, **kw):
-            return None
+        async def enqueue_job(self, name, *a, **kw):
+            nightly.append(a[0] if a else None)
 
     async def scenario():
         pool = await connect(database_url)
@@ -731,7 +747,15 @@ def test_stuck_run_no_longer_blocks_its_project(database_url):
         await pool.execute("INSERT INTO runs (project_id, branch, trigger, status, created_at, started_at, referential_version)"
                            " VALUES ($1, 'main', 'nightly', 'running', now() - interval '3 hours', now() - interval '3 hours', '5.0.2')", pid)
         scheduler.state.update(db=pool, arq=Queue())
+        # Analysed yesterday afternoon, due again later today: tonight's review takes it, it does not wait for tomorrow's.
+        due = await scheduler.state["db"].fetchval("SELECT date_trunc('day', now() AT TIME ZONE $1) AT TIME ZONE $1 + interval '23 hours'", str(scheduler.TZ))
+        await pool.execute("INSERT INTO project_state (project_id, next_due_at) VALUES ($1, $2)", pid, due)
         await scheduler.catch_up()
+        assert pid in nightly
+        nightly.clear()
+        await pool.execute("UPDATE project_state SET next_due_at = $2 WHERE project_id = $1", pid, due + timedelta(hours=2))
+        await scheduler.catch_up()
+        assert pid not in nightly  # tomorrow's
         run_id = await runs.create(pool, pid, "main", "user", "alice")  # would raise AlreadyActive before
         await pool.close()
         return run_id
@@ -1039,6 +1063,10 @@ def test_exploitation_feeds_set_response_and_deadline(client, database_url, monk
     assert summary["vulns"]["overdue"] == {"immediate": 1, "out_of_cycle": 1, "scheduled": 0}
     assert summary["feeds"]["kev"]["rows"] == 1 and summary["feeds"]["kev"]["error"] == "JSONDecodeError"
     assert "nexus.internal" not in str(summary["feeds"])  # the internal address is never shown to users
+    # The dashboard's counts open the list they count.
+    listed = lambda q: [v["key"] for v in client.get(f"/api/v1/vulnerabilities?instance=gl&namespace=feeds&{q}").json()["items"]]
+    assert listed("kev=true") == listed("response=immediate") == ["CVE-2023-0001"]
+    assert listed("late=true") == ["CVE-2023-0001", "CVE-2023-0003"] and listed("late=true&response=out_of_cycle") == ["CVE-2023-0003"]
     assert summary["feeds"]["epss"]["rows"] == 3 and summary["feeds"]["epss"]["published"].startswith("2026-11-08")
 
 

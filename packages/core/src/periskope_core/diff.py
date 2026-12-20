@@ -5,10 +5,11 @@ from typing import Any
 
 
 def diff(before: dict[str, Any], after: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
-    """before/after are runs' results ({check: {status, message}}); a check missing on one side is unknown there."""
+    """before/after are runs' results ({check: {status, message}}). Only the checks both analyses know: one that a newer catalogue
+    adds or drops says nothing about the project (the screen tells when the catalogues differ)."""
     out: dict[str, list[dict[str, Any]]] = {"gained": [], "lost": [], "changed": []}
-    for check in sorted(set(before) | set(after)):
-        a, b = before.get(check, {"status": "unknown", "message": ""}), after.get(check, {"status": "unknown", "message": ""})
+    for check in sorted(set(before) & set(after)):
+        a, b = before[check], after[check]
         if a["status"] == b["status"] and a["message"] == b["message"]:
             continue
         row = {"check": check, "before": a["status"], "after": b["status"], "before_message": a["message"], "after_message": b["message"]}

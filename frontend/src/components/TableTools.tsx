@@ -1,5 +1,18 @@
 // Table helpers: sortable column headers that announce their state (aria-sort), and a status filter that shows its counts.
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+
+/** A search field and its ?q=: what is typed goes to the address after a pause, what Back or a link puts in the address comes back to the field. */
+export function useUrlSearch(q: string, push: (value: string | null) => void) {
+  const [text, setText] = useState(q);
+  const sent = useRef(q), latest = useRef(push);
+  latest.current = push;
+  useEffect(() => { if (q !== sent.current) { sent.current = q; setText(q); } }, [q]);
+  useEffect(() => {
+    const t = setTimeout(() => { const v = text.trim(); if (v !== sent.current) { sent.current = v; latest.current(v || null); } }, 250);
+    return () => clearTimeout(t);
+  }, [text]);
+  return [text, setText] as const;
+}
 
 export type SortState<K extends string> = { key: K; dir: "asc" | "desc" };
 

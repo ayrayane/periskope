@@ -11,11 +11,15 @@ from periskope_core.models import Outcome
 from periskope_checks.context import LIVE_DAYS, Context
 from periskope_checks.registry import Depends, check
 
+SILENT = "Dependency-Track est configuré, mais rien n'y a été lu pour ce workspace"
+
 
 def unlinked(ctx: Context) -> Outcome | None:
     """Never a failure: Dependency-Track not read, or following no project of this instance, is said plainly."""
     if ctx.tracking is None:
         return Outcome.unknown("suivi des versions non lu")
+    if ctx.dt_silent():
+        return Outcome.unknown(SILENT)
     if not ctx.tracking["dt"]:
         return Outcome.unknown("Dependency-Track non relié à ce workspace")
     return None
@@ -59,6 +63,8 @@ async def sca(ctx: Context) -> Outcome:
         return Outcome.ok("dépendances analysées par Dependency Scanning")
     if types is None or ctx.tracking is None:
         return Outcome.unknown("artefacts ou suivi des versions illisibles")
+    if ctx.dt_silent():
+        return Outcome.unknown(SILENT)
     return Outcome.fail("aucune analyse des dépendances : ni SBOM dans Dependency-Track, ni rapport Dependency Scanning récent")
 
 

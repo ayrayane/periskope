@@ -1,6 +1,7 @@
 // Steering cards for a scope: environment filter, score trend and declining projects, heat map of children × DSOMM dimensions, exports.
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { QueryError } from "./status";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, download, Env, Heatmap, Instance, OverviewRow, Summary, Trend } from "../api";
 import { useScopeUrl, Where } from "./GroupNav";
@@ -49,10 +50,10 @@ export function TrendCard({ instance, namespace, env }: Scope) {
   const line = pts.map((m, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(m.score).toFixed(1)}`).join("");
   return (
     <section className="card trend" aria-labelledby="trend-title">
-      <h2 id="trend-title">Tendance {pts.length >= 2 && (() => {
-        // The change in figures, not only as a slope.
-        const d = Math.round(pts.at(-1)!.score - pts[0].score);
-        return <span className="muted small"><b className={d > 0 ? "t-pass" : d < 0 ? "t-fail" : ""}>{d > 0 ? `+${d}` : d === 0 ? "stable" : d}</b> depuis {MONTH.format(new Date(pts[0].month))}</span>;
+      <h2 id="trend-title">Tendance {t?.change && (() => {
+        // On the same projects both months: an average whose projects change moves without anybody moving.
+        const d = Math.round(t.change.delta), n = t.change.projects;
+        return <span className="muted small"><b className={d > 0 ? "t-pass" : d < 0 ? "t-fail" : ""}>{d > 0 ? `+${d}` : d === 0 ? "stable" : d}</b> depuis {MONTH.format(new Date(t.change.since))}, sur {n > 1 ? `les ${n} projets mesurés` : "le projet mesuré"} aux deux dates</span>;
       })()}</h2>
       <p className="card-sub">Score moyen du périmètre, mois par mois, et projets qui ont perdu plus de 5 points en 30 jours</p>
       {pts.length >= 2 ? (
@@ -73,7 +74,7 @@ export function TrendCard({ instance, namespace, env }: Scope) {
             <li key={`${d.instance}/${d.path}`}>
               <Link to={`/p/${d.instance}/${d.path}`}>{d.path.split("/").at(-1)}</Link>
               <Where instance={d.instance} path={d.path} />
-              <span className="decl-delta">{Math.round(d.before)} → {Math.round(d.score)} <b>▼ {Math.round(d.before - d.score)}</b>
+              <span className="decl-delta">{Math.round(d.before)} → {Math.round(d.score)} <b>▼ {Math.round(d.before) - Math.round(d.score)}</b>
                 {!d.comparable && <span className="muted small" title="Les deux scores n'ont pas été calculés sur le même catalogue de preuves"> · catalogue changé</span>}</span>
             </li>
           ))}
@@ -90,8 +91,9 @@ export function OverviewCards({ instance, namespace, env, instances }: Scope & {
   const qs = scopeQuery(instance, namespace, env);
   const q = useQuery({ queryKey: ["overview", qs], queryFn: () => api<OverviewRow[]>(`/groups/overview?${qs}`), staleTime: 60_000 });
   const rows = q.data ?? [];
+  if (q.isError && !q.data) return <QueryError q={q} />;
   if (rows.length === 0) return null;
-  const level = !instance ? "Workspaces" : namespace ? "Sous-groupes" : "Groupes";
+  const level = !instance ? "Workspaces" : rows.every((r) => !r.key) ? "Projets" : namespace ? "Sous-groupes" : "Groupes";
   const label = (k: string) => (!instance ? instances.find((i) => i.slug === k)?.name ?? k : k || "Projets du groupe");
   // The group's own projects have no level below: their card opens them in the inventory.
   const target = (k: string) => (!instance ? scopeUrl(k) : k ? scopeUrl(instance, namespace ? `${namespace}/${k}` : k) : `/?${scopeQuery(instance, namespace, env)}&onglet=inventaire`);
@@ -174,8 +176,9 @@ const EXPORT_FILTERS = ["q", "below_target", "failed", "stale", "never", "unmeas
 export function ExportBar({ instance, namespace, env }: Scope) {
   const [params] = useSearchParams();
   const qs = scopeQuery(instance, namespace, env);
-  const filtered = new URLSearchParams(qs);
-  for (const k of EXPORT_FILTERS) if (params.get(k)) filtered.set(k, params.get(k)!);
+  // The list's filters apply where the list shows, and the button says so: elsewhere, the export is the whole scope.
+  const filtered = new URLSearchParams(qs), kept = params.get("onglet") === "inventaire" ? EXPORT_FILTERS.filter((k) => params.get(k)) : [];
+  for (const k of kept) filtered.set(k, params.get(k)!);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const get = (detail: boolean) => {
@@ -187,8 +190,8 @@ export function ExportBar({ instance, namespace, env }: Scope) {
   return (
     <div className="export-bar" role="group" aria-label="Exports">
       <Link className="btn-soft" to={`/rapport${qs ? `?${qs}` : ""}`}>Ouvrir le rapport</Link>
-      <button type="button" className="btn-soft" disabled={!!busy} onClick={() => get(false)}>{busy === "projets" ? "Export…" : "Exporter les projets (CSV)"}</button>
-      <button type="button" className="btn-soft" disabled={!!busy} onClick={() => get(true)}>{busy === "detail" ? "Export…" : "Exporter les preuves (CSV)"}</button>
+      <button type="button" className="btn-soft" disabled={!!busy} onClick={() => get(false)}>{busy === "projets" ? "Export…" : `Exporter les projets${kept.length ? " filtrés" : ""} (CSV)`}</button>
+      <button type="button" className="btn-soft" disabled={!!busy} onClick={() => get(true)}>{busy === "detail" ? "Export…" : `Exporter les preuves${kept.length ? " des projets filtrés" : ""} (CSV)`}</button>
       {error && <span className="error" role="alert">{error}</span>}
     </div>
   );

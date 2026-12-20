@@ -2,7 +2,7 @@
 import { dimension } from "../labels";
 type Series = { label: string; values: Record<string, number | null>; tone: "main" | "ref" };
 
-const W = 520, H = 350, C = { x: 260, y: 175 }, R = 118;
+const W = 520, H = 350, C = { x: 260, y: 175 }, R = 104;
 // Long dimension names go on two balanced lines so they stay inside the frame on a phone.
 const lines = (label: string) => {
   const w = label.split(" ");
@@ -31,8 +31,8 @@ export default function Radar({ axes, series, title }: { axes: string[]; series:
           return (
             <g key={d}>
               <line className="spoke" x1={C.x} y1={C.y} x2={x} y2={y} />
-              <text className="axis-label" x={lx} y={ly + (ly > C.y + 8 ? 12 : ly < C.y - 8 ? -4 - (lines(dimension(d)).length - 1) * 14 : 4 - (lines(dimension(d)).length - 1) * 7)} textAnchor={anchor}>
-                {lines(dimension(d)).map((l, k) => <tspan key={k} x={lx} dy={k ? 14 : 0}>{l}</tspan>)}
+              <text className="axis-label" x={lx} y={ly + (ly > C.y + 8 ? 12 : ly < C.y - 8 ? -4 - (lines(dimension(d)).length - 1) * 22 : 4 - (lines(dimension(d)).length - 1) * 7)} textAnchor={anchor}>
+                {lines(dimension(d)).map((l, k) => <tspan key={k} x={lx} dy={k ? "1.05em" : 0}>{l}</tspan>)}
               </text>
             </g>
           );

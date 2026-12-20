@@ -6,14 +6,15 @@ import statistics
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
-from periskope_core.models import Outcome
+from periskope_core.models import CheckStatus, Outcome
 from periskope_core.patterns import SECRETISH
 
-from periskope_checks.context import Context, nodes
+from periskope_checks.context import DOCKERFILE, Context, nodes
 from periskope_checks.registry import Depends, check
 
 DEP_MR = re.compile(r"^(renovate|dependabot)[/-]|renovate|dependabot", re.IGNORECASE)
 NO_ONE, MAINTAINER = 0, 40
+ROLES = {30: "Developer", 40: "Maintainer", 50: "Owner", 60: "administrateurs"}
 
 
 def ts(value: str) -> datetime:
@@ -169,7 +170,11 @@ async def secret_detection(ctx: Context) -> Outcome:
 
 @check("gitlab.image_secret_scan", Depends.COMMIT, "Scanner les images construites à la recherche de secrets oubliés, et vérifier que le job s'exécute.")
 async def image_secret_scan(ctx: Context) -> Outcome:
-    return await ci_ran(ctx, r"container[_-]scanning|trivy", "scan d'images exécuté dans la CI", "aucun scan des images construites")
+    out = await ci_ran(ctx, r"container[_-]scanning|trivy", "scan d'images exécuté dans la CI", "aucun scan des images construites")
+    # Nothing to scan where nothing is built; a scanner that runs all the same still counts.
+    if out.status == CheckStatus.FAIL and await ctx.find(DOCKERFILE) == []:
+        return await ctx.partial("aucun Dockerfile") or Outcome.not_applicable("aucun Dockerfile : pas d'image construite")
+    return out
 
 
 @check("gitlab.sbom_artifact", Depends.LIVE, "Publier un rapport CycloneDX dans les artefacts du pipeline (artifacts:reports:cyclonedx), ou envoyer le SBOM à Dependency-Track.")
@@ -179,7 +184,11 @@ async def sbom_artifact(ctx: Context) -> Outcome:
     types = await ctx.artifact_types()
     if types is None:
         return Outcome.unknown("artefacts illisibles")
-    return Outcome.ok("SBOM CycloneDX publié") if "cyclonedx" in types else Outcome.fail("aucun artefact CycloneDX récent")
+    if "cyclonedx" in types:
+        return Outcome.ok("SBOM CycloneDX publié")
+    if ctx.dt_silent():
+        return Outcome.unknown("aucun artefact CycloneDX, et Dependency-Track, configuré, n'a rien donné pour ce workspace")
+    return Outcome.fail("aucun artefact CycloneDX récent")
 
 
 @check("gitlab.masked_secrets", Depends.SETTINGS, "Masquer (ou cacher) les variables CI/CD qui portent un secret.")
@@ -258,7 +267,8 @@ async def protected_branch_no_push(ctx: Context) -> Outcome:
         return Outcome.ok("push direct interdit")
     if by := await approval_setting(ctx, "prevent_pushing_and_force_pushing"):
         return Outcome.ok(f"push direct interdit par {', '.join(by)}", policies=by)
-    return Outcome.fail("push direct autorisé sur la branche par défaut", push_levels=push)
+    who = ", ".join(ROLES.get(level, str(level)) for level in sorted(set(push))) or "des comptes ou groupes nommés"
+    return Outcome.fail(f"push direct sur {ctx.branch} autorisé pour : {who}", push_levels=push)
 
 
 @check("gitlab.account_inventory", Depends.SETTINGS, "Nommer chaque jeton d'accès du projet et lui donner une date d'expiration.")
@@ -343,7 +353,7 @@ async def integration_suite(ctx: Context) -> Outcome:
 
 @check("gitlab.dockerfile_lint", Depends.COMMIT, "Ajouter hadolint ou l'analyse IaC (KICS) à la CI, et vérifier que le job s'exécute.")
 async def dockerfile_lint(ctx: Context) -> Outcome:
-    dockerfiles = await ctx.find(r"(^|/)(Docker|Container)file[^/]*$")
+    dockerfiles = await ctx.find(DOCKERFILE)
     if dockerfiles is None:
         return Outcome.unknown("arborescence illisible")
     if not dockerfiles:

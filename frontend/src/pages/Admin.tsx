@@ -2,7 +2,8 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FormEvent, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, ApiError, meQuery, projectUrl } from "../api";
+import { api, ApiError, type Check, meQuery, projectUrl } from "../api";
+import { practice } from "../labels";
 import { QueryError, TRIGGER, useUnsaved, when } from "../components/status";
 import Select from "../components/Select";
 
@@ -39,6 +40,8 @@ function TokenState({ source, t }: { source: string; t: Token }) {
   return <span className={`badge ${TOKEN[t.state][1]}`} title={t.checked_at ? `vérifié ${when(t.checked_at)}` : "jamais vérifié"}>{source} : {TOKEN[t.state][0]}</span>;
 }
 type Instance = Overview["instances"][number];
+// A source that did not answer says nothing of its key: it is the address or the service to look at.
+const sourceState = (x: Source): [string, string] => (x.state === "unknown" ? ["ne répond pas", "tone-warn"] : TOKEN[x.state]);
 
 /** A workspace's services in one place: its GitLab and SonarQube (the collector's tokens), its Dependency-Track, Harbor and Nexus (the
  *  scheduler's keys). A workspace without SonarQube or Dependency-Track says so: its checks of that tool stay unknown. */
@@ -52,7 +55,9 @@ function Services({ i, sources }: { i: Instance; sources: Source[] | null }) {
       <li><TokenState source="GitLab" t={i.token} /></li>
       <li>{i.sonar_token ? <TokenState source="SonarQube" t={i.sonar_token} /> : missing("SonarQube")}</li>
       {known && !mine.some((x) => x.source === "dependency-track") && <li>{missing("Dependency-Track")}</li>}
-      {mine.map((x) => <li key={`${x.source}/${x.host}`}><span className={`badge ${TOKEN[x.state][1]}`} title={x.host}>{SOURCE[x.source]?.[0] ?? x.source} : {TOKEN[x.state][0]}</span></li>)}
+      {mine.map((x) => <li key={`${x.source}/${x.host}`}><span className={`badge ${sourceState(x)[1]}`} title={x.host}>{SOURCE[x.source]?.[0] ?? x.source} : {sourceState(x)[0]}</span></li>)}
+      {([["GitLab", i.token], ["SonarQube", i.sonar_token]] as const).filter(([, t]) => t?.state === "refused").map(([source]) =>
+        <li key={`todo-${source}`} className="small">Renouveler le secret <code>{SECRET(i.slug)[source]}</code> (periskope-deploy)</li>)}
     </ul>
   );
 }
@@ -91,10 +96,11 @@ export default function Admin() {
   const tokens = useMutation({
     mutationFn: (what: string) => api(what === SCHEDULER ? "/admin/sources/check" : `/admin/instances/${what}/tokens`, { method: "POST" }),
     onMutate: (what) => setChecking({ what, since: stamp(overview.data, what), at: Date.now() }),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["admin-overview"] }),
+    onSuccess: () => { client.invalidateQueries({ queryKey: ["admin-overview"] }); client.invalidateQueries({ queryKey: ["admin-audit"] }); },
     onError: () => setChecking(null),
   });
-  const sync = useMutation({ mutationFn: (slug: string) => api(`/admin/instances/${slug}/sync`, { method: "POST" }) });
+  const sync = useMutation({ mutationFn: (slug: string) => api(`/admin/instances/${slug}/sync`, { method: "POST" }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["admin-audit"] }) });
   const analyseAll = useMutation({
     mutationFn: (slug: string) => api<{ queued: number; projects: number }>(`/admin/instances/${slug}/analyse`, { method: "POST" }),
     onSuccess: () => { client.invalidateQueries({ queryKey: ["admin-overview"] }); client.invalidateQueries({ queryKey: ["admin-audit"] }); },
@@ -104,9 +110,10 @@ export default function Admin() {
     onSuccess: () => client.invalidateQueries({ queryKey: ["admin-overview"] }),
   });
   // The API answers a non-admin exactly like a missing route: say what it means here rather than « Not Found ».
-  if (overview.isError) return <header className="page-head banner"><h1 tabIndex={-1}>Administration</h1>{(overview.error as ApiError).status === 404 && !me.data?.admin
+  // An outage later on keeps the page, and the settings being typed: it is said at the top.
+  if (overview.isError && !overview.data) return <header className="page-head banner"><h1 tabIndex={-1}>Administration</h1>{(overview.error as ApiError).status === 404 && !me.data?.admin
     ? <p className="muted">Cet espace est réservé aux administrateurs de Periskope. <Link to="/">Revenir au tableau de bord</Link></p>
-    : <p className="error" role="alert">{(overview.error as Error).message}</p>}</header>;
+    : <QueryError q={overview} />}</header>;
   if (!overview.data) return <p className="page-status" role="status">Chargement…</p>;
   const o = overview.data;
   const checked = answer(o, overview.dataUpdatedAt);
@@ -121,9 +128,13 @@ export default function Admin() {
       <p className="muted">Les workspaces, leurs services (GitLab, SonarQube, Dependency-Track, Harbor, Nexus), leurs quotas et le déploiement se règlent dans <code>periskope-deploy</code>, par merge request. Ici : l'état du service et les réglages à chaud.</p>
       </header>
 
+      {overview.isError && <QueryError q={overview} />}
+      {o.scheduler === false && <p className="notice"><strong>Le scheduler ne tourne pas.</strong> Ni revue nocturne, ni synchronisation, ni vérification des clés avant son redémarrage : voir le déploiement <code>periskope-scheduler</code>.</p>}
+      {o.instances.filter((i) => !i.collector).map((i) => <p key={i.slug} className="notice"><strong>Aucun collecteur ne répond pour {i.name}.</strong> Ses analyses restent en file : voir le déploiement <code>periskope-collector-{i.slug}</code>.</p>)}
+
       <section className="group" aria-labelledby="a-instances">
         <h2 id="a-instances">Workspaces</h2>
-        <table aria-labelledby="a-instances">
+        <div className="table-scroll"><table aria-labelledby="a-instances">
           <thead><tr><th scope="col">Workspace</th><th scope="col">Projets</th><th scope="col">Synchronisation</th><th scope="col">File</th><th scope="col">Collecteur</th><th scope="col">Services connectés</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
           <tbody>
             {o.instances.map((i) => (
@@ -139,14 +150,14 @@ export default function Admin() {
                   <button type="button" className="secondary" disabled={sync.isPending} aria-label={`Synchroniser ${i.name}`} onClick={() => sync.mutate(i.slug)}>Synchroniser</button>
                   <button type="button" className="secondary" disabled={busy(i.slug)} aria-label={`Vérifier les jetons de ${i.name}`}
                     onClick={() => tokens.mutate(i.slug)}>{busy(i.slug) ? "Vérification…" : "Vérifier les jetons"}</button>
-                  <button type="button" className="secondary" disabled={analyseAll.isPending} aria-label={`Analyser tous les projets de ${i.name}`}
+                  <button type="button" className="secondary" disabled={analyseAll.isPending} aria-label={`Analyser tout : ${i.name}`}
                     onClick={() => confirm(`Analyser maintenant les ${i.tracked} projets suivis de ${i.name} ? Les analyses passent en file, au rythme du collecteur.${i.collector ? ""
                       : "\n\nAucun collecteur ne tourne pour ce workspace : rien ne sera analysé avant qu'il redémarre."}`) && analyseAll.mutate(i.slug)}>Analyser tout</button>
                 </div></td>
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
         <p className="small" role="status">
           {sync.isSuccess && <span className="muted">Synchronisation de {o.instances.find((i) => i.slug === sync.variables)?.name} demandée.</span>}
           {sync.isError && <span className="error">{(sync.error as Error).message}</span>}
@@ -171,20 +182,20 @@ export default function Admin() {
         <p className="muted small">Dependency-Track, Harbor et Nexus de chaque workspace, et Argo CD : le scheduler les essaie chaque heure, d'un appel en lecture.{" "}
           {o.sources ? `Dernière vérification ${when(o.sources.checked_at)}.` : "Jamais vérifiées."}</p>
         {o.sources && (!o.sources.sources.length ? <p className="muted">Aucune de ces sources n'est configurée.</p> : (
-          <table aria-labelledby="a-sources">
+          <div className="table-scroll"><table aria-labelledby="a-sources">
             <thead><tr><th scope="col">Source</th><th scope="col">Hôte</th><th scope="col">Workspaces</th><th scope="col">Clé</th><th scope="col">À faire</th></tr></thead>
             <tbody>{o.sources.sources.map((x) => (
               <tr key={`${x.source}/${x.host}`}>
                 <td>{SOURCE[x.source]?.[0] ?? x.source}</td><td><code>{x.host}</code></td>
                 <td className="small">{!x.workspaces ? "—" : x.workspaces.length ? x.workspaces.map((s) => o.instances.find((i) => i.slug === s)?.name ?? s).join(", ") : "tout le tenant"}</td>
-                <td><span className={`badge ${TOKEN[x.state][1]}`}>{TOKEN[x.state][0]}</span></td>
+                <td><span className={`badge ${sourceState(x)[1]}`}>{sourceState(x)[0]}</span></td>
                 <td className="small">{x.state === "refused" ? `Renouveler ${x.secret ? `la clé apiKey du secret ${x.secret}` : SOURCE[x.source]?.[1]}.`
                   : x.state === "missing" ? (x.source === "harbor" || x.source === "nexus"
                     ? `Ajouter ${SOURCE[x.source][1]} : sans lui, l'accès anonyme ne prouve rien.` : `Monter ${x.secret ? `la clé apiKey du secret ${x.secret}` : SOURCE[x.source]?.[1]}.`)
-                  : x.state === "unknown" ? <span className="muted">La source n'a pas répondu : réessayer plus tard.</span> : <span className="muted">Rien.</span>}</td>
+                  : x.state === "unknown" ? <>Vérifier que le service tourne et que l'adresse <code>{x.host}</code> est la bonne (periskope-deploy). Sa clé n'est pas en cause.</> : <span className="muted">Rien.</span>}</td>
               </tr>
             ))}</tbody>
-          </table>
+          </table></div>
         ))}
         <div className="row-actions sources-actions"><button type="button" className="secondary" disabled={busy(SCHEDULER)} onClick={() => tokens.mutate(SCHEDULER)}>
           {busy(SCHEDULER) ? "Vérification…" : "Vérifier les clés"}</button>
@@ -194,8 +205,9 @@ export default function Admin() {
             {checked === "absent" && <span className="error"> Le scheduler ne tourne pas : rien ne sera vérifié avant qu'il redémarre.</span>}
             {checked === "late" && <span className="error"> Le scheduler n'a pas répondu en 60 s : ses journaux disent pourquoi.</span>}
             {checked === "answered" && (() => {
-              const bad = o.sources?.sources.filter((x) => x.state !== "ok").length ?? 0;
-              return <span className={bad ? "error" : "muted"}> {bad ? `${bad} clé${bad > 1 ? "s" : ""} à reprendre : voir le tableau.` : "Toutes les clés sont acceptées."}</span>;
+              const all = o.sources?.sources ?? [], down = all.filter((x) => x.state === "unknown").length, bad = all.filter((x) => x.state === "refused" || x.state === "missing").length;
+              const said = [bad && `${bad} clé${bad > 1 ? "s" : ""} à reprendre`, down && `${down} service${down > 1 ? "s ne répondent" : " ne répond"} pas`].filter(Boolean);
+              return <span className={said.length ? "error" : "muted"}> {said.length ? `${said.join(", ")} : voir le tableau.` : "Toutes les clés sont acceptées."}</span>;
             })()}
             {tokens.isError && <span className="error"> {(tokens.error as Error).message}</span>}
           </>}
@@ -274,7 +286,7 @@ function SettingsForm() {
   useUnsaved(Object.keys(draft).length > 0);
   const save = useMutation({
     mutationFn: (body: Record<string, string | number>) => api("/admin/settings", { method: "PUT", body: JSON.stringify(body) }),
-    onSuccess: () => { setDraft({}); client.invalidateQueries({ queryKey: ["admin-settings"] }); },
+    onSuccess: () => { setDraft({}); client.invalidateQueries({ queryKey: ["admin-settings"] }); client.invalidateQueries({ queryKey: ["admin-audit"] }); },
   });
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -298,7 +310,8 @@ function SettingsForm() {
         ))}
         <div className="actions">
           <button type="submit" className="primary" disabled={!Object.keys(draft).length || save.isPending}>Enregistrer</button>
-          {save.isError && <span className="error">{(save.error as Error).message}</span>}
+          {Object.keys(draft).length > 0 && <button type="button" className="secondary" onClick={() => { setDraft({}); save.reset(); }}>Annuler les modifications</button>}
+          {save.isError && <span className="error" role="alert">{(save.error as Error).message}</span>}
           {save.isSuccess && <span className="muted" role="status">Enregistré : pris en compte sans redémarrage.</span>}
         </div>
       </form>
@@ -323,7 +336,7 @@ function Excluded() {
   return (
     <section className="group" aria-labelledby="a-excluded">
       <h2 id="a-excluded">Projets exclus</h2>
-      <p className="muted small">Exclus à la synchronisation (projets personnels, archivés, vides, namespaces exclus). Réintégrer un projet l'emporte sur la règle automatique.</p>
+      <p className="muted small">Exclus à la synchronisation (projets personnels, archivés, vides, en cours de suppression ou supprimés, namespaces exclus) : ils ne comptent nulle part. Réintégrer un projet l'emporte sur la règle automatique.</p>
       {list.isError && <QueryError q={list} />}
       {list.data && !items.length ? <p className="muted">Aucun projet exclu.</p> : (
         <table aria-labelledby="a-excluded">
@@ -333,7 +346,7 @@ function Excluded() {
               <tr key={p.id}>
                 <td>{p.path}<br /><span className="muted small">{p.instance}</span></td>
                 <td>{p.excluded_reason ?? "—"}</td>
-                <td><button type="button" className="secondary" aria-label={`Réintégrer ${p.path}`} disabled={reinstate.isPending} onClick={() => reinstate.mutate(p)}>Réintégrer</button></td>
+                <td><button type="button" className="secondary" aria-label={`Réintégrer ${p.path}`} disabled={reinstate.isPending} onClick={() => { if (window.confirm(`Réintégrer ${p.path} ? Il sera analysé chaque nuit et comptera dans les scores.`)) reinstate.mutate(p); }}>Réintégrer</button></td>
               </tr>
             ))}
           </tbody>
@@ -346,24 +359,40 @@ function Excluded() {
 }
 
 const ACTIONS: [string, string][] = [["", "toutes"], ["run", "lancements"], ["scope", "cadrage"], ["project", "projets"], ["fix", "corrections dans GitLab"],
-  ["settings", "réglages"], ["instance", "workspaces"], ["decision", "décisions sur les CVE"], ["profile", "profils d'exposition"]];
+  ["settings", "réglages"], ["instance", "workspaces"], ["sources", "clés du scheduler"], ["decision", "décisions sur les CVE"], ["cve", "issues de CVE"],
+  ["profile", "profils d'exposition"]];
 const FAMILY: Record<string, string> = { run: "analyse", scope: "cadrage", project: "projet", fix: "correction GitLab", settings: "réglage", instance: "workspace",
-  decision: "décision CVE", profile: "profil d'exposition" };
+  decision: "décision CVE", cve: "CVE", sources: "clés du scheduler", profile: "profil d'exposition" };
 const VERB: Record<string, string> = { create: "création", update: "modification", delete: "suppression", exclude: "exclusion", include: "réintégration",
-  launch: "lancement", cancel: "annulation", decide: "décision", revoke: "levée", refuse: "refus", withdraw: "retrait", reinstate: "réintégration", sync: "synchronisation" };
+  launch: "lancement", cancel: "annulation", decide: "décision", revoke: "levée", refuse: "refus", withdraw: "retrait", reinstate: "réintégration", sync: "synchronisation",
+  put: "décision", tokens: "vérification des jetons", check: "vérification", analyse: "analyse de tous les projets", accept: "validation", extend: "prolongation",
+  propose: "proposition", assign: "affectation", apply: "application", refused: "refusée par GitLab", issue: "issue créée" };
 // « scope.exclude » in words: « cadrage · exclusion »; an action not listed keeps its code.
 const actionLabel = (a: string) => {
   const [family, verb] = a.split(".");
   return FAMILY[family] ? `${FAMILY[family]} · ${VERB[verb] ?? verb}` : a;
 };
-const show = (v: unknown) => (v == null ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v));
+const VALUE: Record<string, string> = { excluded: "écartée", retained: "retenue", true: "oui", false: "non", immediate: "Immédiat", out_of_cycle: "Hors cycle", scheduled: "Planifié", deferred: "Différé",
+  internet: "Internet", internal: "interne", isolated: "isolé", sensitive: "sensibles", public: "publiques", high: "haute", medium: "moyenne", low: "basse" };
+const show = (v: unknown) => (v == null || v === "" ? "—" : Array.isArray(v) ? v.join(", ") || "—" : typeof v === "object" ? JSON.stringify(v) : VALUE[String(v)] ?? String(v));
+const FIELD: Record<string, string> = { decision: "décision", reason: "motif", response: "réponse", projects: "projets", branch: "branche", enabled: "suivi", value: "valeur", name: "nom", exposure: "exposition",
+  sso: "derrière le SSO", data: "données", criticality: "criticité", comment: "commentaire", expires_at: "échéance", sonar_key: "clé SonarQube", target_level: "niveau cible", profile_id: "profil", days: "jours" };
+// What only the database needs: the entry's target already says it.
+const HIDDEN = new Set(["id", "project_id", "instance", "path", "target", "target_id", "author", "updated_at", "updated_by", "created_at", "key"]);
+const fieldLabel = (k: string) => FIELD[k] ?? FIELDS.find((f) => f.key === k)?.label ?? k;
+/** « lab:groupe/projet/check:gitlab.sast » as a person reads it. */
+const targetLabel = (t: string, titles: Record<string, string> = {}) => {
+  const [, where, kind, id] = /^(?:(.*)\/)?(check|activity):(.+)$/.exec(t) ?? [];
+  if (!kind) return FIELDS.find((f) => f.key === t)?.label ?? t.replace(/^cve:/, "");
+  return [where && (where === "organisation" ? "tous les workspaces" : where), kind === "check" ? titles[id] ?? id : practice(id)].filter(Boolean).join(" · ");
+};
 /** What an entry changed, field by field: « decision : retained → excluded », not two raw JSON blobs. */
 function Changes({ before, after }: { before: unknown; after: unknown }) {
   const b = (before && typeof before === "object" ? before : {}) as Record<string, unknown>;
   const a = (after && typeof after === "object" ? after : {}) as Record<string, unknown>;
-  const keys = [...new Set([...Object.keys(b), ...Object.keys(a)])].filter((k) => show(b[k]) !== show(a[k]));
+  const keys = [...new Set([...Object.keys(b), ...Object.keys(a)])].filter((k) => !HIDDEN.has(k) && show(b[k]) !== show(a[k]));
   if (!keys.length) return <>—</>;
-  return <ul className="audit-changes">{keys.map((k) => <li key={k}><span className="muted">{k} :</span> {k in b ? <>{show(b[k])} → </> : null}{show(a[k])}</li>)}</ul>;
+  return <ul className="audit-changes">{keys.map((k) => <li key={k}><span className="muted">{fieldLabel(k)} :</span> {k in b ? <>{show(b[k])} → </> : null}{show(a[k])}</li>)}</ul>;
 }
 
 export function Audit({ heading = true }: { heading?: boolean }) {
@@ -376,19 +405,21 @@ export function Audit({ heading = true }: { heading?: boolean }) {
     getNextPageParam: (last) => (last.next_before ? { before: last.next_before, before_target: last.next_target ?? "" } : undefined),
   });
   const rows = log.data?.pages.flatMap((p) => p.items) ?? [];
+  const checks = useQuery({ queryKey: ["checks"], queryFn: () => api<Check[]>("/checks"), staleTime: Infinity });
+  const titles = Object.fromEntries((checks.data ?? []).map((c) => [c.id, c.title]));
   return (
     <section className="group" aria-label="Journal d'audit">
       {heading && <h2 id="a-audit">Journal d'audit</h2>}
       <Select label="Action" value={action} onChange={setAction} options={ACTIONS} />
-      {log.isError && <QueryError q={log} />}
-      {log.data && !rows.length ? <p className="muted">Aucune entrée.</p> : (
+      {log.isError && ((log.error as ApiError).status === 404 ? <p className="muted">Le journal est réservé aux administrateurs, aux auditeurs et à la cellule cyber. <Link to="/">Revenir au tableau de bord</Link></p> : <QueryError q={log} />)}
+      {log.isError && !log.data ? null : log.data && !rows.length ? <p className="muted">Aucune entrée.</p> : (
         <div className="table-scroll"><table aria-label="Journal d'audit">
           <thead><tr><th scope="col">Date</th><th scope="col">Auteur</th><th scope="col">Action</th><th scope="col">Cible</th><th scope="col">Détail</th></tr></thead>
           <tbody>
             {rows.map((r) => (
               <tr key={`${r.at}-${r.target}`}>
                 <td>{when(r.at)}</td><td>{r.actor}</td><td title={r.action}>{actionLabel(r.action)}</td>
-                <td className="small">{/^CVE-|^GHSA-/.test(r.target) ? <Link to={`/vulnerabilites/cve/${encodeURIComponent(r.target)}`}>{r.target}</Link> : r.target}</td>
+                <td className="small">{/^(cve:)?(CVE|GHSA)-/.test(r.target) ? <Link to={`/vulnerabilites/cve/${encodeURIComponent(targetLabel(r.target))}`}>{targetLabel(r.target)}</Link> : <span title={r.target}>{targetLabel(r.target, titles)}</span>}</td>
                 <td className="small"><Changes before={r.before} after={r.after} /></td>
               </tr>
             ))}
