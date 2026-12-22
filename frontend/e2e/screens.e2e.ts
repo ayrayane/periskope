@@ -11,11 +11,10 @@ const SCREENS: Screen[] = [
   { name: "tableau de bord · inventaire", path: ["tab:Inventaire"] },
   { name: "tableau de bord · analyse", path: ["tab:Analyse"] },
   { name: "instance", path: ["link:GitLab Toulon", "tab:Inventaire"] },
-  { name: "projet · activités", path: ["tab:Inventaire", "link:api-gateway"] },
-  { name: "projet · preuves", path: ["tab:Inventaire", "link:api-gateway", "tab:Preuves"] },
-  { name: "projet · à faire", path: ["tab:Inventaire", "link:api-gateway", "tab:À faire"] },
+  { name: "projet · à faire", path: ["tab:Inventaire", "link:api-gateway"] },
+  { name: "projet · pratiques", path: ["tab:Inventaire", "link:api-gateway", "tab:Pratiques"] },
+  { name: "projet · preuves", path: ["tab:Inventaire", "link:api-gateway", "tab:Pratiques", "button:Tout déplier"] },
   { name: "projet · vulnérabilités", path: ["tab:Inventaire", "link:api-gateway", "tab:Vulnérabilités"] },
-  { name: "projet · branches", path: ["tab:Inventaire", "link:api-gateway", "tab:Branches"] },
   { name: "projet · historique", path: ["tab:Inventaire", "link:api-gateway", "tab:Historique"] },
   { name: "vulnérabilités · par CVE", path: ["nav:Vulnérabilités"] },
   { name: "vulnérabilités · une CVE", path: ["nav:Vulnérabilités", "link:CVE-2021-44228"] },
@@ -188,9 +187,15 @@ for (const mode of ["light", "dark"] as const) {
 test("fiche projet : changements, corrections et vulnérabilités sur place", async ({ page }) => {
   await open(page, { name: "projet", path: ["tab:Inventaire", "link:api-gateway"] }, "light");
   await expect(page.locator(".since")).toContainText("preuves validées");
-  const fix = page.locator(".act-checks details.fix").first();
+  // The first three actions are open to whoever arrives, with their fix; a practice shows its evidences on demand.
+  const fix = page.locator(".next details.fix").first();
   await fix.locator("summary").click();
   await expect(fix.locator(".fix-steps li").first()).toBeVisible();
+  await page.getByRole("tab", { name: "Pratiques" }).click();
+  const practice = page.locator(".act-toggle").first();
+  await practice.click();
+  await expect(practice).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator(".act-detail .act-checks li").first()).toBeVisible();
   await page.getByRole("tab", { name: "Vulnérabilités" }).click();
   const first = page.getByRole("table", { name: "Vulnérabilités ouvertes du projet" }).locator("tbody a").first();
   const key = (await first.textContent())!;

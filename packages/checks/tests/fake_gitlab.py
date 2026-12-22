@@ -78,14 +78,6 @@ def good() -> dict[str, Any]:
         "tracking": {"dt": True, "followed": True, "bricks": [
             {"tree": "CMS · prod", "env": "prod", "version": "1.2", "running": True, "by_tag": False, "sbom": True},
             {"tree": "CMS · test", "env": "test", "version": "1.2", "running": False, "by_tag": False, "sbom": True}],
-            "argocd": True,
-            "deployments": [{"app": "team-app-prod", "revision": "9f2c" * 10, "deployed_at": datetime(2026, 10, 27, 8, tzinfo=UTC), "actor": "auto-sync",
-                             "automated": True, "entries": 12, "env": "prod", "sync_status": "Synced", "health": "Healthy", "phase": "Succeeded",
-                             "tested": ["sha256:" + "c" * 64],
-                             "images": [{"ref": "registry.test/team/app@sha256:" + "c" * 64, "image": "registry.test/team/app", "digest": "sha256:" + "c" * 64, "pinned": True}],
-                             "signatures": [{"image": "registry.test/team/app", "digest": "sha256:" + "c" * 64, "verified": True, "key_id": "cosign.pub",
-                                             "detail": "signature cosign valide (clé cosign.pub)"}]}],
-            "storage": [{"kind": "harbor", "host": "registry.test", "name": "team", "immutable": True, "audit": True, "detail": "toutes les versions immuables"}],
             "ledger": [{"response": "out_of_cycle", "opened_at": datetime(2026, 10, 1, tzinfo=UTC), "closed_at": datetime(2026, 10, 20, tzinfo=UTC), "deadline_at": datetime(2026, 10, 31, tzinfo=UTC)},
                        {"response": "scheduled", "opened_at": datetime(2026, 10, 1, tzinfo=UTC), "closed_at": None, "deadline_at": datetime(2026, 12, 30, tzinfo=UTC)}]},
         "tree": [{"path": p, "type": "blob"} for p in (

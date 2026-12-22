@@ -10,8 +10,8 @@ H = lambda i: Check(i, "", "", "x", 1, Kind.HINT)
 
 
 def test_catalog_matches_spec():
-    assert len(CHECKS) == 74 and len(ACTIVITIES) == 59
-    assert len({c.id for c in CHECKS}) == 74
+    assert len(CHECKS) == 70 and len(ACTIVITIES) == 56
+    assert len({c.id for c in CHECKS}) == 70
 
 
 def test_activity_rules():

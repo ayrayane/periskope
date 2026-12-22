@@ -846,19 +846,6 @@
    }
   ]
  },
- "deploy.gitops_journal": {
-  "steps": [
-   "Déclarer l'application dans Argo CD depuis le dépôt GitOps. Elle se rattache au projet par l'annotation periskope.io/project: groupe/projet, ou par l'étiquette org.opencontainers.image.source=$CI_PROJECT_URL posée sur l'image au build.",
-   "Épingler chaque image par digest dans le dépôt GitOps (registre/projet/image@sha256:…), jamais par tag seul.",
-   "Synchroniser par Argo CD (auto-sync ou un compte nominatif) : la révision, la date et l'acteur restent dans son historique."
-  ],
-  "docs": [
-   {
-    "title": "Argo CD : historique et retour arrière",
-    "url": "https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_history/"
-   }
-  ]
- },
  "gitlab.ephemeral_build": {
   "steps": [
    "Faire porter aux jobs de construction le tag d'un runner à exécuteur Kubernetes (un pod créé pour le job, détruit après).",
@@ -951,19 +938,6 @@
    {
     "title": "gVisor",
     "url": "https://gvisor.dev/docs/"
-   }
-  ]
- },
- "deploy.signature_verified": {
-  "steps": [
-   "Signer chaque image construite avec la clé cosign de l'organisation : cosign sign --key … registre/projet/image@sha256:….",
-   "Déployer l'image par digest dans le dépôt GitOps.",
-   "Fournir à Periskope la clé publique (signing.cosignKeysSecret) et un accès en lecture au registre (signing.registriesSecret)."
-  ],
-  "docs": [
-   {
-    "title": "cosign : signer des conteneurs",
-    "url": "https://docs.sigstore.dev/cosign/signing/signing_with_containers/"
    }
   ]
  },
@@ -1079,19 +1053,6 @@
    }
   ]
  },
- "deploy.immutable_storage": {
-  "steps": [
-   "Harbor : dans le projet, ajouter une règle d'immuabilité des tags sur ** pour tous les dépôts.",
-   "Nexus : mettre les dépôts Maven de release en « Disable redeploy » (writePolicy ALLOW_ONCE).",
-   "Fournir à Periskope un compte de lecture (signing.registriesSecret), les hôtes Harbor et les dépôts Nexus (signing.harborHosts, nexusUrl, nexusRepositories)."
-  ],
-  "docs": [
-   {
-    "title": "Harbor : tags immuables",
-    "url": "https://goharbor.io/docs/main/working-with-projects/working-with-images/create-tag-immutability-rules/"
-   }
-  ]
- },
  "ci.reproducible_build": {
   "steps": [
    "Dans le projet securite du groupe, ajouter le job « reconstruction » (ci/preuves/reconstruction.yml) qui reconstruit la version livrée depuis son tag sur un autre runner.",
@@ -1101,18 +1062,6 @@
    {
     "title": "Reproducible builds",
     "url": "https://reproducible-builds.org/docs/"
-   }
-  ]
- },
- "deploy.same_digest": {
-  "steps": [
-   "Annoter chaque application Argo CD periskope.io/environment: test ou prod.",
-   "Promouvoir en prod, par digest, l'image validée en test : le dépôt GitOps recopie le digest, il ne reconstruit pas."
-  ],
-  "docs": [
-   {
-    "title": "Argo CD : annotations d'application",
-    "url": "https://argo-cd.readthedocs.io/en/stable/user-guide/annotations-and-labels/"
    }
   ]
  }

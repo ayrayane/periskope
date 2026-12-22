@@ -67,7 +67,7 @@ def router(state: dict[str, Any], current, audit) -> APIRouter:
         # Tonight's failed analyses: retried an hour after they failed while under PERISKOPE_NIGHTLY_TRIES, then given up.
         tries = int(env("NIGHTLY_TRIES", "3"))
         night = await runs_db.nightly_failures(db, ZoneInfo(env("TIMEZONE", "Europe/Paris")))
-        # The scheduler's own keys (DT, Argo CD, Harbor, Nexus) as it last tried them; its lock says whether it runs at all.
+        # The scheduler's own keys (Dependency-Track) as it last tried them; its lock says whether it runs at all.
         sources = await arq.get(SOURCES)
         return {"instances": instances, "sources": json.loads(sources) if sources else None, "scheduler": bool(await arq.exists("scheduler:lock")),
                 "runs_24h": [dict(x) for x in runs], "active": [dict(x) for x in active],

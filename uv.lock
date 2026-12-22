@@ -969,6 +969,7 @@ version = "0.1.0"
 source = { editable = "services/api" }
 dependencies = [
     { name = "arq" },
+    { name = "cryptography" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "periskope-core" },
@@ -981,6 +982,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "arq", specifier = ">=0.26" },
+    { name = "cryptography", specifier = ">=43" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "periskope-core", editable = "packages/core" },
@@ -1098,7 +1100,6 @@ version = "0.1.0"
 source = { editable = "services/scheduler" }
 dependencies = [
     { name = "arq" },
-    { name = "cryptography" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "periskope-core" },
@@ -1110,7 +1111,6 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "arq", specifier = ">=0.26" },
-    { name = "cryptography", specifier = ">=43" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "periskope-core", editable = "packages/core" },

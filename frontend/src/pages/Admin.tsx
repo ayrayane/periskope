@@ -20,7 +20,7 @@ interface Overview {
   sources?: { checked_at: string; sources: Source[] } | null;
   scheduler?: boolean;
 }
-// The workspaces a key serves (a Dependency-Track, Harbor or Nexus may serve several); none: the tenant's (Argo CD).
+// The workspaces a key serves (a Dependency-Track may serve several).
 interface Source { source: keyof typeof SOURCE; host: string; state: State; workspaces?: string[]; secret?: string }
 type State = "ok" | "refused" | "unknown" | "missing";
 interface Token { state: Exclude<State, "missing">; checked_at: string | null }
@@ -29,9 +29,6 @@ const TOKEN: Record<State, [string, string]> = { ok: ["accepté", "tone-pass"], 
 // Read by the scheduler, from these secrets of periskope-deploy: what to renew when a source refuses its key.
 const SOURCE = {
   "dependency-track": ["Dependency-Track", "la clé apiKey du secret periskope-dtrack"],
-  argocd: ["Argo CD", "le jeton du secret periskope-argocd"],
-  harbor: ["Harbor", "l'identifiant de cet hôte dans le secret periskope-registries"],
-  nexus: ["Nexus", "l'identifiant de cet hôte dans le secret periskope-registries"],
 } as const;
 const SCHEDULER = "scheduler";
 
@@ -43,8 +40,8 @@ type Instance = Overview["instances"][number];
 // A source that did not answer says nothing of its key: it is the address or the service to look at.
 const sourceState = (x: Source): [string, string] => (x.state === "unknown" ? ["ne répond pas", "tone-warn"] : TOKEN[x.state]);
 
-/** A workspace's services in one place: its GitLab and SonarQube (the collector's tokens), its Dependency-Track, Harbor and Nexus (the
- *  scheduler's keys). A workspace without SonarQube or Dependency-Track says so: its checks of that tool stay unknown. */
+/** A workspace's services in one place: its GitLab and SonarQube (the collector's tokens), its Dependency-Track (the
+ *  scheduler's key). A workspace without SonarQube or Dependency-Track says so: its checks of that tool stay unknown. */
 function Services({ i, sources }: { i: Instance; sources: Source[] | null }) {
   const mine = (sources ?? []).filter((x) => x.workspaces?.includes(i.slug));
   // Never checked, or checked by a scheduler older than the workspaces: unknown, not « non relié ».
@@ -125,7 +122,7 @@ export default function Admin() {
     <section aria-labelledby="admin-title" className="admin">
       <header className="page-head banner">
       <h1 id="admin-title" tabIndex={-1}>Administration</h1>
-      <p className="muted">Les workspaces, leurs services (GitLab, SonarQube, Dependency-Track, Harbor, Nexus), leurs quotas et le déploiement se règlent dans <code>periskope-deploy</code>, par merge request. Ici : l'état du service et les réglages à chaud.</p>
+      <p className="muted">Les workspaces, leurs services (GitLab, SonarQube, Dependency-Track), leurs quotas et le déploiement se règlent dans <code>periskope-deploy</code>, par merge request. Ici : l'état du service et les réglages à chaud.</p>
       </header>
 
       {overview.isError && <QueryError q={overview} />}
@@ -179,19 +176,18 @@ export default function Admin() {
 
       <section className="group" aria-labelledby="a-sources">
         <h2 id="a-sources">Clés du scheduler</h2>
-        <p className="muted small">Dependency-Track, Harbor et Nexus de chaque workspace, et Argo CD : le scheduler les essaie chaque heure, d'un appel en lecture.{" "}
+        <p className="muted small">Dependency-Track de chaque workspace : le scheduler essaie sa clé chaque heure, d'un appel en lecture.{" "}
           {o.sources ? `Dernière vérification ${when(o.sources.checked_at)}.` : "Jamais vérifiées."}</p>
-        {o.sources && (!o.sources.sources.length ? <p className="muted">Aucune de ces sources n'est configurée.</p> : (
+        {o.sources && (!o.sources.sources.length ? <p className="muted">Aucun Dependency-Track n'est configuré.</p> : (
           <div className="table-scroll"><table aria-labelledby="a-sources">
             <thead><tr><th scope="col">Source</th><th scope="col">Hôte</th><th scope="col">Workspaces</th><th scope="col">Clé</th><th scope="col">À faire</th></tr></thead>
             <tbody>{o.sources.sources.map((x) => (
               <tr key={`${x.source}/${x.host}`}>
                 <td>{SOURCE[x.source]?.[0] ?? x.source}</td><td><code>{x.host}</code></td>
-                <td className="small">{!x.workspaces ? "—" : x.workspaces.length ? x.workspaces.map((s) => o.instances.find((i) => i.slug === s)?.name ?? s).join(", ") : "tout le tenant"}</td>
+                <td className="small">{x.workspaces?.map((s) => o.instances.find((i) => i.slug === s)?.name ?? s).join(", ") || "—"}</td>
                 <td><span className={`badge ${sourceState(x)[1]}`}>{sourceState(x)[0]}</span></td>
                 <td className="small">{x.state === "refused" ? `Renouveler ${x.secret ? `la clé apiKey du secret ${x.secret}` : SOURCE[x.source]?.[1]}.`
-                  : x.state === "missing" ? (x.source === "harbor" || x.source === "nexus"
-                    ? `Ajouter ${SOURCE[x.source][1]} : sans lui, l'accès anonyme ne prouve rien.` : `Monter ${x.secret ? `la clé apiKey du secret ${x.secret}` : SOURCE[x.source]?.[1]}.`)
+                  : x.state === "missing" ? `Monter ${x.secret ? `la clé apiKey du secret ${x.secret}` : SOURCE[x.source]?.[1]}.`
                   : x.state === "unknown" ? <>Vérifier que le service tourne et que l'adresse <code>{x.host}</code> est la bonne (periskope-deploy). Sa clé n'est pas en cause.</> : <span className="muted">Rien.</span>}</td>
               </tr>
             ))}</tbody>

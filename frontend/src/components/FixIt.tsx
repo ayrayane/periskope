@@ -1,9 +1,21 @@
 // « Corriger dans GitLab »: a preview first, then the person applies the fix with their own GitLab account. Nothing happens without that click.
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { api, ApiError, safeHref } from "../api";
 
-export interface FixOffer { enabled: boolean; can_fix: boolean; connected: boolean; items: { check: string; kind: "setting" | "mr"; label: string; needs: string | null }[] }
+interface FixOffer { enabled: boolean; can_fix: boolean; connected: boolean; items: { check: string; kind: "setting" | "mr"; label: string; needs: string | null }[] }
+
+/** The checks of a project this person can fix from here, by id: none without the right to. */
+export function useFixable(url: string) {
+  const offer = useQuery({ queryKey: ["fixes", url], queryFn: () => api<FixOffer>(`${url}/fixes`) });
+  return new Map((offer.data?.can_fix ? offer.data.items : []).map((i) => [i.check, i]));
+}
+
+/** Said once above the list, not under each of its buttons. */
+export const FixItNote = () => (
+  <p className="muted small fixit-note">Les corrections en un clic vous montrent d'abord le changement : rien n'est modifié dans GitLab sans votre accord.</p>
+);
+
 interface Preview { summary: string; changes?: { what: string; before: string; after: string }[]; files?: { path: string; content: string }[]; note?: string }
 
 export default function FixIt({ url, instance, check, kind }: { url: string; instance: string; check: string; kind: "setting" | "mr" }) {
@@ -51,7 +63,6 @@ export default function FixIt({ url, instance, check, kind }: { url: string; ins
           {preview.isPending ? "Préparation…" : kind === "mr" ? "Proposer une merge request" : "Corriger dans GitLab"}
         </button>
       )}
-      {!p && <p className="muted small">Le changement vous est d'abord montré : rien n'est modifié avant votre accord. GitLab peut vous demander de vous connecter.</p>}
       {p && (
         <div className="fixit-preview" tabIndex={-1}>
           <p><strong>{p.summary}</strong></p>

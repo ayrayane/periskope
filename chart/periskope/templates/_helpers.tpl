@@ -44,12 +44,8 @@ env:
   - { name: PERISKOPE_DT_URL, value: {{ .Values.dependencyTrack.url | quote }} }
   - { name: PERISKOPE_DT_INSTANCE, value: {{ .Values.dependencyTrack.instance | default (first .Values.instances).slug | quote }} }
   - { name: PERISKOPE_DT_SOURCES, value: {{ .Values.dependencyTrack.sources | quote }} }
-  - { name: PERISKOPE_ARGOCD_URL, value: {{ .Values.argocd.url | quote }} }
-  - { name: PERISKOPE_ARGOCD_INSTANCE, value: {{ .Values.argocd.instance | default (first .Values.instances).slug | quote }} }
-  - { name: PERISKOPE_ARGOCD_ENVIRONMENTS, value: {{ .Values.argocd.environments | toJson | quote }} }
   - { name: PERISKOPE_HARBOR_HOSTS, value: {{ join "," .Values.signing.harborHosts | quote }} }
   - { name: PERISKOPE_NEXUS_URL, value: {{ .Values.signing.nexusUrl | quote }} }
-  - { name: PERISKOPE_NEXUS_REPOSITORIES, value: {{ join "," .Values.signing.nexusRepositories | quote }} }
   - { name: PERISKOPE_ALLOWED_SOURCES, value: {{ join "," .Values.supply.allowedSources | quote }} }
   {{- if .Values.oidc.caConfigMap }}
   - { name: PERISKOPE_OIDC_CA_FILE, value: /etc/periskope/ca/ca.crt }
@@ -74,7 +70,6 @@ env:
 {{- end }}
 
 {{- /* True when at least one instance offers « Corriger dans GitLab ». */ -}}
-{{- define "periskope.anyStores" -}}{{ range .Values.instances }}{{ if or .harborHosts .nexusUrl }}true{{ end }}{{ end }}{{- end }}
 {{- define "periskope.anyFixes" -}}
 {{- range .Values.instances }}{{ if .fixes }}true{{ end }}{{ end -}}
 {{- end }}

@@ -131,12 +131,6 @@ def report(key, **changes):
     return apply
 
 
-def deployed(**changes):
-    def apply(d):
-        d["tracking"]["deployments"][0].update(changes)
-    return apply
-
-
 no_supply = set_(("supply",), None)
 
 
@@ -205,10 +199,6 @@ CASES = {
     "ci.antivirus_deliverables": (supply_job("antivirus-livrables", artifacts={"nodes": [{"name": "artifacts.zip", "fileType": "ARCHIVE",
                                                                                           "expireAt": "2026-11-27T01:08:00Z"}]}), no_supply),
     "ci.sandbox_detonation": (report("4/periskope/detonation.json", isolation={"runtime": "gvisor", "reseau": "sortie autorisée"}), no_supply),
-    "deploy.signature_verified": (deployed(signatures=[{"image": "registry.test/team/app", "digest": "sha256:" + "c" * 64, "verified": False, "key_id": None,
-                                                        "detail": "aucune signature cosign à côté de l'image"}]), track(argocd=False)),
-    "deploy.gitops_journal": (deployed(images=[{"ref": "registry.test/team/app:1.2", "image": "registry.test/team/app", "digest": "sha256:" + "c" * 64, "pinned": False}]),
-                              track(argocd=False)),
     "org.security_attestation": (set_(("security",), None), None),
     "gitlab.role_attribution": (set_(("security", "files", "organisation.yaml"), "responsable: { nom: X, fonction: RSSI }\nperimetre: p\nroles: []\n"
                                      "approuve_par: { nom: Y, fonction: DT }\ndate: 2026-09-01\nreference: R\n"), set_(("project", "projectMembers"), None)),
@@ -219,9 +209,7 @@ CASES = {
     "ledger.kpi_targets": (set_(("tracking", "ledger", 0, "closed_at"), datetime(2026, 11, 2, tzinfo=UTC)), track(followed=False)),
     "repo.allowed_sources": (blob("Dockerfile", "FROM evil.example/python:3.12\n"), no_blobs),
     "gitlab.sast_incremental": (set_(("mr_pipelines", 0, "headPipeline", "jobs", "nodes"), [{"name": "test", "status": "SUCCESS"}]), set_(("mr_pipelines",), None)),
-    "deploy.immutable_storage": (set_(("tracking", "storage", 0, "immutable"), False), track(storage=[], deployments=[])),
     "ci.reproducible_build": (set_(("rebuild", "artefacts", 0, "reconstruit"), "sha256:" + "e" * 64), None),
-    "deploy.same_digest": (deployed(tested=[]), deployed(env=None)),
 }
 
 
@@ -468,17 +456,6 @@ async def test_ledger_measures(tmp_path):
     track(ledger=[])(data)
     outcomes = await run_all(context(data, tmp_path), ["ledger.sla", "ledger.fix_rate"])
     assert (outcomes["ledger.sla"].status, outcomes["ledger.fix_rate"].status) == (CheckStatus.PASS, CheckStatus.NOT_APPLICABLE)
-
-
-async def test_a_project_in_prod_without_its_argo_application_fails(tmp_path):
-    """Leaving the annotation out is no way out: a project that runs in prod must have its Argo CD application."""
-    data = good()
-    data["tracking"]["deployments"] = []
-    ids = ["deploy.gitops_journal", "deploy.signature_verified", "deploy.same_digest"]
-    assert {o.status for o in (await run_all(context(data, tmp_path), ids)).values()} == {CheckStatus.FAIL}
-    data["tracking"]["bricks"] = []
-    data["project"]["topics"] = ["dev"]
-    assert {o.status for o in (await run_all(context(data, tmp_path), ids)).values()} == {CheckStatus.NOT_APPLICABLE}
 
 
 async def test_harbor_and_nexus_are_allowed_sources_without_a_list(tmp_path, monkeypatch):

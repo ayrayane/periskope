@@ -1,16 +1,17 @@
-// Dashboard of a scope in three tabs: Mesure (the figures and the work to do), Inventaire (the projects, by environment), Analyse (levers and gaps).
+// Dashboard of a scope in three tabs: Mesure (where it stands, what to do, where to look), Inventaire (the projects, by environment),
+// Analyse (why: shared fixes, groups against dimensions, absent practices).
 // Tab, environment and filters live in the URL so a link can be shared.
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, Check, DEMO, DtWork, meQuery, ProjectRow, Summary } from "../api";
+import { api, Check, DEMO, DtWork, Instance, meQuery, ProjectRow, Summary } from "../api";
 import GroupNav, { ScopeCrumbs, useScopeData } from "../components/GroupNav";
 import { Help } from "../components/Help";
 import { ENVS, EnvFilter, ExportBar, HeatmapCard, OverviewCards, scopeQuery, TrendCard } from "../components/Pilot";
 import { Freshness, NotFound, PracticeCell, QueryError, Score, Skeleton, when } from "../components/status";
 import Radar from "../components/Radar";
-import { useUrlSearch } from "../components/TableTools";
+import { compareBy, SortTh, useSort, useUrlSearch } from "../components/TableTools";
 import { dimension, practice } from "../labels";
 import { FAMILIES, FamilyIcon, familySlot } from "../components/Dsomm";
 import { span } from "../components/Vulns";
@@ -126,19 +127,16 @@ export default function Portfolio() {
   const nothing = s?.total === 0 && <p className="empty">{reading ? READING : env ? "Aucun projet dans cet environnement." : "Aucun projet dans votre périmètre. Vous voyez les projets dont vous êtes membre dans GitLab."}</p>;
 
   const overdue = Object.values(s?.vulns?.overdue ?? {}).reduce((a, b) => a + b, 0);
-  // The work a lead has to hand out, most urgent first; a line appears only when there is something behind it.
+  // The work a lead has to hand out, most urgent first; a line appears only when there is something behind it, and never repeats a tile.
   const work = (!s ? [] : [
-    [overdue, "Vulnérabilités hors délai", "Ouvertes depuis plus longtemps que le délai de leur réponse SSVC", `/vulnerabilites?retard=1&${scopeQs}`],
     [s.vulns?.by_response.immediate ?? 0, "Vulnérabilités à traiter en Immédiat", `Exploitées ou très probablement exploitées, en prod : à corriger en ${s.vulns?.sla_hours.immediate ? span(s.vulns.sla_hours.immediate) : "7 j"}`, `/vulnerabilites?reponse=immediate&${scopeQs}`],
+    [overdue, "Vulnérabilités hors délai", "Ouvertes depuis plus longtemps que le délai de leur réponse SSVC", `/vulnerabilites?retard=1&${scopeQs}`],
     [dt?.no_sbom?.length ?? 0, "Déployées sans SBOM", "Briques qui tournent sans SBOM dans Dependency-Track : leur zéro CVE ne prouve rien", `/vulnerabilites?vue=versions&${scopeQs}`],
     [dt?.by_tag?.length ?? 0, "Déployées par tag", "Briques déployées par tag et non par digest : l'image peut changer sans que le SBOM suive", `/vulnerabilites?vue=versions&${scopeQs}`],
     [dt?.expired_exceptions ?? 0, "Exceptions expirées", "Risques acceptés dont l'échéance est passée : à revoir avec le référent et le RSSI", `/vulnerabilites?vue=exceptions&${scopeQs}`],
     [dt?.stale_sources?.length ?? 0, "Sources de CVE pas à jour", `Plus de 2 jours sans mise à jour (${dt?.stale_sources?.map((x) => x.name).join(", ")}) : les nouvelles CVE ne sont plus signalées`, `/vulnerabilites?${scopeQs}`],
-    [s.foundation_missing, "Socle niveau 1 incomplet", "Projets où une pratique de base manque encore : à traiter en premier", tabUrl("inventaire", { foundation_missing: "true" })],
     [s.declining, "En recul sur 30 jours", "Projets dont le score a baissé depuis un mois", tabUrl("inventaire", { trend: "down" })],
-    [s.unmeasured, "Non mesurés", "Projets jamais analysés ou dont la dernière analyse a échoué : leur maturité est inconnue", tabUrl("inventaire", { unmeasured: "true" })],
     [dt?.no_purl?.length ?? 0, "Composants sans purl", "Briques dont des composants n'ont pas de purl : Dependency-Track ne les rapproche d'aucune CVE (souvent internes, à vérifier)", `/vulnerabilites?vue=versions&${scopeQs}`],
-    [env ? 0 : s.envs.none, "Non classés", "Projets sans topic prod, test ou dev : l'ajouter dans GitLab pour les classer", tabUrl("inventaire", { env: "none" })],
   ] as [number, string, string, string][]).filter(([n]) => n > 0);
   const workCard = (
     <section className="card work" aria-labelledby="work-title">
@@ -166,16 +164,16 @@ export default function Portfolio() {
           s ? `${s.foundation_ok}` : "—", "Socle niveau 1 complet",
           !s ? "– à compléter sur – mesurés" : s.foundation_ok === 0 && s.measured ? `aucun des ${s.measured} projets mesurés : ${s.foundation_missing} à compléter` : `${s.foundation_missing} à compléter sur ${s.measured} mesurés`)}
         {tile(tabUrl("inventaire", { trend: "up" }), "accent", s?.compared ? `${s.improving}` : "—", "En progrès sur 30 jours",
-          s?.compared ? `${s.declining} en recul` : !s ? "– en recul" : "historique de moins de 30 jours")}
+          s?.compared ? `${s.declining} en recul` : !s ? "– en recul" : "rien de comparable il y a 30 jours")}
         {tile(tabUrl("analyse"), "fail", s?.practices ? `${Math.round(s.practices.missing)}` : "—", "Pratiques absentes par projet",
           s?.practices ? `en moyenne, sur ${Math.round(s.practices.counted)} attendues` : !s ? "en moyenne, sur – attendues" : "aucun projet analysé")}
         {tile(tabUrl("inventaire", { unmeasured: "true" }), "unknown", s ? `${s.unmeasured}` : "—", "Non mesurés",
           s ? `${s.never} jamais analysé${s.never > 1 ? "s" : ""} · ${s.failed} en échec` : "– jamais analysés · – en échec")}
       </div>
-      {/* The overview first: one card per workspace, group or subgroup, the most urgent first; the details of this scope follow. */}
-      <OverviewCards instance={instance} namespace={namespace} env={env} instances={instances} />
       {nothing}
+      {/* Where it stands, then what to do, then where to look: one card per workspace, group or subgroup, the most urgent first. */}
       {s && s.total > 0 && workCard}
+      <OverviewCards instance={instance} namespace={namespace} env={env} instances={instances} />
       {s && s.total > 0 && (
         <div className="dash">
           <section className="card wide" aria-labelledby="dims-title">
@@ -197,7 +195,7 @@ export default function Portfolio() {
           </section>
           <Distribution s={s} />
           <TrendCard instance={instance} namespace={namespace} env={env} />
-          <div className="heat-area"><HeatmapCard instance={instance} namespace={namespace} env={env} instances={instances} /></div>
+          <Watch s={s} instances={instances} />
         </div>
       )}
     </>
@@ -206,21 +204,8 @@ export default function Portfolio() {
   const analyse = nothing || (!s ? summary.isLoading && <Skeleton lines={8} label="Chargement de l'analyse…" /> : (
     <div className="dash analyse">
       <Levers gaps={s.gaps} />
+      <div className="heat-area"><HeatmapCard instance={instance} namespace={namespace} env={env} instances={instances} /></div>
       <Gaps gaps={s.gaps} />
-      {s.lowest.length > 0 && <section className="card watch" aria-labelledby="watch-title">
-        <h2 id="watch-title">À surveiller</h2>
-        <p className="card-sub">Les projets les plus loin de leur niveau cible</p>
-        {s.lowest.map((p) => (
-          <Link key={`${p.instance}/${p.path}`} to={`/p/${p.instance}/${p.path}`} className={`pastel band-${p.score >= 75 ? "high" : p.score >= 50 ? "mid" : "low"}`}>
-            <span className="pastel-title">{p.path.split("/").at(-1)}</span>
-            <span className="pastel-path">{instances.find((i) => i.slug === p.instance)?.name ?? p.instance} · {p.path}</span>
-            <span className="pastel-foot">
-              <span className="chip-date">{when(p.last_success_at)}</span>
-              <Score score={p.score} coverage={p.coverage} />
-            </span>
-          </Link>
-        ))}
-      </section>}
     </div>
   ));
 
@@ -266,8 +251,8 @@ export default function Portfolio() {
             <div role="columnheader">Environnement</div>
             {sortHeader("score", "Score")}
             <div role="columnheader">Pratiques</div>
-            {sortHeader("last_run", "Analysé le")}
-            <div role="columnheader">État</div>
+            <div role="columnheader">CVE urgentes</div>
+            {sortHeader("last_run", "Dernière analyse")}
           </div>
         </div>
         <div role="rowgroup" ref={scroller} className="scroller">
@@ -285,8 +270,10 @@ export default function Portfolio() {
                   <div role="cell" className="envs">{envs.length ? envs.map(([k, label]) => <span key={k} className={`badge env-${k}`}>{label}</span>) : <span className="muted small">Non classé</span>}</div>
                   <div role="cell"><Score score={p.score} coverage={p.coverage} /></div>
                   <div role="cell"><PracticeCell p={p.practices} /></div>
-                  <div role="cell" className="num-cell">{when(p.last_success_at)}</div>
-                  <div role="cell">{p.last_error ? <><span className="badge tone-not_applicable" title="L'analyse n'a pas pu lire ses sources ; le score affiché est celui de la dernière analyse réussie.">En échec</span>
+                  <div role="cell" className="urgent">{!p.vulns ? <span className="muted small">Non mesurées</span> : p.immediate + p.overdue === 0 ? <span className="muted small">Aucune</span> : <>
+                    {p.immediate > 0 && <span className="badge tone-fail">{p.immediate} en Immédiat</span>}
+                    {p.overdue > 0 && <span className="badge tone-warn">{p.overdue} hors délai</span>}</>}</div>
+                  <div role="cell">{p.last_success_at && <span className="num-cell">{when(p.last_success_at)}</span>}{p.last_error ? <><span className="badge tone-not_applicable" title="L'analyse n'a pas pu lire ses sources ; le score affiché est celui de la dernière analyse réussie.">En échec</span>
                     <span className="small muted cell-note" title={p.last_error}>{p.last_error}</span></> : p.last_status === "running" || p.last_status === "queued" ? <span className="badge tone-running">En cours</span> : p.score == null ? <span className="muted small">Jamais analysé</span> : <Freshness at={p.last_success_at} />}</div>
                 </div>
               );
@@ -347,30 +334,34 @@ export default function Portfolio() {
   );
 }
 
-/** Where the projects stand: one stacked bar with every band named and counted, never colour alone. */
-/** Every absent practice of the scope, most widespread first, with its DSOMM family; one family at a time on demand. */
-export function Gaps({ gaps: all }: { gaps: Summary["gaps"] }) {
+/** Every practice to complete in the scope, the foundation first, with its DSOMM family; one family or level at a time on demand. */
+const SHORT = 15;
+export function Gaps({ gaps: every }: { gaps: Summary["gaps"] }) {
   const [family, setFamily] = useState<string | null>(null);
   const [level, setLevel] = useState<number | null>(null);
   const [copied, setCopied] = useState("");
-  const gaps = level ? all.filter((g) => g.level === level) : all;
+  const [all, setAll] = useState(false);
+  const gaps = level ? every.filter((g) => g.level === level) : every;
   const count = (d: string) => gaps.filter((g) => g.dimension === d).length;
   const shown = family ? gaps.filter((g) => g.dimension === family) : gaps;
+  // The foundation first: a practice of level 1 is where a scope starts, however widespread a level 3 one is.
+  const { sort, toggle } = useSort<"name" | "level" | "absent" | "partial" | "missing">({ key: "level", dir: "asc" });
+  const rows = [...shown].sort(compareBy(sort, (g, k) => (k === "name" ? practice(g.activity) : k === "absent" ? g.missing - g.partial : g[k]), (a, b) => b.missing - a.missing));
   // The scope's plan as a GitLab checklist: pasted into a group issue, the lead hands it out there.
   const copy = async () => {
-    const md = shown.map((g) => `- [ ] ${practice(g.activity)} (niveau ${g.level}) : ${g.missing} projet${g.missing > 1 ? "s" : ""} sur ${g.measured}`).join("\n");
+    const md = rows.map((g) => `- [ ] ${practice(g.activity)} (niveau ${g.level}) : ${g.missing} projet${g.missing > 1 ? "s" : ""} sur ${g.measured}`).join("\n");
     try { await navigator.clipboard.writeText(md); setCopied("Liste copiée : collez-la dans une issue du groupe."); }
     catch { setCopied("Copie refusée par le navigateur."); }
   };
   return (
     <section className="card gaps" aria-labelledby="gaps-title">
-      <h2 id="gaps-title">Pratiques absentes <span className="muted small">{gaps.length}</span></h2>
-      <p className="card-sub">Les pratiques qui manquent dans ce périmètre, les plus répandues d'abord. Pour chacune : combien de projets mesurés ne l'ont pas (absente ou seulement partielle, jusqu'à leur niveau cible). Plus la barre rouge est longue, plus la pratique manque.</p>
+      <h2 id="gaps-title">Pratiques à compléter <span className="muted small">{gaps.length}</span></h2>
+      <p className="card-sub">Les pratiques qui manquent dans ce périmètre, celles de niveau 1 d'abord, puis les plus répandues. À compléter : les projets mesurés où elle est absente ou partielle, jusqu'à leur niveau cible.</p>
       <div className="todo-tools">
         <div className="fam-filter" role="group" aria-label="Niveau DSOMM">
-          <button type="button" aria-pressed={!level} onClick={() => setLevel(null)}>Tous niveaux <span className="sf-count">{all.length}</span></button>
-          {[...new Set(all.map((g) => g.level))].sort().map((l) => (
-            <button key={l} type="button" aria-pressed={level === l} onClick={() => setLevel(level === l ? null : l)}>Niveau {l} <span className="sf-count">{all.filter((g) => g.level === l).length}</span></button>
+          <button type="button" aria-pressed={!level} onClick={() => setLevel(null)}>Tous niveaux <span className="sf-count">{every.length}</span></button>
+          {[...new Set(every.map((g) => g.level))].sort().map((l) => (
+            <button key={l} type="button" aria-pressed={level === l} onClick={() => setLevel(level === l ? null : l)}>Niveau {l} <span className="sf-count">{every.filter((g) => g.level === l).length}</span></button>
           ))}
         </div>
         {shown.length > 0 && <button type="button" className="secondary" onClick={copy}>Copier en liste de tâches</button>}
@@ -386,28 +377,54 @@ export function Gaps({ gaps: all }: { gaps: Summary["gaps"] }) {
               </button>
             ))}
           </div>
-          <ul className="gap-list fam-gaps">
-            {shown.map((g) => {
-              const pct = Math.round((100 * g.missing) / Math.max(1, g.measured));
-              return (
-                <li key={g.activity} className={`fam-${familySlot(g.dimension)}`}>
-                  <FamilyIcon dim={g.dimension} />
-                  <span className="gap-body">
-                    <span className="gap-name" title={g.activity}>{practice(g.activity)}</span>
-                    <span className="gap-meta"><span className="gap-level" title={`Niveau DSOMM ${g.level}`}>N{g.level}</span>{dimension(g.dimension)}</span>
-                    <span className="gap-bar" role="img" aria-label={`À compléter dans ${pct} % des projets mesurés`}><span style={{ width: `${pct}%` }} /></span>
-                    {g.partial > 0 && <span className="muted small">dont partielle dans {g.partial}</span>}
-                  </span>
-                  <span className="gap-pct">
-                    <span>{g.missing}<small> / {g.measured}</small></span>
-                    <span className="gap-cap">à compléter</span>
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
+          <div className="table-scroll">
+            <table className="t-fixed t-gaps" aria-label="Pratiques à compléter">
+              <thead><tr>
+                <SortTh k="name" label="Pratique" sort={sort} onSort={toggle} />
+                <SortTh k="level" label="Niveau" sort={sort} onSort={toggle} className="num" />
+                <SortTh k="absent" label="Absente" sort={sort} onSort={toggle} className="num" />
+                <SortTh k="partial" label="Partielle" sort={sort} onSort={toggle} className="num" />
+                <SortTh k="missing" label="À compléter" sort={sort} onSort={toggle} />
+              </tr></thead>
+              <tbody>
+                {(all ? rows : rows.slice(0, SHORT)).map((g) => {
+                  const pct = Math.round((100 * g.missing) / Math.max(1, g.measured));
+                  return (
+                    <tr key={g.activity} className={`fam-${familySlot(g.dimension)}`}>
+                      <td><span className="gap-what"><FamilyIcon dim={g.dimension} size={28} /><span><span className="gap-name" title={g.activity}>{practice(g.activity)}</span><span className="muted small">{dimension(g.dimension)}</span></span></span></td>
+                      <td className="num">{g.level}</td>
+                      <td className="num"><strong>{g.missing - g.partial}</strong></td>
+                      <td className="num">{g.partial}</td>
+                      <td><span className="gap-meter"><span className="gap-bar" aria-hidden="true"><span style={{ width: `${pct}%` }} /></span><span>{g.missing} <span className="muted small">sur {g.measured}</span></span></span></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {!all && rows.length > SHORT && <button type="button" className="link" onClick={() => setAll(true)}>Voir les {rows.length} pratiques</button>}
         </>
       )}
+    </section>
+  );
+}
+
+/** The projects furthest from their target level: where a lead looks first. */
+function Watch({ s, instances }: { s: Summary; instances: Instance[] }) {
+  if (!s.lowest.length) return null;
+  return (
+    <section className="card watch" aria-labelledby="watch-title">
+      <h2 id="watch-title">À surveiller</h2>
+      <p className="card-sub">Les projets les plus loin de leur niveau cible</p>
+      <div className="watch-list">
+      {s.lowest.map((p) => (
+        <Link key={`${p.instance}/${p.path}`} to={`/p/${p.instance}/${p.path}`} className={`pastel band-${p.score >= 75 ? "high" : p.score >= 50 ? "mid" : "low"}`}>
+          <span className="pastel-title">{p.path.split("/").at(-1)}</span>
+          <span className="pastel-path">{instances.find((i) => i.slug === p.instance)?.name ?? p.instance} · {p.path}</span>
+          <Score score={p.score} coverage={p.coverage} />
+        </Link>
+      ))}
+      </div>
     </section>
   );
 }
@@ -420,8 +437,8 @@ const LEVERS: [string, string, string[], string][] = [
     "Branches protégées, approbations et règles de merge request se règlent une fois dans le groupe (Paramètres › Dépôt et Merge requests) et s'appliquent à tous ses projets."],
   ["files", "Des fichiers types à copier", ["Dépôt", "Dépôt du groupe"],
     "SECURITY.md, CODEOWNERS, fichiers de verrouillage : un modèle dans le groupe, copié par une merge request dans chaque projet."],
-  ["tools", "Le raccordement aux outils de la plateforme", ["SonarQube", "Dependency-Track", "Argo CD", "Argo CD et registre", "Harbor et Nexus", "Registre des vuln.", "API MR + SonarQube"],
-    "Projet déclaré dans SonarQube, SBOM envoyé à Dependency-Track, déploiement par Argo CD : une fois raccordé, la preuve remonte seule."],
+  ["tools", "Le raccordement aux outils de la plateforme", ["SonarQube", "Dependency-Track", "Registre des vuln.", "API MR + SonarQube"],
+    "Projet déclaré dans SonarQube, SBOM envoyé à Dependency-Track : une fois raccordé, la preuve remonte seule."],
 ];
 const SHARED_CI = "include:\n  - project: <groupe>/ci-templates\n    ref: main\n    file: securite.gitlab-ci.yml\n";
 
@@ -451,6 +468,7 @@ function Levers({ gaps }: { gaps: Summary["gaps"] }) {
   );
 }
 
+/** Where the projects stand: one stacked bar with every band named and counted, never colour alone. */
 function Distribution({ s }: { s: Summary }) {
   const bands = [
     { key: "high", label: "75 et plus", n: s.high },

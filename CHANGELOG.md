@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.18.0-skinless — 2026-12-22
+
+- **Argo CD, Harbor and Nexus are no longer read.** Four checks leave the catalogue (70 checks, 56 practices): `deploy.gitops_journal`, `deploy.signature_verified`, `deploy.immutable_storage`, `deploy.same_digest`. « Defined deployment process », « Signing of artifacts » and « Immutable artifact repository » are no longer measured; « Same artifact for environments » still is, by Dependency-Track. **Before upgrading**, remove from the values `argocd`, `signing.cosignKeysSecret`, `signing.registriesSecret`, `signing.nexusRepositories` and each workspace's `nexusRepositories` (the chart refuses the last four); the Secrets `periskope-argocd`, `periskope-cosign` and `periskope-registries` are no longer used. `harborHosts` and `nexusUrl` stay: they are the allowed sources, by address only. The tables `deployments`, `oci_signatures` and `registry_policies` stay in the database, unused, so a rollback finds them.
+- Scores are compared only on the same check catalogue: « En progrès », « En recul », the month's move, the declining projects and the score-drop alert no longer report a change that comes from Periskope adding or retiring checks. After this upgrade they have nothing to compare for up to 30 days.
+- Project page: five tabs instead of seven, in sight on arrival. « À faire » opens first (three actions to start with, then the plan, the one-click fix where it exists); « Pratiques » unfolds each practice on its evidences; « Historique » holds the analyses and the branches. Old links to « Preuves » and « Branches » open the right tab.
+- Dashboard: « Travail à faire » right after the headline figures, Immédiat first; « Analyse » holds the heat map and one table of the practices to complete, level 1 first; the inventory gains « CVE urgentes » (`immediate` and `overdue` in `GET /projects`).
+- A scope whose vulnerabilities were never read says « CVE non mesurées » instead of a green « aucune CVE urgente » (`vulns_measured` in `GET /groups/overview`). A project's evidences that cannot be read say so instead of vanishing.
+- Gone: the « +N points » badge on a step (the gain was miscalculated), and the sort and filter by evidence of the former « Preuves » tab (the CSV export keeps every evidence).
+
 ## 1.17.2-skinless — 2026-12-20
 
 - Argo CD: an application whose image path is not its GitLab path (GitLab `test/demo`, Harbor `base_image/demo`) is tied to its project by the image's label `org.opencontainers.image.source`, after the annotation `periskope.io/project` and the image path, which still win. Set it in the shared CI template (`--label "org.opencontainers.image.source=$CI_PROJECT_URL"`) on every image: one without its own inherits its base image's. Read only in the declared registries; images of several projects still need the annotation. See `docs/prerequis.md`.

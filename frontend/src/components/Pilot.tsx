@@ -68,14 +68,13 @@ export function TrendCard({ instance, namespace, env }: Scope) {
             <circle cx={x(i)} cy={y(m.score)} r={12} fill="transparent"><title>{`${MONTH.format(new Date(m.month))} : ${Math.round(m.score)}/100 sur ${m.projects} projet${m.projects > 1 ? "s" : ""}`}</title></circle></g>)}
         </svg>
       ) : t && <p className="muted small">{pts.length === 1 ? `Un seul mois d'historique (${Math.round(pts[0].score)}/100) : la courbe apparaît au deuxième mois.` : "Pas encore d'historique mensuel."}</p>}
-      {t && (t.declining.length === 0 ? <p className="trend-ok">Aucun projet en baisse sur 30 jours.</p> : (
+      {t && (t.declining.length === 0 ? <p className="trend-ok">Aucune baisse mesurée sur 30 jours.</p> : (
         <ul className="decl-list">
           {t.declining.map((d) => (
             <li key={`${d.instance}/${d.path}`}>
               <Link to={`/p/${d.instance}/${d.path}`}>{d.path.split("/").at(-1)}</Link>
               <Where instance={d.instance} path={d.path} />
-              <span className="decl-delta">{Math.round(d.before)} → {Math.round(d.score)} <b>▼ {Math.round(d.before) - Math.round(d.score)}</b>
-                {!d.comparable && <span className="muted small" title="Les deux scores n'ont pas été calculés sur le même catalogue de preuves"> · catalogue changé</span>}</span>
+              <span className="decl-delta">{Math.round(d.before)} → {Math.round(d.score)} <b>▼ {Math.round(d.before) - Math.round(d.score)}</b></span>
             </li>
           ))}
         </ul>
@@ -114,7 +113,8 @@ export function OverviewCards({ instance, namespace, env, instances }: Scope & {
               <span className="ov-facts">
                 {r.immediate > 0 && <span className="badge tone-fail">{r.immediate} CVE en Immédiat</span>}
                 {r.overdue > 0 && <span className="badge tone-warn">{r.overdue} CVE hors délai</span>}
-                {r.immediate + r.overdue === 0 && <span className="badge tone-pass">aucune CVE urgente</span>}
+                {r.immediate + r.overdue === 0 && (r.vulns_measured > 0 ? <span className="badge tone-pass">aucune CVE urgente</span>
+                  : <span className="badge tone-not_applicable" title="Aucun projet n'a de vulnérabilités connues ni de SBOM : on ne sait pas">CVE non mesurées</span>)}
               </span>
             </>
           );

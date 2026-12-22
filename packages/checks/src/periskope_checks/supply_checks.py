@@ -1,7 +1,6 @@
 """Supply chain: what proves the code, the build, the tests and the delivery can be trusted. Each check reads a fact, never the presence
 of a job that claims it: GitLab's verification of each commit's signature, the runner that really ran each job, the reports the
-antivirus and the sandbox left in the artifacts (read and judged), Argo CD's journal and the signature of the digest that runs,
-verified by Periskope. The organisation's attestation is a document, not a fact: a hint."""
+antivirus and the sandbox left in the artifacts (read and judged). The organisation's attestation is a document, not a fact: a hint."""
 from __future__ import annotations
 
 import re
@@ -171,60 +170,6 @@ async def sandbox_detonation(ctx: Context) -> Outcome:
     return Outcome.ok(f"{len(binaries)} binaires exécutés en bac à sable ({isolation['runtime']}, sans réseau), aucun comportement suspect", **evidence)
 
 
-async def deployments(ctx: Context) -> tuple[list[dict[str, Any]] | None, Outcome | None]:
-    t = ctx.tracking or {}
-    if not t.get("argocd"):
-        return None, Outcome.unknown("Argo CD n'est pas relié à ce workspace : rien ne dit ce qui est déployé")
-    if not t.get("deployments"):
-        # Not annotated is no way out: a project known to run in prod (a delivered version, or its topic) must have its application.
-        prod = any(b.get("running") and b.get("env") == "prod" for b in t.get("bricks") or []) or "prod" in ((await ctx.project()) or {}).get("topics", [])
-        if prod:
-            return None, Outcome.fail("en production (Dependency-Track ou topic prod), mais aucune application Argo CD rattachée : ni annotation periskope.io/project, ni image construite par ce projet (étiquette org.opencontainers.image.source) ?")
-        return None, Outcome.not_applicable("aucune application Argo CD ne déploie ce projet")
-    return t["deployments"], None
-
-
-@check("deploy.signature_verified", Depends.LIVE, "Signer chaque image avec cosign (clé de l'organisation) et la déployer par digest : Periskope vérifie la signature du digest qui tourne.")
-async def signature_verified(ctx: Context) -> Outcome:
-    apps, why = await deployments(ctx)
-    if why:
-        return why
-    sigs = [s | {"app": a["app"]} for a in apps for s in a["signatures"]]
-    if not sigs:
-        return Outcome.unknown("images déployées inconnues")
-    bad = [s for s in sigs if not s["verified"]]
-    evidence = {"images": [{k: s.get(k) for k in ("app", "image", "digest", "verified", "key_id", "detail")} for s in sigs[:30]]}
-    if bad:
-        return Outcome.fail(f"{len(bad)} image(s) déployée(s) sans signature valide : {bad[0]['detail']}", **evidence)
-    return Outcome.ok(f"signature cosign vérifiée par Periskope sur les {len(sigs)} digest(s) déployé(s)", **evidence)
-
-
-@check("deploy.gitops_journal", Depends.LIVE, "Déployer par Argo CD depuis le dépôt GitOps, les images épinglées par digest (image@sha256:…).")
-async def gitops_journal(ctx: Context) -> Outcome:
-    apps, why = await deployments(ctx)
-    if why:
-        return why
-    gaps, journal = [], []
-    for a in apps:
-        unpinned = [i["ref"] for i in a["images"] if not i.get("pinned")]
-        journal.append({"app": a["app"], "env": a.get("env"), "installation": [a.get("phase"), a.get("sync_status"), a.get("health")], "revision": a["revision"], "digests": [i.get("digest") for i in a["images"]],
-                        "date": a["deployed_at"].isoformat() if a.get("deployed_at") else None, "acteur": a["actor"], "entrees": a["entries"]})
-        if not a["revision"]:
-            gaps.append(f"{a['app']} : révision inconnue")
-        if not a["deployed_at"]:
-            gaps.append(f"{a['app']} : date inconnue")
-        if not a["actor"]:
-            gaps.append(f"{a['app']} : acteur inconnu")
-        if unpinned:
-            gaps.append(f"{a['app']} : déployée par tag ({unpinned[0]}), le journal ne nomme pas de digest")
-        # The installer's report: Argo CD applied it (last operation succeeded), it matches Git (synced) and it runs (healthy).
-        if (a.get("sync_status"), a.get("health"), a.get("phase") or "Succeeded") != ("Synced", "Healthy", "Succeeded"):
-            gaps.append(f"{a['app']} : installation {a.get('phase') or '?'}, {a.get('sync_status') or '?'}, {a.get('health') or '?'}")
-    if gaps:
-        return Outcome.fail("; ".join(gaps[:3]), journal=journal)
-    return Outcome.ok(f"{len(apps)} application(s) : révision, digest, date, acteur et installation réussie au journal Argo CD", journal=journal)
-
-
 REQUIRED = ("responsable", "perimetre", "roles", "approuve_par", "date", "reference")
 
 
@@ -356,28 +301,6 @@ async def sast_incremental(ctx: Context) -> Outcome:
     return Outcome.ok(f"les {len(human)} MR fusionnées ont eu leur analyse statique avant le merge", **evidence)
 
 
-@check("deploy.immutable_storage", Depends.LIVE, "Rendre immuables les versions livrées : règle d'immuabilité ** sur ** dans Harbor, politique ALLOW_ONCE sur les dépôts Maven de release de Nexus.")
-async def immutable_storage(ctx: Context) -> Outcome:
-    t = ctx.tracking or {}
-    stores = t.get("storage") or []
-    tree = await ctx.tree()
-    jars = bool(tree and any(re.search(r"(^|/)(pom\.xml|build\.gradle(\.kts)?)$", p) for p in tree.paths))
-    relevant = [x for x in stores if x["kind"] == "harbor" or (x["kind"] == "nexus" and jars)]
-    if not relevant:
-        if not stores and not t.get("deployments"):
-            return Outcome.unknown("Harbor et Nexus non reliés, ou rien de déployé connu : conservation non mesurée")
-        return Outcome.not_applicable("aucun registre Harbor ni dépôt Nexus ne garde les livrables de ce projet")
-    evidence = {"registres": [{k: x[k] for k in ("kind", "host", "name", "immutable", "audit", "detail")} for x in relevant]}
-    mutable = [f"{x['kind']} {x['name']}" for x in relevant if not x["immutable"]]
-    unlogged = [f"{x['kind']} {x['name']}" for x in relevant if x["audit"] is False]
-    if mutable:
-        return Outcome.fail(f"versions remplaçables dans {', '.join(mutable)}", **evidence)
-    if unlogged:
-        return Outcome.fail(f"push d'un livrable absent du journal de {', '.join(unlogged)}", **evidence)
-    unread = [x["name"] for x in relevant if x["audit"] is None]
-    return Outcome.ok("versions livrées immuables" + (f" (journal non vérifiable : {', '.join(unread)})" if unread else ", chaque push au journal"), **evidence)
-
-
 REBUILD_DAYS = 90
 
 
@@ -401,19 +324,3 @@ async def reproducible_build(ctx: Context) -> Outcome:
     if rebuilt is None or rebuilt > REBUILD_DAYS:
         return Outcome.fail(f"dernière reconstruction il y a plus de {REBUILD_DAYS} jours", **evidence)
     return Outcome.ok(f"version {report.get('tag')} reconstruite à l'identique par {report['projet_reconstructeur']} ({len(artefacts)} artefact(s))", **evidence)
-
-
-@check("deploy.same_digest", Depends.LIVE, "Annoter les applications Argo CD periskope.io/environment (test, prod) et promouvoir en prod le digest validé en test.")
-async def same_digest(ctx: Context) -> Outcome:
-    apps, why = await deployments(ctx)
-    if why:
-        return why
-    prod = [a for a in apps if a.get("env") == "prod"]
-    if not prod:
-        return Outcome.unknown("aucune application de prod annotée periskope.io/environment") if not any(a.get("env") for a in apps) \
-            else Outcome.not_applicable("aucune application de prod pour ce projet")
-    untested = [(a["app"], i.get("digest")) for a in prod for i in a["images"] if i.get("digest") not in (a.get("tested") or [])]
-    evidence = {"prod": [{"app": a["app"], "digests": [i.get("digest") for i in a["images"]], "testes": a.get("tested")} for a in prod]}
-    if untested:
-        return Outcome.fail(f"{len(untested)} digest(s) en prod jamais déployé(s) en test avant : {untested[0][0]}", **evidence)
-    return Outcome.ok(f"chaque digest en prod a d'abord tourné en test ({sum(len(a['images']) for a in prod)} image(s))", **evidence)

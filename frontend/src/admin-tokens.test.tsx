@@ -48,8 +48,8 @@ test("« Vérifier les clés » asks the scheduler, then shows each source and w
   vi.stubGlobal("fetch", async (url: string) => {
     if (url.endsWith("/sources/check")) { checked = true; return { ok: true, status: 202, json: async () => ({ queued: true }) }; }
     const sources = checked ? { checked_at: "2026-12-14T09:00:00Z", sources: [
-      { source: "dependency-track", host: "dt.local", state: "refused" }, { source: "harbor", host: "harbor.local", state: "ok" },
-      { source: "nexus", host: "nexus.local", state: "missing" }] } : null;
+      { source: "dependency-track", host: "dt.local", state: "refused" }, { source: "dependency-track", host: "dt-2.local", state: "ok" },
+      { source: "dependency-track", host: "dt-3.local", state: "missing", secret: "dtrack-gl-3" }] } : null;
     const body = url.includes("/overview") ? { instances: [], sources, scheduler: true, runs_24h: [], active: [], failures_24h: [] }
       : url.includes("/settings") ? { values: {}, changed: {} } : url.endsWith("/checks") ? [] : { items: [] };
     return { ok: true, status: 200, json: async () => body };
@@ -59,14 +59,13 @@ test("« Vérifier les clés » asks the scheduler, then shows each source and w
   fireEvent.click(screen.getByRole("button", { name: "Vérifier les clés" }));
   expect(await screen.findByText("2 clés à reprendre : voir le tableau.", {}, { timeout: 3000 })).toBeTruthy();
   expect(screen.getByText("Renouveler la clé apiKey du secret periskope-dtrack.")).toBeTruthy();
-  expect(screen.getByText(/Ajouter l'identifiant de cet hôte dans le secret periskope-registries : sans lui, l'accès anonyme ne prouve rien/)).toBeTruthy();
+  expect(screen.getByText("Monter la clé apiKey du secret dtrack-gl-3.")).toBeTruthy();
 });
 
-test("each workspace lists its own services: its Dependency-Track and Harbor, or that it has none", async () => {
+test("each workspace lists its own services: its Dependency-Track, or that it has none", async () => {
   vi.stubGlobal("fetch", async (url: string) => {
     const sources = { checked_at: "2026-12-14T09:00:00Z", sources: [
-      { source: "dependency-track", host: "dt-devex.local", state: "ok", workspaces: ["gl"], secret: "dtrack-gl" },
-      { source: "harbor", host: "harbor.local", state: "refused", workspaces: ["gl"] }, { source: "argocd", host: "argo.local", state: "ok", workspaces: [] }] };
+      { source: "dependency-track", host: "dt-devex.local", state: "ok", workspaces: ["gl"], secret: "dtrack-gl" }] };
     const other = { ...instance(BEFORE, "ok", "ok"), slug: "gl-2", name: "GitLab Brest", sonar_token: null };
     const body = url.includes("/overview") ? { instances: [instance(BEFORE, "ok", "ok"), other], sources, scheduler: true, runs_24h: [], active: [], failures_24h: [] }
       : url.includes("/settings") ? { values: {}, changed: {} } : url.endsWith("/checks") ? [] : { items: [] };
@@ -75,8 +74,7 @@ test("each workspace lists its own services: its Dependency-Track and Harbor, or
   render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><Admin /></MemoryRouter></QueryClientProvider>);
   const [toulon, brest] = (await screen.findAllByRole("list")).filter((l) => l.classList.contains("services"));
   expect(toulon.textContent).toContain("Dependency-Track : accepté");
-  expect(toulon.textContent).toContain("Harbor : refusé");
   expect(brest.textContent).toContain("SonarQube : non relié");
   expect(brest.textContent).toContain("Dependency-Track : non relié");
-  expect(screen.getByText("tout le tenant")).toBeTruthy();
+  expect(screen.getByRole("cell", { name: "GitLab Toulon" })).toBeTruthy();
 });

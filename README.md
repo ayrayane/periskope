@@ -8,7 +8,7 @@ Periskope measures DSOMM evidence on GitLab projects without asking the teams an
 | --- | --- |
 | `packages/core` | Check catalogue, DSOMM 5.0.2 activities, scoring and scope rules (the only place they live) |
 | `packages/clients` | Async GitLab client: read-only, token file re-read on 401, per-instance quota |
-| `packages/checks` | The check registry and the 74 checks: GitLab, repository, SonarQube, Dependency-Track trees, the vulnerability ledger, Argo CD and the registries |
+| `packages/checks` | The check registry and the 70 checks: GitLab, repository, SonarQube, Dependency-Track trees and the vulnerability ledger |
 | `packages/db` | PostgreSQL schema (Alembic), run lifecycle, `Viewer.where()` scope filter |
 | `services/collector` | ARQ worker for one GitLab instance: analyses, project sync, memberships |
 | `services/scheduler` | Webhook receiver and nightly tasks (sync 00:30, catch-up 01:00, rollup 05:00) |
@@ -35,7 +35,7 @@ Add a check: one decorated function in `packages/checks`, with a pass, fail and 
 
 A `vX.Y.Z` tag builds the image (api, scheduler and collector share it), the frontend image and the chart, all at the same version. Deploying is a merge request on `periskope-deploy`.
 
-What the platform and the teams must create besides the GitLab projects (Argo CD, cosign, Harbor and Nexus, runners, CI components, each group's `securite` project): [docs/prerequis.md](docs/prerequis.md).
+What the platform and the teams must create besides the GitLab projects (runners, CI components, each group's `securite` project): [docs/prerequis.md](docs/prerequis.md).
 
 ## Keycloak prerequisites
 
@@ -173,7 +173,7 @@ VIEW_VULNERABILITY and SYSTEM_CONFIGURATION_READ, the last one to read when the 
 - **SBOM and VEX go to two endpoints**: a SBOM to `PUT /api/v1/bom`, a VEX to `PUT /api/v1/vex`, never the other way. A VEX put
   on `/api/v1/bom` is not ignored: it replaces the project's SBOM (3 components before, 1 after, on DT 5), the project looks empty in
   Periskope and its `dt.*` evidence fails with nothing pointing at the endpoint. Send them one after the other, the VEX once the SBOM
-  is processed: parallel uploads have broken DT's import. The body, an example and what to check: `docs/prerequis.md` § 9.
+  is processed: parallel uploads have broken DT's import. The body, an example and what to check: `docs/prerequis.md` § 6.
 - **Sources**: the last completed mirror run of each DT vulnerability source (`dependencyTrack.sources`, default `nvd,github,osv`;
   one DT does not run is skipped). A source, or KEV/EPSS, older than 2 days is flagged and alerted.
 
@@ -188,8 +188,7 @@ of a CVE (every version, DT's decision, versions already updated, history); the 
 
 ## Without Internet (air-gap)
 
-Periskope calls only what its values name: GitLab, SonarQube, Dependency-Track, Keycloak, the KEV, EPSS and CERT-FR feed URLs, and
-when set Argo CD, Harbor, Nexus and the object storage a registry redirects its layers to (https only): no CDN, no web font, no telemetry. On a closed network:
+Periskope calls only what its values name: GitLab, SonarQube, Dependency-Track, Keycloak, the KEV, EPSS and CERT-FR feed URLs: no CDN, no web font, no telemetry. On a closed network:
 
 1. **Images** in the internal registry (Harbor or Nexus): `image.repository` and `image.frontend` (built by the `vX.Y.Z` tag), plus the
    two third-party images, copied once per version:

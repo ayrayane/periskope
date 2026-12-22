@@ -485,6 +485,7 @@ def test_scope_api(client, db, tmp_path):
     import asyncio
 
     from periskope_collector.analysis import analyse
+    from periskope_core.catalog import CATALOG_VERSION
 
     async def analysed():
         pool = await connect(os.environ["PERISKOPE_DATABASE_URL"])
@@ -493,8 +494,8 @@ def test_scope_api(client, db, tmp_path):
         ctx = context(good(), tmp_path)
         await analyse(pool, ctx.gl, run, enterprise=True, sonar=ctx.sonar)
         # An older, better analysis: the project now counts as declining over 30 days.
-        await pool.execute("INSERT INTO runs (project_id, branch, trigger, status, score, created_at, referential_version)"
-                           " VALUES ($1, 'main', 'nightly', 'succeeded', 100, now() - interval '40 days', '5.0.2')", project_id)
+        await pool.execute("INSERT INTO runs (project_id, branch, trigger, status, score, created_at, referential_version, catalog_version)"
+                           " VALUES ($1, 'main', 'nightly', 'succeeded', 100, now() - interval '40 days', '5.0.2', $2)", project_id, CATALOG_VERSION)
         await pool.close()
     asyncio.run(analysed())
 
@@ -543,6 +544,10 @@ def test_scope_api(client, db, tmp_path):
     assert gl["key"] == "gl" and (gl["total"], gl["measured"], gl["unmeasured"], gl["foundation_missing"]) == (
         whole["total"], whole["measured"], whole["unmeasured"], whole["foundation_missing"])
     assert round(gl["score"] or 0, 3) == round(whole["score"] or 0, 3) and gl["immediate"] == whole["vulns"]["by_response"]["immediate"]
+    # The list's urgent figures are the card's, project by project; none measured is told apart from none urgent.
+    listed = client.get("/api/v1/projects").json()["items"]
+    assert (sum(p["immediate"] for p in listed), sum(p["overdue"] for p in listed)) == (gl["immediate"], gl["overdue"])
+    assert gl["vulns_measured"] == sum(p["vulns"] is not None for p in listed)
     groups = client.get("/api/v1/groups/overview?instance=gl").json()
     assert {g["key"] for g in groups} == {"team-a"} and sum(g["total"] for g in groups) == gl["total"]
     async def dropped():
@@ -559,10 +564,27 @@ def test_scope_api(client, db, tmp_path):
         await pool.execute("DELETE FROM history_monthly")
         await pool.execute("INSERT INTO history_monthly (project_id, month, score) SELECT id, m::date, s FROM projects, (VALUES"
                            " (7, '2026-11-01', 60), (7, '2026-12-01', 50), (8, '2026-12-01', 100)) v(g, m, s) WHERE gitlab_id = g")
+        await pool.execute("INSERT INTO runs (project_id, branch, trigger, status, score, created_at, referential_version, catalog_version)"
+                           " SELECT id, 'main', 'nightly', 'succeeded', 100, d::timestamptz, '5.0.2', $1 FROM projects, (VALUES ('2026-11-05'), ('2026-12-05')) v(d)"
+                           " WHERE gitlab_id = 7", CATALOG_VERSION)
         await pool.close()
     asyncio.run(two_months())
     trend = client.get("/api/v1/projects/trend?instance=gl").json()
     assert (trend["change"]["since"], trend["change"]["delta"], trend["change"]["projects"]) == ("2026-11-01", -10, 1)
+    before = client.get("/api/v1/projects/summary?instance=gl").json()
+    assert (before["compared"], before["declining"]) == (1, 1)
+
+    # The same drop against another check catalogue is no drop: an upgrade that retires checks moves scores without anybody moving.
+    async def catalogue(version, was):
+        pool = await connect(os.environ["PERISKOPE_DATABASE_URL"])
+        await pool.execute("UPDATE runs SET catalog_version = $1 WHERE catalog_version = $2 AND created_at < now() - interval '1 day'", version, was)
+        await pool.close()
+    asyncio.run(catalogue("retired", CATALOG_VERSION))
+    trend = client.get("/api/v1/projects/trend?instance=gl").json()
+    after = client.get("/api/v1/projects/summary?instance=gl").json()
+    assert trend["declining"] == [] and trend["change"] is None and (after["compared"], after["declining"]) == (0, 0)
+    assert client.get("/api/v1/projects?trend=down").json()["items"] == []
+    asyncio.run(catalogue(CATALOG_VERSION, "retired"))
     flat = client.get("/api/v1/projects/export.csv?instance=gl").text.lstrip("\ufeff").splitlines()
     assert flat[0].startswith("instance;groupe;projet;environnement") and {tuple(line.split(";")[2:4]) for line in flat[1:]} == {
         ("team-a/app", "prod"), ("team-a/sub/lib", "dev")}
@@ -704,9 +726,10 @@ def test_score_drop_alert_is_posted_once(database_url, tmp_path, monkeypatch):
         await bootstrap(pool, {"gl": INSTANCE})
         pid = await pool.fetchval("INSERT INTO projects (instance, gitlab_id, path, namespace_path, namespace_kind, default_branch)"
                                   " VALUES ('gl', 9901, 'team-z/api', 'team-z', 'group', 'main') RETURNING id")
-        for score, ago in ((90, "2 days"), (70, "1 hour")):
-            await pool.execute("INSERT INTO runs (project_id, branch, trigger, status, score, created_at, finished_at, referential_version)"
-                               f" VALUES ($1, 'main', 'nightly', 'succeeded', $2, now() - interval '{ago}', now() - interval '{ago}', '5.0.2')", pid, score)
+        # The second drop, 70 to 30, comes with another check catalogue: no alert.
+        for score, ago, catalog in ((90, "2 days", "a"), (70, "2 hours", "a"), (30, "1 hour", "b")):
+            await pool.execute("INSERT INTO runs (project_id, branch, trigger, status, score, created_at, finished_at, referential_version, catalog_version)"
+                               f" VALUES ($1, 'main', 'nightly', 'succeeded', $2, now() - interval '{ago}', now() - interval '{ago}', '5.0.2', $3)", pid, score, catalog)
         scheduler.state.update(db=pool, arq=Keys())
         with respx.mock:
             route = respx.post("https://chat.example.org/hooks/abc").mock(return_value=httpx.Response(200))
@@ -805,11 +828,6 @@ def test_other_team_reaches_nothing(client, db, tmp_path):
         await pool.execute("INSERT INTO dt_projects (uuid, name, version, bom_at, project_id, instance) VALUES ($1, 'app', '1.2', now(), $2, 'gl')",
                            f"dt-{gitlab_id}", project_id)
         await pool.execute("INSERT INTO dt_members (tree, project) VALUES ($1, $2)", link, f"dt-{gitlab_id}")
-        # And its Argo CD application, deployed by digest: the deployment journal of level 1 is measured too.
-        await pool.execute(
-            "INSERT INTO deployments (app, history_id, project_id, revision, images, deployed_at, actor, current, env, sync_status, health, phase)"
-            " VALUES ($1, 1, $2, $3, $4, now(), 'auto-sync', true, 'prod', 'Synced', 'Healthy', 'Succeeded')",
-            f"app-{gitlab_id}", project_id, "9" * 40, [{"ref": "registry.test/x@sha256:" + "d" * 64, "image": "registry.test/x", "digest": "sha256:" + "d" * 64, "pinned": True}])
         run = await runs.create(pool, project_id, "main", "user", "x")
         ctx = context(good(), tmp_path)
         await analyse(pool, ctx.gl, run, enterprise=True, sonar=ctx.sonar)

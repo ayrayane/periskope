@@ -468,7 +468,8 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
       if (ka == null || kb == null) return ka == null ? (kb == null ? 0 : 1) : -1;
       return sign * (ka < kb ? -1 : ka > kb ? 1 : 0);
     });
-    return { items: items.map(row), next_cursor: null };
+    const n = (x: Demo, test: (f: Finding) => boolean) => (x.findings ?? []).filter(test).length;
+    return { items: items.map((x) => ({ ...row(x), immediate: n(x, (f) => responseOf(f, x.topics) === "immediate"), overdue: n(x, (f) => late(f, x.topics)) })), next_cursor: null };
   }
   if (p === "/projects/summary") {
     const items = inScope(q), sc = items.filter((x) => x.score != null);
@@ -545,7 +546,7 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
       months: Array.from({ length: 11 }, (_, k) => ({ month: `2026-${String(k + 1).padStart(2, "0")}-01`, score: Math.max(3, now - (10 - k) * 2.1 + Math.sin(k * 1.7) * 2.5), projects: sc.length })),
       change: sc.length ? { since: "2026-10-01", delta: 2.1, projects: sc.length } : null,
       declining: sc.filter((x) => before(x) != null && x.score! < before(x)! - Number(q.get("drop") ?? 5)).sort((a, b) => a.score! - before(a)! - (b.score! - before(b)!)).slice(0, 10)
-        .map((x) => ({ instance: x.instance, path: x.path, score: x.score, before: before(x), since: iso(NOW - 30 * DAY), comparable: true })),
+        .map((x) => ({ instance: x.instance, path: x.path, score: x.score, before: before(x), since: iso(NOW - 30 * DAY) })),
     };
   }
   if (p === "/groups/overview") {
@@ -558,7 +559,7 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
       const measured = xs.filter((x) => x.score != null && !x.last_error);
       const found = xs.flatMap((x) => (x.findings ?? []).map((f) => ({ f, t: x.topics })));
       return { key: k, total: xs.length, measured: measured.length, score: measured.length ? avg(measured.map((x) => x.score!)) : null,
-        unmeasured: xs.length - measured.length, foundation_missing: measured.filter((x) => x.statuses && !foundation(x)).length,
+        unmeasured: xs.length - measured.length, foundation_missing: measured.filter((x) => x.statuses && !foundation(x)).length, vulns_measured: xs.filter((x) => x.vulns).length,
         immediate: found.filter(({ f, t }) => responseOf(f, t) === "immediate").length, overdue: found.filter(({ f, t }) => late(f, t)).length };
     });
   }

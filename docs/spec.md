@@ -4,7 +4,7 @@ Oct 16, 2026
 
 ## Objectif
 
-Periskope mesure, sans rien demander aux équipes, 53 preuves DSOMM sur les projets de plusieurs instances GitLab (jusqu'à \~1 000 projets chacune), dit lesquelles manquent et comment les obtenir. Il s'adresse aux équipes qui utilisent la plateforme (GitLab, runners, Harbor, Dependency-Track, SonarQube, cluster) : les preuves qui portent sur cette infrastructure sont hors périmètre, c'est nous qui la tenons.
+Periskope mesure, sans rien demander aux équipes, 70 preuves DSOMM sur les projets de plusieurs instances GitLab (jusqu'à \~1 000 projets chacune), dit lesquelles manquent et comment les obtenir. Il s'adresse aux équipes qui utilisent la plateforme (GitLab, runners, Harbor, Dependency-Track, SonarQube, cluster) : les preuves qui portent sur cette infrastructure sont hors périmètre, c'est nous qui la tenons.
 
 Trois usages, dans cet ordre :
 
@@ -14,7 +14,7 @@ Trois usages, dans cet ordre :
 
 Ce que l'outil ne fait pas : corriger de lui-même (une correction n'a lieu que sur le clic d'un mainteneur, avec son propre compte GitLab), remplacer les scanners (il lit leurs résultats), noter l'infrastructure de la plateforme, ni servir d'inventaire applicatif — GitLab reste la source des projets.
 
-Le mot **preuve** (ou *check*) désigne une vérification élémentaire sur une source : `gitlab.no_force_push` par exemple. Le mot **activité** désigne une activité du référentiel OWASP DSOMM 5.0.2, mesurée par une ou plusieurs preuves. 53 preuves couvrent 41 activités.
+Le mot **preuve** (ou *check*) désigne une vérification élémentaire sur une source : `gitlab.no_force_push` par exemple. Le mot **activité** désigne une activité du référentiel OWASP DSOMM 5.0.2, mesurée par une ou plusieurs preuves. 70 preuves couvrent 56 activités.
 
 ## Les preuves retenues
 
@@ -108,11 +108,10 @@ Les trois inventaires et « même artefact » demandent que Dependency-Track soi
 | `gitlab.dead_code` | Détection de code mort | CI fusionnée | Dead code elimination | 5 | indice |
 | `sonar.duplication` | Duplication mesurée et sous le seuil | SonarQube | Exclusion of source code duplicates | 5 | preuve |
 
-**63 preuves : la chaîne d'approvisionnement (1.9).** Neuf preuves lisent un fait là où il se produit, jamais la présence d'un job qui le prétend.
+**La chaîne d'approvisionnement (1.9).** Sept preuves lisent un fait là où il se produit, jamais la présence d'un job qui le prétend.
 
 | Id | Ce qui est vérifié | Source | Activité DSOMM | Niv. | Nature |
 | --- | --- | --- | --- | --- | --- |
-| `deploy.gitops_journal` | Chaque application Argo CD du projet : révision GitOps, image épinglée par digest, date et acteur au journal | Argo CD | Defined deployment process | 1 | preuve |
 | `gitlab.ephemeral_build` | Chaque job de l'étape de construction a tourné dans un pod Kubernetes neuf (exécuteur du runner lu job par job) | API jobs | Building and testing of artifacts in virtualized environments | 2 | preuve |
 | `gitlab.ephemeral_test` | Même capteur, à l'étape de test | API jobs | Building and testing of artifacts in virtualized environments | 2 | preuve |
 | `org.security_attestation` | Organisation de la sécurité approuvée, datée de moins d'un an : responsable, périmètre, rôles, approbateur, référence du dossier | Dépôt du groupe | Each team has a security champion | 2 | indice |
@@ -120,15 +119,16 @@ Les trois inventaires et « même artefact » demandent que Dependency-Track soi
 | `ci.antivirus_dependencies` | Rapport ClamAV lu et jugé sur les binaires des dépendances : fichiers analysés, aucune détection, base du jour, moins de 30 jours, gardé un an | Artefacts | Test for malware | 3 | preuve |
 | `ci.antivirus_deliverables` | Même rapport sur les artefacts livrés, dans le pipeline de tag | Artefacts | Test for malware | 3 | preuve |
 | `ci.sandbox_detonation` | Trace de détonation des binaires des dépendances : chaque binaire exécuté, isolation mesurée (runtime de bac à sable, aucun réseau), aucun comportement suspect, gardée un an | Artefacts | Test for malware | 3 | preuve |
-| `deploy.signature_verified` | Signature cosign du digest qui tourne vérifiée par Periskope avec les clés publiques de l'organisation | Argo CD et registre | Signing of artifacts | 5 | preuve |
 
-**Ce qui fait foi.** La signature d'un commit est celle que GitLab vérifie (VERIFIED, VERIFIED_SYSTEM pour un commit fait dans l'interface, VERIFIED_CA), pas un commit « signé » d'une clé inconnue. L'isolation d'un build est l'exécuteur du runner qui a pris chaque job (`kubernetes` : un pod créé pour le job et détruit après) ; shell et docker réutilisent leur machine et échouent ; docker-autoscaler et instance ne sont éphémères qu'avec `max_use_count = 1`, à confirmer. La signature d'un artefact est vérifiée par Periskope lui-même : l'ordonnanceur lit chaque heure le journal d'Argo CD, résout le digest de chaque image qui tourne, lit dans le registre la signature cosign rangée à côté (format classique, tag `sha256-<digest>.sig`), vérifie que sa charge nomme ce digest et que la signature est valide pour l'une des clés publiques fournies. Un registre qui renvoie ses couches vers un stockage objet est suivi, en HTTPS seulement et sans son identifiant. Une application se rattache au projet par l'annotation `periskope.io/project: groupe/projet`, à défaut par le chemin de son image quand c'est celui d'un projet GitLab, à défaut par l'étiquette `org.opencontainers.image.source` de l'image (l'adresse du projet, posée au build par le modèle de CI commun sur toutes les images, car une image sans la sienne hérite de celle de son image de base) ; l'étiquette n'est lue que dans les registres déclarés, une adresse d'un autre serveur est ignorée, et une application dont les images viennent de plusieurs projets demande l'annotation. Son environnement est l'annotation `periskope.io/environment`, à défaut son namespace de destination selon les motifs `argocd.environments`. Une image déployée par tag est vérifiée au digest que le tag désigne au moment de la lecture, mais le journal, lui, échoue : il ne nomme pas de digest.
+**Argo CD, Harbor et Nexus : retirés.** Quatre preuves lisaient leurs API (journal GitOps, signature cosign du digest déployé, immuabilité du stockage, même digest du test à la prod). Elles demandaient trois Secrets pour des réglages de plateforme, les mêmes pour tous les projets. Harbor et Nexus ne sont plus que des adresses, celles des sources autorisées (`repo.allowed_sources`). « Defined deployment process », « Signing of artifacts » et « Immutable artifact repository » ne sont donc plus mesurées ; « Same artifact for environments » l'est par Dependency-Track (`dt.same_artifact`, un indice).
+
+**Ce qui fait foi.** La signature d'un commit est celle que GitLab vérifie (VERIFIED, VERIFIED_SYSTEM pour un commit fait dans l'interface, VERIFIED_CA), pas un commit « signé » d'une clé inconnue. L'isolation d'un build est l'exécuteur du runner qui a pris chaque job (`kubernetes` : un pod créé pour le job et détruit après) ; shell et docker réutilisent leur machine et échouent ; docker-autoscaler et instance ne sont éphémères qu'avec `max_use_count = 1`, à confirmer.
 
 **Les rapports de la CI, un contrat.** Les composants `ci/preuves/antivirus.yml` (portée `dependances` ou `livrables`) et `ci/preuves/detonation.yml` produisent les rapports que Periskope lit dans les artefacts du dernier job réussi de ce nom : `periskope/antivirus-dependances.json`, `periskope/antivirus-livrables.json` (pipeline de tag d'abord) et `periskope/detonation.json`. Un autre outil convient s'il écrit le même rapport. Le bac à sable de détonation est un runner dédié (tag `bac-a-sable` : exécuteur Kubernetes, RuntimeClass gVisor, NetworkPolicy sans sortie) ; le job mesure lui-même ce qu'il affirme (gVisor vu par le noyau, une connexion sortante qui échoue) et l'écrit dans le rapport.
 
 **L'organisation, un indice.** La désignation, le périmètre et les rôles sont un dossier approuvé, pas un fait technique. Periskope relève l'attestation datée publiée dans le projet `securite` du groupe le plus proche (`organisation.yaml`) et la traite en indice : l'activité reste « à confirmer » sur le dossier lui-même. Seules les fonctions sont gardées dans la preuve, pas les noms.
 
-**74 preuves, 59 activités : ce que l'audit demande en plus (1.9).** Onze preuves pour les exigences que les preuves existantes ne couvraient qu'en apparence (un CODEOWNERS n'est pas une désignation, un nombre d'admins n'attribue pas de rôle, un numéro de version n'est pas un digest).
+**70 preuves, 56 activités : ce que l'audit demande en plus (1.9).** Neuf preuves pour les exigences que les preuves existantes ne couvraient qu'en apparence (un CODEOWNERS n'est pas une désignation, un nombre d'admins n'attribue pas de rôle).
 
 | Id | Ce qui est vérifié | Source | Activité DSOMM | Niv. | Nature |
 | --- | --- | --- | --- | --- | --- |
@@ -140,15 +140,13 @@ Les trois inventaires et « même artefact » demandent que Dependency-Track soi
 | `org.annual_review` | Revue annuelle approuvée (`securite/revue-annuelle.yaml`) avec la cartographie des zones à risque, de moins d'un an | Dépôt du groupe | Security-Lessoned-Learned | 3 | indice |
 | `ledger.kpi_targets` | Sur 90 jours, au moins 90 % des CVE critiques et élevées corrigées dans les délais, critiques en 7 jours en moyenne | Registre des vuln. | Generation of response statistics | 3 | preuve |
 | `gitlab.sast_incremental` | Chaque MR humaine fusionnée a eu son analyse statique dans son propre pipeline, et la quality gate SonarQube juge le nouveau code | API MR + SonarQube | Static analysis for important server side components | 3 | preuve |
-| `deploy.immutable_storage` | Harbor : règle d'immuabilité `**` sur `**` et push de l'image déployée au journal du projet ; Nexus : dépôts de release en ALLOW_ONCE | Harbor et Nexus | Immutable artifact repository ¹ | 3 | preuve |
 | `ci.reproducible_build` | Le job « reconstruction » du projet `securite` a reconstruit la version livrée aux mêmes digests, il y a moins de 90 jours | Projet sécurité du groupe | Reproducible build of delivered versions ¹ | 4 | preuve |
-| `deploy.same_digest` | Chaque digest qui tourne en prod a d'abord tourné dans une application de test (`periskope.io/environment`) | Argo CD | Same artifact for environments | 4 | preuve |
 
-¹ Activité propre à Periskope (`local`) : le texte complet de DSOMM 5.0.2 (251 activités, description, risque, mesure, évaluation) a été parcouru sans qu'aucune ne couvre l'immuabilité du dépôt de livrables, la reconstruction à l'identique ni l'archivage des campagnes de tests. Les autres suivent le texte de DSOMM : « Account inventory » (« chaque compte correspond à une personne responsable et à un usage »), « Security-Lessoned-Learned » (retour d'expérience après incident), « Evaluation of the trust of used components » (liste blanche des sources), « Building and testing… » (« chaque étape dans un environnement séparé, détruit après »). DSOMM ne distingue pas l'analyse du nouveau code : `gitlab.sast_incremental` renforce l'activité d'analyse statique existante. Le journal GitOps porte aussi le rapport d'installation d'Argo CD (dernière opération réussie, synchronisé, en bonne santé). « Drift detection for deployed configuration » (N3) serait mesurable de la même façon (synchronisation et auto-correction d'Argo CD) : non retenu à ce stade.
+¹ Activité propre à Periskope (`local`) : le texte complet de DSOMM 5.0.2 (251 activités, description, risque, mesure, évaluation) a été parcouru sans qu'aucune ne couvre la reconstruction à l'identique ni l'archivage des campagnes de tests. Les autres suivent le texte de DSOMM : « Account inventory » (« chaque compte correspond à une personne responsable et à un usage »), « Security-Lessoned-Learned » (retour d'expérience après incident), « Evaluation of the trust of used components » (liste blanche des sources), « Building and testing… » (« chaque étape dans un environnement séparé, détruit après »). DSOMM ne distingue pas l'analyse du nouveau code : `gitlab.sast_incremental` renforce l'activité d'analyse statique existante.
 
 **Budget d'appels.** Une analyse fait au plus 17 appels GitLab (8 avant la 1.9) ; une analyse au même commit en refait au plus 12, les signatures des commits étant reprises. Les rapports de la CI et de reconstruction ne sont lus que si le job existe.
 
-Trois accès suffisent aux 54 premières preuves : l'API GitLab (projet, branches, MR, pipelines, artefacts, variables, tokens, membres, rapport de vulnérabilités), les fichiers du dépôt, et l'API du SonarQube de l'instance. Dependency-Track s'y ajoute en lecture seule depuis la 1.4.0 ; il est obligatoire sur chaque workspace (chacun peut avoir le sien depuis la 1.15) : sans lui, l'activité de niveau 1 « Inventory of production components » reste indéterminée et aucun projet n'atteint le socle N1 ; Harbor reste hors lot, et pas d'appel vers Internet. La chaîne d'approvisionnement (1.9) ajoute, en lecture seule et facultatifs : l'API d'Argo CD (un compte en lecture) et les registres OCI (un compte de tirage), avec les clés publiques cosign de l'organisation ; sans Argo CD, les deux preuves de déploiement restent « non mesuré ».
+Trois accès suffisent aux 54 premières preuves : l'API GitLab (projet, branches, MR, pipelines, artefacts, variables, tokens, membres, rapport de vulnérabilités), les fichiers du dépôt, et l'API du SonarQube de l'instance. Dependency-Track s'y ajoute en lecture seule depuis la 1.4.0 ; il est obligatoire sur chaque workspace (chacun peut avoir le sien depuis la 1.15) : sans lui, l'activité de niveau 1 « Inventory of production components » reste indéterminée et aucun projet n'atteint le socle N1 ; pas d'appel vers Internet, ni vers Argo CD, Harbor ou Nexus.
 
 ## Architecture
 
@@ -164,7 +162,7 @@ Trois services Python, une base, et **tout ce qui touche une instance GitLab est
 
 Ajouter une instance GitLab = une entrée dans les values du chart Helm. Le chart génère le collecteur (même image, variable `PERISKOPE_INSTANCE`), sa règle de mise à l'échelle, et les claims Crossplane qui créent son jeton et son webhook. Aucun code applicatif ne change.
 
-**Workspace et tenant (1.15).** Dans l'interface, une instance s'appelle un **workspace** : un GitLab avec son SonarQube, son Dependency-Track, son Harbor et son Nexus. Le **tenant** est l'ensemble des workspaces (son nom : `tenant.name`). Chaque workspace peut nommer ses propres outils (`dtUrl`, `dtApiKeySecret`, par défaut le Secret `dtrack-<slug>`, `harborHosts`, `nexusUrl`, `nexusRepositories`) ; un champ vide reprend l'outil global (`dependencyTrack`, `signing`), et le Dependency-Track global appartient à `dependencyTrack.instance`. Chaque Dependency-Track est lu pour son workspace seul : sa synchronisation n'efface jamais ce qu'un autre a apporté, et un Dependency-Track en panne laisse lire les autres. L'administration liste, par workspace, les outils reliés et l'état de leur clé ; un workspace sans SonarQube ou sans Dependency-Track y est « non relié ». Cette spécification garde le mot « instance » pour le GitLab lui-même.
+**Workspace et tenant (1.15).** Dans l'interface, une instance s'appelle un **workspace** : un GitLab avec son SonarQube, son Dependency-Track, son Harbor et son Nexus. Le **tenant** est l'ensemble des workspaces (son nom : `tenant.name`). Chaque workspace peut nommer ses propres outils (`dtUrl`, `dtApiKeySecret`, par défaut le Secret `dtrack-<slug>`, `harborHosts`, `nexusUrl`) ; un champ vide reprend l'outil global (`dependencyTrack`, `signing`), et le Dependency-Track global appartient à `dependencyTrack.instance`. Chaque Dependency-Track est lu pour son workspace seul : sa synchronisation n'efface jamais ce qu'un autre a apporté, et un Dependency-Track en panne laisse lire les autres. L'administration liste, par workspace, les outils reliés et l'état de leur clé ; un workspace sans SonarQube ou sans Dependency-Track y est « non relié ». Cette spécification garde le mot « instance » pour le GitLab lui-même.
 
 **Les choix et leur raison :**
 
@@ -219,7 +217,7 @@ periskope/                        groupe GitLab
 
 ## Modèle de données PostgreSQL
 
-Onze tables PostgreSQL. **Ce qu'on filtre, trie ou joint est en colonnes ; ce qui est document est en JSONB** — les 53 résultats d'une analyse, les preuves brutes, les scores par dimension. On garde la souplesse du JSON là où elle sert, et les index, contraintes et jointures là où ils servent. Accès par asyncpg, schéma versionné par Alembic, JSONB (dé)sérialisé par les modèles Pydantic du paquet `core`.
+Onze tables PostgreSQL. **Ce qu'on filtre, trie ou joint est en colonnes ; ce qui est document est en JSONB** — les 70 résultats d'une analyse, les preuves brutes, les scores par dimension. On garde la souplesse du JSON là où elle sert, et les index, contraintes et jointures là où ils servent. Accès par asyncpg, schéma versionné par Alembic, JSONB (dé)sérialisé par les modèles Pydantic du paquet `core`.
 
 Trois principes : un projet est identifié par son instance et son id GitLab, jamais par son seul id ; les preuves brutes vivent à part, dans une table partitionnée par jour ; l'état courant d'un projet est tenu à jour à chaque analyse au lieu d'être recalculé à l'affichage.
 
@@ -373,7 +371,7 @@ Les webhooks sont reçus sur `POST /hooks/gitlab/{instance}` — une URL par ins
 
 ## Historisation
 
-Chaque analyse est conservée comme une photo datée : le commit, la branche, les 53 statuts et leurs messages, le score et qui l'a demandée. On doit pouvoir rouvrir l'état d'un projet six mois plus tard et montrer sur quoi la note reposait. Un document `runs` n'est jamais réécrit.
+Chaque analyse est conservée comme une photo datée : le commit, la branche, les 70 statuts et leurs messages, le score et qui l'a demandée. On doit pouvoir rouvrir l'état d'un projet six mois plus tard et montrer sur quoi la note reposait. Un document `runs` n'est jamais réécrit.
 
 **Le volume impose de séparer ce qu'on garde longtemps de ce qu'on garde peu.** Avec \~30 000 projets revus chaque nuit, dont environ un tiers avec une empreinte nouvelle, garder les preuves brutes 90 jours coûterait \~45 Go. Un `run` sans preuve brute pèse \~3 Ko, et une analyse réutilisée ne stocke qu'un pointeur de \~300 octets vers l'analyse d'origine : \~13 Go par an pour tout le parc.
 
@@ -389,7 +387,7 @@ Les seuils sont des réglages. Les analyses de branches autres que la branche pa
 
 1. **La courbe du score** d'un projet ; chaque point rouvre l'analyse correspondante.
 2. **Le journal des changements** entre deux analyses : preuves gagnées, preuves perdues, et la valeur constatée qui a changé. C'est la vue qui répond à « qu'est-ce qui a cassé cette nuit ? ».
-3. **La tendance** à 7 et 30 jours sur un périmètre, et la liste des projets en baisse.
+3. **La tendance** à 7 et 30 jours sur un périmètre, et la liste des projets en baisse. Deux scores ne se comparent que s'ils viennent du même catalogue de preuves : ajouter ou retirer une preuve ne fait ni progrès ni recul.
 4. **La comparaison branche / référence**, avant une merge request.
 
 **Deux garde-fous.** Un changement de périmètre (une preuve écartée) ne modifie pas les analyses passées : il change le score affiché à partir de sa date, et le journal d'audit garde la date du changement pour expliquer la marche d'escalier. Et un import d'une nouvelle version du référentiel DSOMM crée une nouvelle `referential_version` : les analyses gardent celle sous laquelle elles ont été faites.
@@ -451,7 +449,7 @@ FastAPI, préfixe `/api/v1`, JSON uniquement, authentification Bearer Keycloak s
 | `GET /projects/{instance}/{path}/branches` | tous | Branches du dépôt, pour le sélecteur |
 | `POST /projects/{instance}/{path}/runs` | maintainer | Lance une analyse. Corps : `{branch?}`. 202 + identifiant, 409 si déjà en cours, 422 si branche inconnue |
 | `GET /projects/{instance}/{path}/runs` | tous | Historique, filtres `branch`, `status`, `since` ; pagination par curseur |
-| `GET /runs/{id}` | tous | Analyse complète : 53 résultats, messages, preuves brutes si encore conservées |
+| `GET /runs/{id}` | tous | Analyse complète : 70 résultats, messages, preuves brutes si encore conservées |
 | `GET /runs/{id}/diff?against={id}` | tous | Changements entre deux analyses |
 | `DELETE /runs/{id}` | admin | Annule une analyse en file ou en cours |
 | `GET /checks` | tous | Catalogue des preuves avec leur décision de périmètre |
@@ -485,8 +483,8 @@ React 18 + TypeScript + Vite, routage `react-router`, données via TanStack Quer
 
 **Les écrans** (état de la 1.17) :
 
-1. **Tableau de bord** (`/`) — d'abord une vue d'ensemble : une carte par workspace, la plus urgente d'abord (CVE Immédiat, puis hors délai, puis score) ; un clic descend d'un niveau (groupes, sous-groupes) où la même vue recommence, et les projets propres d'un groupe s'ouvrent dans l'inventaire. Puis trois onglets : *Mesure* (« Travail à faire » en premier, chaque ligne ouvrant la liste qu'elle compte, puis radar, répartition, tendance, carte de chaleur namespace × dimension), *Inventaire* (les projets) et *Analyse* (« Correctifs mutualisés » : les pratiques manquantes groupées par le correctif commun qui les ferme ; les manques par niveau ; « À surveiller »). Recherche, filtres dans l'URL, pagination côté serveur. À la première visite, « Par où commencer » : trois étapes tirées des chiffres du périmètre, masquables, rouvertes depuis le titre.
-2. **Fiche projet** (`/p/<instance>/<chemin>`) — score, couverture et date de la dernière analyse en tête, sélecteur de branche et lancement ; onglets *Pratiques* (ce qui reste à faire d'abord, chaque preuve avec son résultat et, sous une preuve en échec, sa marche à suivre et « Corriger dans GitLab »), *Preuves* (ouvertes sur « À corriger »), *À faire* (le plan), *Vulnérabilités* (les CVE du projet, la plus urgente d'abord, avec l'échéance et la mise à jour qui corrige), *Branches*, *Historique* et *Cadrage* (Maintainer) ; un onglet sans contenu n'apparaît pas. En tête, ce que la dernière analyse a changé.
+1. **Tableau de bord** (`/`) — d'abord une vue d'ensemble : une carte par workspace, la plus urgente d'abord (CVE Immédiat, puis hors délai, puis score) ; un clic descend d'un niveau (groupes, sous-groupes) où la même vue recommence, et les projets propres d'un groupe s'ouvrent dans l'inventaire. Puis trois onglets : *Mesure* (les chiffres clés, « Travail à faire » avec Immédiat en premier, chaque ligne ouvrant la liste qu'elle compte, puis les cartes, le radar, la répartition, la tendance et « À surveiller »), *Inventaire* (les projets, avec leurs CVE urgentes) et *Analyse* (« Correctifs mutualisés » : les pratiques manquantes groupées par le correctif commun qui les ferme ; la carte de chaleur namespace × dimension ; le tableau « Pratiques à compléter », niveau 1 d'abord). Un périmètre dont aucune vulnérabilité n'a été lue affiche « CVE non mesurées », jamais « aucune CVE urgente ». Recherche, filtres dans l'URL, pagination côté serveur. À la première visite, « Par où commencer » : trois étapes tirées des chiffres du périmètre, masquables, rouvertes depuis le titre.
+2. **Fiche projet** (`/p/<instance>/<chemin>`) — score, couverture et date de la dernière analyse en tête, sélecteur de branche et lancement ; onglets *À faire* (ouvert en premier : trois actions pour commencer, puis le plan, avec « Corriger dans GitLab » quand la correction existe), *Pratiques* (le radar, puis chaque pratique dépliable sur ses preuves, leur résultat et la marche à suivre), *Vulnérabilités* (les CVE du projet, la plus urgente d'abord, avec l'échéance et la mise à jour qui corrige), *Historique* (la courbe, les analyses et les branches) et *Cadrage* (Maintainer) ; un onglet sans contenu n'apparaît pas. En tête, ce que la dernière analyse a changé.
 3. **Analyse et comparaison** (`/r/<id>`) — une analyse, ou deux côte à côte : gagné, perdu, inchangé.
 4. **Vulnérabilités** (`/vulnerabilites`) — la liste par CVE, filtrable par réponse, hors délai, exploitées (KEV) ; « Gains rapides », « Par version livrée », « Exceptions et VEX » ; la fiche de suivi d'une CVE (`/vulnerabilites/cve/<clé>`).
 5. **À arbitrer** (`/arbitrer`, cellule cyber) et **Profils d'exposition** (`/admin/profils`).
@@ -501,7 +499,7 @@ Chaque page s'ouvre sur un bandeau texturé (le sonar du fond de page) ; la fich
 
 **Règles d'interface :**
 
-- Une analyse en cours affiche un état vivant (file → en cours → terminée) par sondage toutes les 3 secondes, allanti à 10 secondes après 2 minutes. Pas de WebSocket au lot 1.
+- Une analyse en cours affiche un état vivant (file → en cours → terminée) par sondage toutes les 3 secondes, ralenti à 10 secondes après 2 minutes. Pas de WebSocket au lot 1.
 - `unknown` ne s'affiche jamais comme un échec : icône et couleur distinctes, et la raison en clair (« SonarQube non configuré pour ce projet »).
 - Un bouton d'écriture n'existe pas pour un `viewer` : il est absent, pas grisé.
 - Thème clair et sombre, interface utilisable dès 360 px de large, contrastes AA, tableaux navigables au clavier avec `aria-sort`.

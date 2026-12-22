@@ -30,13 +30,12 @@ class Instance(BaseModel):
     ca_file: str | None = None
     # « Corriger dans GitLab »: needs a GitLab OAuth application for this instance (Secret gitlab-oauth-<slug>).
     fixes: bool = False
-    # The workspace's own Dependency-Track (API key in the Secret dt_key_secret, key apiKey), Harbor hosts and Nexus. Left empty,
-    # the global ones apply: see dtrack_of and stores.
+    # The workspace's own Dependency-Track (API key in the Secret dt_key_secret, key apiKey), and the addresses of its Harbor and
+    # Nexus (allowed sources, never called). Left empty, the global ones apply: see dtrack_of and stores.
     dt_url: str | None = None
     dt_key_secret: str | None = None
     harbor_hosts: list[str] = []
     nexus_url: str | None = None
-    nexus_repositories: list[str] = []
 
 
 def env(name: str, default: str | None = None) -> str:
@@ -60,21 +59,11 @@ def dtrack_of(i: Instance) -> tuple[str, str] | None:
     return None
 
 
-def harbor_hosts(i: Instance) -> list[str]:
-    return i.harbor_hosts or [h.strip() for h in env("HARBOR_HOSTS", "").split(",") if h.strip()]
-
-
-def nexus_of(i: Instance) -> tuple[str, list[str]]:
-    """(URL, Maven hosted repositories of releases) of the workspace's Nexus, else the global one; ("", []) without Nexus."""
-    if i.nexus_url:
-        return i.nexus_url.rstrip("/"), i.nexus_repositories
-    return env("NEXUS_URL", "").rstrip("/"), [r.strip() for r in env("NEXUS_REPOSITORIES", "").split(",") if r.strip()]
-
-
 def stores(i: Instance) -> frozenset[str]:
     """The hosts of the workspace's Harbor and Nexus: where its dependencies and images may come from by construction."""
-    nexus = nexus_of(i)[0].split("://", 1)[-1].split("/", 1)[0]
-    return frozenset(h.lower() for h in [*harbor_hosts(i), nexus] if h)
+    harbor = i.harbor_hosts or [h.strip() for h in env("HARBOR_HOSTS", "").split(",")]
+    nexus = (i.nexus_url or env("NEXUS_URL", "")).split("://", 1)[-1].split("/", 1)[0]
+    return frozenset(h.lower() for h in [*harbor, nexus] if h)
 
 
 def secret(name: str) -> Path:

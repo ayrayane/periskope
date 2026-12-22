@@ -1,16 +1,16 @@
-// Project page: score and coverage first, the launch button for maintainers, then activities, checks, to-do and history.
+// Project page, one tab per question: what to do now, where the practices stand (each with its evidences), what is exposed, what changed.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Activity, ActivityStatus, api, ApiError, Branch, BranchScore, DEMO, Check, CheckResult, Diff, DtQuickWin, Project as P, projectUrl, RoadmapItem, Run, Summary, VulnItem } from "../api";
 import BranchPicker from "../components/BranchPicker";
 import ScoreChart from "../components/ScoreChart";
 import FixGuide from "../components/FixGuide";
-import FixIt, { type FixOffer } from "../components/FixIt";
+import FixIt, { FixItNote, useFixable } from "../components/FixIt";
 import GroupNav, { ScopeCrumbs, useScopeData } from "../components/GroupNav";
 import { Help } from "../components/Help";
 import { compareBy, SortTh, StatusFilter, useSort } from "../components/TableTools";
-import { ActivityBadge, ago, CheckBadge, CheckMark, NotFound, PracticeCounts, QueryError, RUN_LABEL, Score, Skeleton, TRIGGER, when } from "../components/status";
+import { ActivityBadge, ago, CheckMark, NotFound, PracticeCounts, QueryError, RUN_LABEL, Score, Skeleton, TRIGGER, when } from "../components/status";
 import { ProjectBricks } from "../components/Dtrack";
 import { Age, Exploitation, NOT_MEASURED, Response, SevTag, total, VulnBar } from "../components/Vulns";
 import { ScopeEditor } from "./Scope";
@@ -18,25 +18,26 @@ import { dimension as dimLabel, practice } from "../labels";
 import Radar from "../components/Radar";
 
 const TABS = [
-  ["activites", "Pratiques"],
-  ["preuves", "Preuves"],
   ["a-faire", "À faire"],
+  ["activites", "Pratiques"],
   ["vulnerabilites", "Vulnérabilités"],
-  ["branches", "Branches"],
   ["historique", "Historique"],
   ["cadrage", "Cadrage"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
-const SOURCE: Record<string, string> = { "API projet": "GitLab", "Dépôt": "Dépôt", SonarQube: "SonarQube" };
+// Views merged into another: their links, shared or bookmarked, open the tab that holds them now.
+const MOVED: Record<string, Tab> = { preuves: "activites", branches: "historique" };
+// Where an evidence is read, in the reader's words: which GitLab API it was does not help fix it.
+const source = (x: string) => (x === "API MR + SonarQube" ? "GitLab et SonarQube" : x.startsWith("API ") ? "GitLab" : x);
 const ACTIVE = ["queued", "running"];
+// Evidences of a practice, in reading order.
+const RESULT: (CheckResult["status"] | undefined)[] = ["fail", "unknown", undefined, "pass", "not_applicable"];
 // Most urgent first when sorting by state.
 const SEVERITY: ActivityStatus[] = ["not_implemented", "partial", "unknown", "implemented", "not_applicable", "out_of_scope"];
 type ActFilter = "all" | "todo" | "unknown" | "done";
 const ACT_FILTER: Record<ActFilter, ActivityStatus[]> = {
   all: SEVERITY, todo: ["not_implemented", "partial"], unknown: ["unknown"], done: ["implemented"],
 };
-type CheckFilter = "all" | "fail" | "unknown" | "pass" | "other";
-const CHECK_ORDER: CheckFilter[] = ["fail", "unknown", "pass", "other"];
 
 export default function Project() {
   const { instance = "", "*": path = "" } = useParams();
@@ -48,8 +49,6 @@ export default function Project() {
   const [branchInvalid, setBranchInvalid] = useState(false);
   // The page stays mounted from one project to the next: a branch picked on the previous one is not this one's.
   useEffect(() => { setBranch(null); setBranchInvalid(false); }, [url]);
-
-  const landed = useMemo(() => params.get("vue"), [url]);
 
   const project = useQuery({ queryKey: ["project", url], queryFn: () => api<P>(url) });
   const scope = useScopeData();
@@ -100,9 +99,9 @@ export default function Project() {
   const counts = p.last_run && counted.length
     ? { counted: counted.length, done: n("implemented"), partial: n("partial"), missing: n("not_implemented"), unknown: n("unknown") } : null;
   // Never analysed: only the tabs that can hold something, not five times « not analysed ». Dependency-Track may know its CVEs already.
-  const tabs = TABS.filter(([key]) => (key !== "cadrage" || p.can_launch) && (p.last_run || !["activites", "preuves", "a-faire"].includes(key)) && (key !== "vulnerabilites" || p.last_run || p.vulns || p.dt));
-  const asked = params.get("vue") as Tab | null;
-  const tab: Tab = tabs.some(([k]) => k === asked) ? asked! : tabs[0][0];
+  const tabs = TABS.filter(([key]) => (key !== "cadrage" || p.can_launch) && (p.last_run || !["activites", "a-faire"].includes(key)) && (key !== "vulnerabilites" || p.last_run || p.vulns || p.dt));
+  const vue = params.get("vue") ?? "", asked = MOVED[vue] ?? vue;
+  const tab: Tab = tabs.find(([k]) => k === asked)?.[0] ?? tabs[0][0];
   // From a figure or a link above the tabs: the list it opens is brought on screen, not changed out of sight.
   const openTab = (key: Tab) => { selectTab(key); requestAnimationFrame(() => { const t = document.getElementById(`tab-${key}`); t?.focus({ preventScroll: true }); t?.scrollIntoView({ block: "start" }); }); };
   const selectTab = (key: Tab) => setParams((prev) => { const n = new URLSearchParams(prev); n.set("vue", key); return n; });
@@ -153,8 +152,6 @@ export default function Project() {
       {p.last_error && <p className="notice">Dernière analyse impossible : {p.last_error}. Le score affiché reste celui de la dernière analyse réussie.</p>}
 
       {!p.last_run && <p className="empty">Pas encore analysé : il le sera à la prochaine revue nocturne{p.can_launch ? ", ou dès maintenant avec « Lancer une analyse »" : ". Un mainteneur du projet peut aussi la lancer d'ici"}.</p>}
-      {/* A link to one view (?vue=) shows it first; these steps open the « À faire » tab anyway. */}
-      {p.last_run && !landed && <NextSteps project={p} url={url} activities={activities.data?.items ?? []} checks={checks.data ?? []} onAll={() => openTab("a-faire")} />}
 
       <div role="tablist" aria-label="Vues du projet" className="tabs">
         {tabs.map(([key, label], i) => (
@@ -174,23 +171,15 @@ export default function Project() {
       <section role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} tabIndex={0}>
         {tab === "cadrage" ? (
           <ScopeEditor key={`${p.instance}/${p.path}`} where={{ instance: p.instance, project: p.path }} canEdit={p.can_launch} />
-        ) : tab === "branches" ? (
-          <Branches url={url} project={p} busy={launch.isPending} onLaunch={(b) => launch.mutate(b === p.default_branch ? null : b)} />
         ) : tab === "activites" ? (
           <>
-          <p className="panel-intro">Les pratiques DevSecOps attendues <Help term="activite" label="une pratique" /> et leur état <Help term="statuts" label="les statuts" />, rangées par dimension.</p>
-          {/* Mounted once the catalogue is in: its filter opens on what is left to do, which it cannot tell from an empty list. */}
+          <p className="panel-intro">Les pratiques DevSecOps attendues <Help term="activite" label="une pratique" /> et leur état <Help term="statuts" label="les statuts" />. Ouvrez une pratique pour voir ses preuves <Help term="preuve" label="une preuve" /> et ce qu'elles ont constaté.
+            Un résultat faux ou sans objet pour ce projet ? Un mainteneur l'écarte avec son motif dans l'onglet Cadrage.</p>
           {activities.isError && <QueryError q={activities} />}
-          {activities.isLoading && <Skeleton lines={8} label="Chargement des pratiques…" />}
-          {activities.data && <Activities project={p} url={url} checks={checks.data ?? []} results={results} activities={activities.data.items} />}
-          </>
-        ) : tab === "preuves" ? (
-          <>
-          <p className="panel-intro">Chaque contrôle automatique <Help term="preuve" label="une preuve" />, ce qu'il a constaté et, s'il échoue, comment le corriger.
-            Un résultat faux ou sans objet pour ce projet ? Un mainteneur l'écarte avec son motif dans l'onglet Cadrage : le motif et son auteur restent visibles.</p>
           {checks.isError && <QueryError q={checks} />}
-          {checks.isLoading && <Skeleton lines={8} label="Chargement des preuves…" />}
-          {checks.data && <Checks results={results} checks={checks.data} url={url} instance={p.instance} />}
+          {/* Mounted once the catalogue is in: its filter opens on what is left to do, which it cannot tell from an empty list. */}
+          {(activities.isLoading || checks.isLoading) && <Skeleton lines={8} label="Chargement des pratiques…" />}
+          {activities.data && !checks.isLoading && <Activities key={url} project={p} url={url} checks={checks.data ?? []} results={results} activities={activities.data.items} expanded={vue === "preuves"} />}
           </>
         ) : tab === "vulnerabilites" ? (
           <>
@@ -209,11 +198,15 @@ export default function Project() {
           </>
         ) : tab === "a-faire" ? (
           <>
-          <p className="panel-intro">Le plan pour atteindre le niveau cible <Help term="cible" label="le niveau cible" />, dans l'ordre : niveaux bas et prérequis d'abord.</p>
-          <Todo url={url} targetLevel={p.target_level} checks={checks.data ?? []} />
+          <p className="panel-intro">Le plan pour atteindre le niveau cible <Help term="cible" label="le niveau cible" />. Une correction fusionnée est vérifiée à l'analyse suivante : une dizaine de minutes après si le webhook GitLab est branché, sinon la nuit même.</p>
+          {checks.isError && <QueryError q={checks} />}
+          <Todo url={url} instance={p.instance} targetLevel={p.target_level} checks={checks.data ?? []} />
           </>
         ) : (
+          <>
           <History url={url} defaultBranch={p.default_branch} />
+          <Branches url={url} project={p} busy={launch.isPending} onLaunch={(b) => launch.mutate(b === p.default_branch ? null : b)} />
+          </>
         )}
       </section>
     </article>
@@ -244,7 +237,38 @@ function Since({ run }: { run: number }) {
   );
 }
 
-function Activities({ project, url, checks, results, activities }: { project: P; url: string; checks: Check[]; results: Record<string, CheckResult>; activities: Activity[] }) {
+/** What a check found, and its two ways out: the change made for you in GitLab, or the steps to do it yourself. */
+function FixTools({ url, instance, check, about, fixable }: { url: string; instance: string; check: Check | undefined; about: string; fixable: ReturnType<typeof useFixable> }) {
+  if (!check) return null;
+  const offer = fixable.get(check.id);
+  return (
+    <div className="step-tools">
+      {offer && <FixIt url={url} instance={instance} check={check.id} kind={offer.kind} />}
+      <FixGuide fix={check.fix} about={about} />
+    </div>
+  );
+}
+
+/** One evidence of a practice: its result, what was found, and its fix when the team can act. */
+function Evidence({ c, r, tools }: { c: Check; r: CheckResult | undefined; tools: ReactNode }) {
+  const out = c.scope?.decision === "excluded";
+  return (
+    <li>
+      {r && !out ? <CheckMark status={r.status} /> : <span className="check-mark" />}
+      <div>
+        <span className="ev-title" title={c.id}>{c.title}</span>
+        <span className="muted small"> · {source(c.source)}{c.kind === "hint" && <span title="Déduit d'un nom de fichier ou de job, pas d'une preuve : à confirmer par l'équipe."> · indice, à confirmer</span>}</span>
+        <p className="small">{out ? <><span className="badge tone-not_applicable">Écartée</span> {c.scope!.reason}</> : r ? <>{r.message}{r.reused && <span className="muted"> (inchangé depuis l'analyse précédente)</span>}</> : <span className="muted">Non collectée</span>}
+          {/* An undetermined result is a source not plugged in, not a fault of the project. */}
+          {!out && r?.status === "unknown" && <span className="muted"> Hors de la main de l'équipe : la source n'a pas pu être lue. N'abaisse pas le score.</span>}</p>
+        {!out && r?.status === "fail" && tools}
+      </div>
+    </li>
+  );
+}
+
+function Activities({ project, url, checks, results, activities, expanded }: { project: P; url: string; checks: Check[]; results: Record<string, CheckResult>; activities: Activity[]; expanded: boolean }) {
+  const fixable = useFixable(url);
   // Every evidence green and the practice still partial: the practice it rests on is missing, and the roadmap knows which.
   const roadmap = useQuery({ queryKey: ["roadmap", url], queryFn: () => api<RoadmapItem[]>(`${url}/roadmap`), enabled: !!project.last_run });
   const capped = new Map((roadmap.data ?? []).filter((i) => i.status === "partial").map((i) => [i.activity, i.blocked_by]));
@@ -259,17 +283,22 @@ function Activities({ project, url, checks, results, activities }: { project: P;
   // The perimeter's average beside the project on the radar: the same query as the dashboard, shared from its cache.
   const summary = useQuery({ queryKey: ["projects-summary", ""], queryFn: () => api<Summary>("/projects/summary?"), staleTime: 30_000 });
   const sorted = [...byDimension].sort();
-  const anchor = (d: string) => `dim-${d.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+  const anchor = (d: string) => `dsomm-${d.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
   // Opens on what is left to do: the practices already in place are one click away.
   const [show, setShow] = useState<ActFilter>(() => activities.some((a) => a.level <= project.target_level && ACT_FILTER.todo.includes((project.statuses?.[a.name]?.status ?? "unknown") as ActivityStatus)) ? "todo" : "all");
   const [inTarget, setInTarget] = useState(true);
   const { sort, toggle } = useSort<"name" | "level" | "status">({ key: "level", dir: "asc" });
+  // The practices whose evidences are shown; a link to the former evidence list opens them all.
+  const [open, setOpen] = useState(() => new Set(expanded ? activities.map((a) => a.name) : []));
+  const flip = (name: string) => setOpen((o) => { const n = new Set(o); if (!n.delete(name)) n.add(name); return n; });
   const statusOf = (a: Activity) => (project.statuses?.[a.name]?.status ?? "unknown") as ActivityStatus;
   const scoped = activities.filter((a) => !inTarget || a.level <= project.target_level);
   const count = (f: ActFilter) => scoped.filter((a) => ACT_FILTER[f].includes(statusOf(a))).length;
   const keep = (a: Activity) => (!inTarget || a.level <= project.target_level) && ACT_FILTER[show].includes(statusOf(a));
   const order = compareBy<Activity, "name" | "level" | "status">(sort, (a, k) => (k === "name" ? practice(a.name) : k === "level" ? a.level : SEVERITY.indexOf(statusOf(a))),
     (a, b) => a.level - b.level || a.name.localeCompare(b.name));
+  const visible = activities.filter(keep);
+  const allOpen = visible.length > 0 && visible.every((a) => open.has(a.name));
   return (
     <>
       <div className="overview">
@@ -295,7 +324,9 @@ function Activities({ project, url, checks, results, activities }: { project: P;
         ]} />
         <label className="chip"><input type="checkbox" checked={inTarget} onChange={(e) => setInTarget(e.target.checked)} />
           Jusqu'au niveau cible {project.target_level} seulement</label>
+        {visible.length > 0 && <button type="button" className="secondary acts-all" onClick={() => setOpen(new Set(allOpen ? [] : visible.map((a) => a.name)))}>{allOpen ? "Tout replier" : "Tout déplier"}</button>}
       </div>
+      {fixable.size > 0 && <FixItNote />}
       {sorted.filter(([, list]) => list.some(keep)).length === 0 && <p className="empty">Aucune pratique ne correspond à ce filtre.</p>}
       {sorted.filter(([, list]) => list.some(keep)).map(([dimension, list]) => {
         const s = project.by_dimension?.[dimension];
@@ -314,26 +345,34 @@ function Activities({ project, url, checks, results, activities }: { project: P;
                   {list.filter(keep).sort(order).map((a) => {
                     const st = project.statuses?.[a.name];
                     const mine = checks.filter((c) => c.activity === a.name);
+                    const n = (status: CheckResult["status"]) => mine.filter((c) => c.scope?.decision !== "excluded" && results[c.id]?.status === status).length;
+                    const [fail, unknown, pass] = [n("fail"), n("unknown"), n("pass")];
+                    const cap = mine.length > 0 && pass === mine.length ? capped.get(a.name) ?? [] : [];
+                    const shown = open.has(a.name);
                     return (
-                      <tr key={a.name}>
-                        <td className="cell-main" title={a.name}>{practice(a.name)}</td>
+                      <Fragment key={a.name}>
+                      <tr>
+                        <td className="cell-main"><button type="button" className="act-toggle" aria-expanded={shown} aria-controls={shown ? anchor(a.name) : undefined} title={a.name} onClick={() => flip(a.name)}>{practice(a.name)}</button></td>
                         <td className="num">{a.level}</td>
                         <td>{st ? <ActivityBadge status={st.status as ActivityStatus} toConfirm={st.to_confirm} /> : <span className="muted">Non évaluée</span>}</td>
-                        {/* Each evidence with its result; a failing one opens its fix right here, without going through the Preuves tab. */}
-                        {/* What blocks comes first with its fix; the evidences already passing fold into one line. */}
-                        <td className="small"><ul className="act-checks">{mine.filter((c) => results[c.id]?.status !== "pass" || c.scope?.decision === "excluded").map((c) => {
-                          const r = c.scope?.decision === "excluded" ? undefined : results[c.id];
-                          return <li key={c.id}>{r ? <CheckMark status={r.status} /> : <span className="check-mark" />}<span>{c.title}</span>
-                            {r?.status === "fail" && <FixGuide fix={c.fix} about={c.title} />}</li>;
-                        })}
-                          {(() => {
-                            const ok = mine.filter((c) => results[c.id]?.status === "pass" && c.scope?.decision !== "excluded");
-                            return ok.length > 0 && <li className="muted" title={ok.map((c) => c.title).join("\n")}><CheckMark status="pass" /><span>{ok.length === mine.length ? ok.map((c) => c.title).join(" · ") : `${ok.length} autre${ok.length > 1 ? "s" : ""} preuve${ok.length > 1 ? "s" : ""} en place`}</span></li>;
-                          })()}
-                          {mine.length > 0 && mine.every((c) => results[c.id]?.status === "pass") && !!capped.get(a.name)?.length
-                            && <li><CheckMark status="unknown" /><span>Plafonnée tant que manque : {capped.get(a.name)!.map(practice).join(", ")}</span></li>}
-                        </ul></td>
+                        <td className="small act-sum">
+                          {fail > 0 && <span className="t-fail">{fail} à corriger</span>}
+                          {unknown > 0 && <span>{unknown} indéterminée{unknown > 1 ? "s" : ""}</span>}
+                          {pass > 0 && <span className="muted">{pass} validée{pass > 1 ? "s" : ""}</span>}
+                          {cap.length > 0 && <span>en attente d'un prérequis</span>}
+                          {fail + unknown + pass === 0 && <span className="muted">—</span>}
+                        </td>
                       </tr>
+                      {shown && <tr className="act-detail" id={anchor(a.name)}><td colSpan={4}>
+                        {/* What blocks comes first, then what could not be read, then what already passes. */}
+                        <ul className="act-checks">
+                          {cap.length > 0 && <li><CheckMark status="unknown" /><div>Partielle tant que manque : {cap.map(practice).join(", ")}</div></li>}
+                          {[...mine].sort((x, y) => RESULT.indexOf(results[x.id]?.status) - RESULT.indexOf(results[y.id]?.status)).map((c) => (
+                            <Evidence key={c.id} c={c} r={results[c.id]} tools={<FixTools url={url} instance={project.instance} check={c} about={c.title} fixable={fixable} />} />))}
+                          {mine.length === 0 && <li><span className="check-mark" /><div className="muted">Aucune preuve automatique pour cette pratique.</div></li>}
+                        </ul>
+                      </td></tr>}
+                      </Fragment>
                     );
                   })}
                 </tbody>
@@ -342,65 +381,6 @@ function Activities({ project, url, checks, results, activities }: { project: P;
           </section>
         );
       })}
-    </>
-  );
-}
-
-function Checks({ results, checks, url, instance }: { results: Record<string, CheckResult>; checks: Check[]; url: string; instance: string }) {
-  const offer = useQuery({ queryKey: ["fixes", url], queryFn: () => api<FixOffer>(`${url}/fixes`) });
-  const fixable = new Map((offer.data?.can_fix ? offer.data.items : []).map((i) => [i.check, i]));
-  // Opens on what to fix when there is something to fix.
-  const [show, setShow] = useState<CheckFilter>(() => (checks.some((c) => c.scope?.decision !== "excluded" && results[c.id]?.status === "fail") ? "fail" : "all"));
-  const { sort, toggle } = useSort<"title" | "status">({ key: "status", dir: "asc" });
-  const stateOf = (c: Check): CheckFilter => (c.scope?.decision === "excluded" ? "other" : !results[c.id] ? "other"
-    : ({ fail: "fail", unknown: "unknown", pass: "pass", not_applicable: "other" } as const)[results[c.id].status]);
-  const count = (f: CheckFilter) => checks.filter((c) => f === "all" || stateOf(c) === f).length;
-  const order = compareBy<Check, "title" | "status">(sort, (c, k) => (k === "title" ? c.title : CHECK_ORDER.indexOf(stateOf(c))), (a, b) => a.title.localeCompare(b.title, "fr"));
-  const bySource = new Map<string, Check[]>();
-  for (const c of checks.filter((c) => show === "all" || stateOf(c) === show)) bySource.set(c.source, [...(bySource.get(c.source) ?? []), c]);
-  return (
-    <>
-      <div className="table-tools">
-        <StatusFilter label="Filtrer les preuves par résultat" value={show} onChange={setShow} options={[
-          { value: "all", label: "Toutes", count: count("all") },
-          { value: "fail", label: "À corriger", count: count("fail"), tone: "fail" },
-          { value: "unknown", label: "Indéterminées", count: count("unknown"), tone: "unknown" },
-          { value: "pass", label: "Validées", count: count("pass"), tone: "pass" },
-          { value: "other", label: "Sans objet ou écartées", count: count("other") },
-        ]} />
-      </div>
-      {bySource.size === 0 && <p className="empty">Aucune preuve ne correspond à ce filtre.</p>}
-      {[...bySource].map(([source, list]) => (
-        <section key={source} className="group">
-          <h2>{SOURCE[source] ?? source} <span className="muted small">{list.length} preuve{list.length > 1 ? "s" : ""}</span></h2>
-          <div className="table-scroll">
-            <table aria-label={SOURCE[source] ?? source} className="t-fixed t-checks">
-              <thead><tr>
-                <SortTh k="title" label="Preuve" sort={sort} onSort={toggle} />
-                <SortTh k="status" label="Résultat" sort={sort} onSort={toggle} />
-                <th scope="col">Constat</th>
-              </tr></thead>
-              <tbody>
-                {list.sort(order).map((c) => {
-                  const r = results[c.id];
-                  return (
-                    <tr key={c.id}>
-                      <td title={c.id} className="cell-main">{c.title}{c.kind === "hint" && <span className="muted small" title="Déduit d'un nom de fichier ou de job, pas d'une preuve : à confirmer par l'équipe."> · indice, à confirmer</span>}</td>
-                      <td>{c.scope?.decision === "excluded" ? <span className="badge tone-not_applicable" title={c.scope.reason}>Écartée</span> : r ? <CheckBadge status={r.status} /> : <span className="muted">Non collectée</span>}</td>
-                      <td>{c.scope?.decision === "excluded" ? <span className="muted">{c.scope.reason}</span> : r?.message}{r?.reused && <span className="muted small"> (inchangé depuis l'analyse précédente)</span>}
-                        {/* A guide only where the team can act: an undetermined result is a source not plugged in, not a fault of the project. */}
-                        {c.scope?.decision !== "excluded" && r?.status === "fail" && <>
-                          {fixable.has(c.id) && <FixIt url={url} instance={instance} check={c.id} kind={fixable.get(c.id)!.kind} />}
-                          <FixGuide fix={c.fix} about={c.title} /></>}
-                        {c.scope?.decision !== "excluded" && r?.status === "unknown" && <span className="muted small"> Hors de la main de l'équipe : la source n'a pas pu être lue. N'abaisse pas le score.</span>}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      ))}
     </>
   );
 }
@@ -444,42 +424,64 @@ function ProjectVulns({ project, count }: { project: P; count: number }) {
   );
 }
 
-function Todo({ url, targetLevel, checks }: { url: string; targetLevel: number; checks: Check[] }) {
-  const fixes = Object.fromEntries(checks.map((c) => [c.id, c.fix]));
+/** The plan: the three actions that can start now, then the rest, by level. */
+function Todo({ url, instance, targetLevel, checks }: { url: string; instance: string; targetLevel: number; checks: Check[] }) {
+  const byId = new Map(checks.map((c) => [c.id, c]));
+  const fixable = useFixable(url);
   const items = useQuery({ queryKey: ["roadmap", url], queryFn: () => api<RoadmapItem[]>(`${url}/roadmap`) });
   const [level, setLevel] = useState("all");
   const [copied, setCopied] = useState("");
   if (items.isError) return <QueryError q={items} />;
-  if (!items.data) return <Skeleton />;
-  if (!items.data.length) return <p className="empty">Rien à faire jusqu'au niveau cible {targetLevel}.</p>;
-  const levels = [...new Set(items.data.map((a) => a.level))].sort();
-  const shown = items.data.filter((a) => level === "all" || a.level === +level);
+  if (!items.data) return <Skeleton lines={16} label="Chargement du plan…" />;
+  if (!items.data.length) return <p className="empty"><strong className="t-pass">Niveau cible {targetLevel} atteint : rien à faire.</strong></p>;
+  // Work that can start now first: a step waiting for a missing prerequisite is not where a team starts.
+  const first = [...items.data].sort((a, b) => a.blocked_by.length - b.blocked_by.length).slice(0, 3);
+  const rest = items.data.filter((a) => !first.includes(a));
+  const levels = [...new Set(rest.map((a) => a.level))].sort();
+  const shown = rest.filter((a) => level === "all" || a.level === +level);
   // The plan as a GitLab checklist: pasted into an issue, the team ticks it off there.
   const copy = async () => {
-    const md = shown.map((a) => a.steps.map((st) => `- [ ] ${st.action ?? st.message} (${practice(a.activity)}, niveau ${a.level})`).join("\n")).join("\n");
-    try { await navigator.clipboard.writeText(md); setCopied("Liste copiée : collez-la dans une issue GitLab."); }
+    const md = items.data.map((a) => a.steps.map((st) => `- [ ] ${st.action ?? st.message} (${practice(a.activity)}, niveau ${a.level})`).join("\n")).join("\n");
+    try { await navigator.clipboard.writeText(md); setCopied("Plan copié : collez-le dans une issue GitLab."); }
     catch { setCopied("Copie refusée par le navigateur."); }
   };
-  return (
-    <>
-    <div className="todo-tools">
-      <StatusFilter label="Niveau" value={level} onChange={setLevel}
-        options={[{ value: "all", label: "Tout", count: items.data.length }, ...levels.map((l) => ({ value: String(l), label: `Niveau ${l}`, count: items.data!.filter((a) => a.level === l).length }))]} />
-      <button type="button" className="secondary" onClick={copy}>Copier en liste de tâches</button>
-      <span className="muted small" role="status">{copied}</span>
-    </div>
-    <ol className="todo">
-      {shown.map((a) => (
+  const plan = (list: RoadmapItem[], start = 1) => (
+    <ol className="todo" start={start}>
+      {list.map((a) => (
         <li key={a.activity}>
-          <h2><span title={a.activity}>{practice(a.activity)}</span> <span className="muted small">niveau {a.level}{a.status === "partial" ? " · partielle" : ""}</span></h2>
-          {a.blocked_by.length > 0 && <p className="muted small">Prérequis : {a.blocked_by.map(practice).join(", ")}</p>}
+          <h3><span title={a.activity}>{practice(a.activity)}</span> <span className="muted small">niveau {a.level}{a.status === "partial" ? " · partielle" : ""}</span></h3>
+          {a.blocked_by.length > 0 && <p className="muted small">D'abord : {a.blocked_by.map(practice).join(", ")}</p>}
           {a.steps.length === 0 && a.blocked_by.length > 0 && <p>Ses preuves sont validées : elle reste partielle tant que {a.blocked_by.length > 1 ? "ces prérequis ne sont pas en place" : "ce prérequis n'est pas en place"}.</p>}
-          <ul>
-            {a.steps.map((s) => <li key={s.check}>{s.action ?? s.message}<Tier fix={fixes[s.check]} />{s.action && <><br /><span className="muted small">Constat : {s.message}</span></>}<FixGuide fix={fixes[s.check]} about={s.action ?? s.message} /></li>)}
-          </ul>
+          {a.steps.map((s) => (
+            <div key={s.check} className="step">
+              <p>{s.action ?? s.message}<Tier fix={byId.get(s.check)?.fix} /></p>
+              {s.action && s.message && <p className="muted small">Constat : {s.message}</p>}
+              <FixTools url={url} instance={instance} check={byId.get(s.check)} about={s.action ?? s.message} fixable={fixable} />
+            </div>
+          ))}
         </li>
       ))}
     </ol>
+  );
+  return (
+    <>
+      {fixable.size > 0 && <FixItNote />}
+      <section className="next" aria-labelledby="next-title">
+        <h2 id="next-title">Par où commencer</h2>
+        {plan(first)}
+      </section>
+      <section className="next" aria-label="Le reste du plan">
+      <div className="todo-tools">
+        {rest.length > 0 && <>
+          <h2>Ensuite</h2>
+          <StatusFilter label="Niveau" value={level} onChange={setLevel}
+            options={[{ value: "all", label: "Tout", count: rest.length }, ...levels.map((l) => ({ value: String(l), label: `Niveau ${l}`, count: rest.filter((a) => a.level === l).length }))]} />
+        </>}
+        <button type="button" className="secondary" onClick={copy}>Copier tout le plan en liste de tâches</button>
+        <span className="muted small" role="status">{copied}</span>
+      </div>
+      {shown.length > 0 && plan(shown, 4)}
+      </section>
     </>
   );
 }
@@ -498,7 +500,8 @@ function Branches({ url, project, busy, onLaunch }: { url: string; project: P; b
   const ref = byName.get(project.default_branch ?? "")?.score ?? project.score;
   const shown = names.filter((n) => n.toLowerCase().includes(filter.toLowerCase()));
   return (
-    <>
+    <section className="group" aria-labelledby="branches-title">
+      <h2 id="branches-title">Branches <span className="muted small">{names.length}</span></h2>
       <p className="panel-intro">Les branches du dépôt et la dernière analyse de chacune ; l'écart se lit par rapport à la branche de référence <code>{project.default_branch}</code>. Les analyses de branche sont gardées le temps réglé par l'administrateur.</p>
       {gitlab.isError && <p className="notice">Liste des branches GitLab indisponible pour le moment : seules les branches déjà analysées sont affichées.</p>}
       {names.length > 8 && (
@@ -530,11 +533,12 @@ function Branches({ url, project, busy, onLaunch }: { url: string; project: P; b
           </tbody>
         </table>
       </div>
-    </>
+    </section>
   );
 }
 
 function History({ url, defaultBranch }: { url: string; defaultBranch: string | null }) {
+  const [all, setAll] = useState(false);
   const runs = useQuery({ queryKey: ["runs", url], queryFn: () => api<{ items: Run[] }>(`${url}/runs`) });
   if (runs.isError) return <QueryError q={runs} />;
   if (!runs.data) return <Skeleton />;
@@ -542,11 +546,13 @@ function History({ url, defaultBranch }: { url: string; defaultBranch: string | 
   return (
     <>
       <ScoreChart runs={runs.data.items.filter((r) => r.branch === defaultBranch)} />
+      <section className="group" aria-labelledby="runs-title">
+      <h2 id="runs-title">Analyses <span className="muted small">{runs.data.items.length}</span></h2>
       <div className="table-scroll">
         <table aria-label="Analyses">
           <thead><tr><th scope="col">Date</th><th scope="col">Déclencheur</th><th scope="col">Branche</th><th scope="col">Statut</th><th scope="col">Score</th></tr></thead>
           <tbody>
-            {runs.data.items.map((r) => (
+            {runs.data.items.slice(0, all ? undefined : 10).map((r) => (
               <tr key={r.id}>
                 <td><Link to={`/r/${r.id}`}>{when(r.created_at)}</Link></td>
                 <td>{r.trigger === "user" ? `à la demande${r.requested_by ? ` (${r.requested_by})` : ""}` : TRIGGER[r.trigger] ?? r.trigger}</td>
@@ -558,6 +564,8 @@ function History({ url, defaultBranch }: { url: string; defaultBranch: string | 
           </tbody>
         </table>
       </div>
+      {!all && runs.data.items.length > 10 && <button type="button" className="link" onClick={() => setAll(true)}>Voir les {runs.data.items.length} analyses</button>}
+      </section>
     </>
   );
 }
@@ -565,45 +573,4 @@ function History({ url, defaultBranch }: { url: string; defaultBranch: string | 
 /** The GitLab licence a fix needs, said before the guide is opened: Free users see at once what they cannot do. */
 function Tier({ fix }: { fix?: Check["fix"] }) {
   return fix?.tier ? <span className="badge tone-warn tier">GitLab {fix.tier}</span> : null;
-}
-
-/** The first thing a visitor needs: where the project stands, in one sentence, and the next three things to do. */
-function NextSteps({ project, url, activities, checks, onAll }: { project: P; url: string; activities: Activity[]; checks: Check[]; onAll: () => void }) {
-  const items = useQuery({ queryKey: ["roadmap", url], queryFn: () => api<RoadmapItem[]>(`${url}/roadmap`) });
-  const count = (st: ActivityStatus) => activities.filter((a) => a.level <= project.target_level && project.statuses?.[a.name]?.status === st).length;
-  const [done, partial, missing] = (["implemented", "partial", "not_implemented"] as const).map(count);
-  const fixes = Object.fromEntries(checks.map((c) => [c.id, c.fix]));
-  // Work that can start now first: a step waiting for a missing prerequisite is not where a team starts.
-  const next = [...(items.data ?? [])].sort((a, b) => a.blocked_by.length - b.blocked_by.length).slice(0, 3);
-  return (
-    <section className="next" aria-labelledby="next-title">
-      {/* The counts are in the head of the page: here, only what to do. */}
-      <div className="next-summary"><h2 id="next-title">Par où commencer</h2></div>
-      {items.isLoading && <Skeleton lines={16} label="Chargement du plan…" />}
-      {items.isError && <QueryError q={items} />}
-      {items.data && (next.length === 0 ? <p className="t-pass"><strong>Niveau cible atteint : rien à faire.</strong></p> : (
-        <ol className="next-steps">
-          {next.map((a, i) => {
-            const step = a.steps[0];
-            return (
-              <li key={a.activity}>
-                <span className="next-what">{step?.action ?? a.activity}</span>
-                <span className="muted small"> · <span title={a.activity}>{practice(a.activity)}</span>, niveau {a.level}</span>
-                {/* What the score gains: a practice in place counts 1, a partial one already 0.5, over the measured practices. */}
-                {done + partial + missing > 0 && (() => {
-                  const gain = Math.round((100 * (a.status === "partial" ? 0.5 : 1)) / (done + partial + missing));
-                  return <span className="badge tone-pass tier">+{gain} point{gain > 1 ? "s" : ""}</span>;
-                })()}
-                {step && <Tier fix={fixes[step.check]} />}
-                {a.blocked_by.length > 0 && <span className="muted small"> · d'abord : {a.blocked_by.map(practice).join(", ")}</span>}
-                {/* The first step comes open: the answer to « where do I start » without one more click. */}
-                {step && <FixGuide fix={fixes[step.check]} about={step.action ?? a.activity} open={i === 0} />}
-              </li>
-            );
-          })}
-        </ol>
-      ))}
-      {(items.data?.length ?? 0) > 3 && <button type="button" className="link" onClick={onAll}>Voir tout le plan ({items.data!.length} pratiques)</button>}
-    </section>
-  );
 }

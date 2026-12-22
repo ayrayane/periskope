@@ -27,7 +27,6 @@ instances: []
 #    dtApiKeySecret: dtrack-gl-prod         # default dtrack-<slug>; key apiKey, same team permissions as dependencyTrack.apiKeySecret
 #    harborHosts: [harbor-prod.internal]
 #    nexusUrl: https://nexus-prod.internal
-#    nexusRepositories: [maven-releases]
 
 image:
   repository: registry.example.com/periskope/periskope
@@ -93,26 +92,11 @@ dependencyTrack:
   instance: ""                     # GitLab instance slug the brick names refer to; default the first instance
   sources: nvd,github,osv          # DT mirrors whose freshness is watched (older than 2 days: alert)
 
-# Argo CD, read only (hourly): each application's deployment journal (GitOps revision, image digests, date, actor), tied to the GitLab
-# project it deploys by the annotation periskope.io/project: group/project, else by its image path in GitLab's registry, else by the
-# image's label org.opencontainers.image.source (read in signing.harborHosts and the registries of signing.registriesSecret).
-argocd:
-  url: ""                          # e.g. https://argocd.internal
-  tokenSecret: periskope-argocd    # Secret with key token: a read-only Argo CD account (applications, get)
-  instance: ""                     # GitLab instance slug the projects refer to; default the first instance
-  # An application's environment when it has no periskope.io/environment annotation: its destination namespace matched
-  # against these patterns (shell-style), first match wins. e.g. { test: ["*-test", "recette-*"], prod: ["*-prod"] }
-  environments: {}
-
-# The signature of what runs, verified by Periskope itself: each image digest Argo CD deploys must carry a cosign signature
-# (classic layout, tag sha256-<digest>.sig) valid under one of these public keys.
+# The internal registries, by address only: Periskope never calls them. Dependencies, base images and CI images may come from there
+# (evidence « sources autorisées »).
 signing:
-  cosignKeysSecret: periskope-cosign         # Secret: one PEM public key per key (cosign.pub…); the key name shows in the evidence
-  registriesSecret: periskope-registries     # Secret of type kubernetes.io/dockerconfigjson: read-only logins of the registries
-  # Where the deliverables are kept: Harbor (images) and Nexus (jars). Read only: immutable versions, push in the registry's log.
   harborHosts: []                            # e.g. [harbor.internal]
   nexusUrl: ""                               # e.g. https://nexus.internal
-  nexusRepositories: []                      # Maven hosted repositories of releases, e.g. [maven-releases]
 
 # Supply sources: the hosts dependencies, base images and CI images may come from. signing.harborHosts and the host of
 # signing.nexusUrl are always allowed; list here only the others (e.g. the GitLab registry for CI images).

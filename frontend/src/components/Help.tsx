@@ -20,7 +20,7 @@ export const GLOSSARY = {
   statuts: "En place : toutes les preuves sont réunies. Partielle : une partie seulement. Absente : aucune. Indéterminée : impossible à vérifier (source muette). Sans objet : ne concerne pas ce projet. Écartée : retirée du périmètre par un administrateur.",
   score: "Part des pratiques DevSecOps (référentiel DSOMM) en place jusqu'au niveau cible du projet. 100 = niveau cible atteint. Une pratique partielle compte pour moitié ; ce qui n'a pas pu être mesuré ne fait pas baisser le score.",
   couverture: "Part des pratiques que Periskope a réussi à mesurer. Une couverture basse veut dire que le score repose sur peu d'éléments : il manque une source (SonarQube, rapports CI…).",
-  tendance: "En progrès ou en recul : le score d'aujourd'hui comparé à celui d'il y a 30 jours. Un projet qui n'a pas encore 30 jours d'historique n'est pas comparable.",
+  tendance: "En progrès ou en recul : le score d'aujourd'hui comparé à celui d'il y a 30 jours. Un projet qui n'a pas encore 30 jours d'historique, ou dont la liste des preuves a changé depuis, n'est pas comparé.",
   corriger: "Sous chaque pratique absente, les étapes concrètes pour la mettre en place dans GitLab. Certaines se corrigent directement : « Corriger dans GitLab » montre d'abord le changement, puis l'applique avec votre propre compte.",
   // GitLab and CI/CD
   pipeline: "La suite de jobs que GitLab CI lance à chaque push : construction, tests, scans de sécurité, déploiement. Sans pipeline, aucun contrôle automatique ne tourne.",

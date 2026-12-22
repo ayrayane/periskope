@@ -60,8 +60,8 @@ export interface Trend {
   months: { month: string; score: number; projects: number }[];
   // The last month's move, on the projects measured both months only.
   change: { since: string; delta: number; projects: number } | null;
-  // comparable: both scores computed on the same check catalogue.
-  declining: { instance: string; path: string; score: number; before: number; since: string; comparable: boolean }[];
+  // Both scores computed on the same check catalogue.
+  declining: { instance: string; path: string; score: number; before: number; since: string }[];
 }
 export interface Heatmap { dimensions: string[]; rows: { key: string; projects: number; cells: Record<string, number> }[] }
 
@@ -131,7 +131,8 @@ export interface DtPlace { tree_uuid: string; tree: string; env: string | null; 
 export interface NvdRecord { description: string | null; published: string | null; updated: string | null; cwes: { id: string; name: string | null }[]; references: string[] }
 /** One child of the scope (a workspace, a group, a subgroup) with its headline figures: the overview the dashboard opens on. */
 export interface OverviewRow { key: string; total: number; measured: number; score: number | null; unmeasured: number; foundation_missing: number;
-  immediate: number; overdue: number }
+  // Projects whose vulnerabilities are known: at 0, no urgent CVE proves nothing.
+  vulns_measured: number; immediate: number; overdue: number }
 export interface CveSheet { key: string; nvd?: NvdRecord | null; places: DtPlace[]; fixed_in: { tree: string; env: string | null; tree_active: boolean; brick: string; version: string | null; active: boolean }[];
   ledger: { instance: string; path: string; opened_at: string; closed_at: string | null; response: Response | null; deadline_at: string | null }[];
   // GitLab issues opened from Periskope to fix it, and the instances where one can be opened with one's own GitLab account.
@@ -170,6 +171,8 @@ export interface ProjectRow {
   last_run_id: number | null;
   last_status: string | null;
   vulns: Vulns | null;
+  immediate: number;
+  overdue: number;
   practices: Practices | null;
   vuln_coverage: VulnCoverage;
   // GitLab topics, lower-cased.

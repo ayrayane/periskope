@@ -35,7 +35,7 @@ from periskope_core.settings import env, queue
 from periskope_db import Viewer, connect, runs
 from periskope_db import scope as scope_db
 from periskope_db import settings as hot
-from periskope_db.vulns import EPSS, FINDINGS, KEV, RESPONSES, SEVERITY, overdue, rules
+from periskope_db.vulns import EPSS, FINDINGS, KEV, RESPONSES, SEVERITY, Rules, overdue, rules
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -353,7 +353,12 @@ async def list_projects(
         f" s.last_success_at, s.last_error, s.last_run_id, {practices(len(params) + 1)} AS practices, {COVERAGE} AS vuln_coverage"
         f" FROM projects p LEFT JOIN project_status s ON s.project_id = p.id"
         f" WHERE {' AND '.join(conds)} ORDER BY {order} LIMIT {limit + 1}) page", *params, NAMES, LEVELS)
-    items = [dict(r) for r in rows[:limit]]
+    # What is urgent, for this page's projects only; `vulns` null says it is not measured.
+    r = await rules(state["db"])
+    urgent = {x["id"]: x for x in await state["db"].fetch(
+        f"SELECT p.id, {urgent_counts(r, '$2')} FROM projects p JOIN project_status s ON s.project_id = p.id, {FINDINGS}"
+        " WHERE p.id = ANY($1::bigint[]) GROUP BY p.id", [x["id"] for x in rows[:limit]], list(r.hours))}
+    items = [{**dict(x), **{k: urgent[x["id"]][k] if x["id"] in urgent else 0 for k in ("immediate", "overdue")}} for x in rows[:limit]]
     nxt = None
     if len(rows) > limit:
         last = items[-1]
@@ -365,6 +370,12 @@ async def list_projects(
 SEVERITIES = ("critical", "high", "medium", "low", "info", "unknown")
 
 
+def urgent_counts(r: Rules, timed: str) -> str:
+    """The two urgent figures of a scope: to fix now, and past the deadline. `timed`: the responses with one, « deferred » has none."""
+    return (f"count(*) FILTER (WHERE {r.response} = 'immediate') AS immediate,"
+            f" count(*) FILTER (WHERE {r.response} = ANY({timed}) AND {overdue(r)}) AS overdue")
+
+
 def vuln(severity: str) -> str:
     return f"coalesce((s.vulns->>'{severity}')::int, 0)"
 
@@ -374,9 +385,14 @@ NAMES, LEVELS = [a.name for a in ACTIVITIES.values()], [a.level for a in ACTIVIT
 LEVEL_1 = "ARRAY[" + ", ".join("'" + n.replace("'", "''") + "'" for n in NAMES if ACTIVITIES[n].level == 1) + "]::text[]"
 FOUNDATION = (f"(s.statuses IS NOT NULL AND NOT EXISTS (SELECT 1 FROM jsonb_each(s.statuses) d WHERE d.key = ANY({LEVEL_1})"
               " AND d.value->>'status' IN ('not_implemented', 'partial', 'unknown')))")
-# The default branch's score 30 days ago: the latest successful analysis before then (NULL: no history that old).
+# The default branch's score 30 days ago: the latest successful analysis before then on the check catalogue of the current one, since
+# an upgrade that adds or retires checks moves scores without anybody moving (NULL: none that old, or on another catalogue).
 BEFORE = ("(SELECT r.score FROM runs r WHERE r.project_id = p.id AND r.branch = p.default_branch AND r.status = 'succeeded'"
-          " AND r.score IS NOT NULL AND r.created_at < now() - interval '30 days' ORDER BY r.created_at DESC LIMIT 1)")
+          " AND r.score IS NOT NULL AND r.created_at < now() - interval '30 days'"
+          " AND r.catalog_version = (SELECT l.catalog_version FROM runs l WHERE l.id = s.last_run_id) ORDER BY r.created_at DESC LIMIT 1)")
+# The catalogue a project's monthly point was computed on: its last analysis of that month or before.
+CATALOG_AT = ("(SELECT r.catalog_version FROM runs r WHERE r.project_id = p.id AND r.branch = p.default_branch AND r.status = 'succeeded'"
+              " AND r.score IS NOT NULL AND r.created_at < {month} + interval '1 month' ORDER BY r.created_at DESC LIMIT 1)")
 UNMEASURED = "(s.last_run_id IS NULL OR s.last_error IS NOT NULL)"
 FOUNDATION_MISSING = f"(s.statuses IS NOT NULL AND NOT {UNMEASURED} AND NOT {FOUNDATION})"
 
@@ -589,21 +605,22 @@ async def projects_trend(me: Me, instance: str | None = None, namespace: str | N
     months = await state["db"].fetch(
         "SELECT h.month, avg(h.score) AS score, count(*) AS projects FROM history_monthly h JOIN projects p ON p.id = h.project_id"
         f" WHERE {where} AND h.score IS NOT NULL AND h.month > now() - interval '12 months' GROUP BY h.month ORDER BY h.month", *params)
-    # The month's move on the projects measured both months: an average over other projects each month moves without anybody moving.
+    # The month's move on the projects measured both months, on the same check catalogue: an average over other projects or other checks
+    # each month moves without anybody moving.
     change = await state["db"].fetchrow(
         "SELECT a.month AS since, avg(h.score - a.score) AS delta, count(*) AS projects FROM history_monthly h JOIN projects p ON p.id = h.project_id"
         " JOIN history_monthly a ON a.project_id = h.project_id AND a.month = h.month - interval '1 month'"
-        f" WHERE {where} AND h.score IS NOT NULL AND a.score IS NOT NULL AND h.month = ${len(params) + 1} GROUP BY a.month",
+        f" WHERE {where} AND h.score IS NOT NULL AND a.score IS NOT NULL AND h.month = ${len(params) + 1}"
+        f" AND {CATALOG_AT.format(month='h.month')} = {CATALOG_AT.format(month='a.month')} GROUP BY a.month",
         *params, months[-1]["month"]) if months else None
     n = len(params)
     declining = await state["db"].fetch(
-        # comparable: both scores computed on the same check catalogue (unknown before 1.11.0 counts as different).
-        "SELECT p.instance, p.path, s.score, b.score AS before, b.created_at AS since,"
-        " coalesce(b.catalog_version = (SELECT catalog_version FROM runs WHERE id = s.last_run_id), false) AS comparable"
+        # Both scores on the same check catalogue (unknown before 1.11.0 counts as different).
+        "SELECT p.instance, p.path, s.score, b.score AS before, b.created_at AS since"
         " FROM projects p JOIN project_state s ON s.project_id = p.id"
-        " JOIN LATERAL (SELECT r.score, r.created_at, r.catalog_version FROM runs r WHERE r.project_id = p.id AND r.branch = p.default_branch"
+        " JOIN LATERAL (SELECT r.score, r.created_at FROM runs r WHERE r.project_id = p.id AND r.branch = p.default_branch"
         f" AND r.status = 'succeeded' AND r.score IS NOT NULL AND r.created_at < now() - make_interval(days => ${n + 1}::int)"
-        " ORDER BY r.created_at DESC LIMIT 1) b ON true"
+        " AND r.catalog_version = (SELECT l.catalog_version FROM runs l WHERE l.id = s.last_run_id) ORDER BY r.created_at DESC LIMIT 1) b ON true"
         f" WHERE {where} AND s.score < b.score - ${n + 2}::real ORDER BY s.score - b.score, p.path LIMIT 10", *params, days, drop)
     return {"months": [dict(m) for m in months], "change": dict(change) if change else None, "declining": [dict(d) for d in declining]}
 
@@ -628,13 +645,11 @@ async def groups_overview(me: Me, instance: str | None = None, namespace: str | 
     rows = await db.fetch(
         f"SELECT {key} AS key, count(*) AS total, count(*) FILTER (WHERE NOT {UNMEASURED}) AS measured,"
         f" avg(s.score) FILTER (WHERE NOT {UNMEASURED}) AS score, count(*) FILTER (WHERE {UNMEASURED}) AS unmeasured,"
-        f" count(*) FILTER (WHERE {FOUNDATION_MISSING}) AS foundation_missing"
+        f" count(*) FILTER (WHERE {FOUNDATION_MISSING}) AS foundation_missing, count(s.vulns) AS vulns_measured"
         f" FROM projects p LEFT JOIN project_status s ON s.project_id = p.id WHERE {where} GROUP BY 1", *params)
     r = await rules(db)
-    timed = f"${len(params) + 1}"  # the responses with a deadline: « deferred » has none
     vulns = {x["key"]: x for x in await db.fetch(
-        f"SELECT {key} AS key, count(*) FILTER (WHERE {r.response} = 'immediate') AS immediate,"
-        f" count(*) FILTER (WHERE {r.response} = ANY({timed}) AND {overdue(r)}) AS overdue"
+        f"SELECT {key} AS key, {urgent_counts(r, f'${len(params) + 1}')}"
         f" FROM projects p JOIN project_status s ON s.project_id = p.id, {FINDINGS} WHERE {where} GROUP BY 1", *params, list(r.hours))}
     return [{**dict(x), "immediate": (vulns.get(x["key"]) or {}).get("immediate", 0), "overdue": (vulns.get(x["key"]) or {}).get("overdue", 0)}
             for x in rows]

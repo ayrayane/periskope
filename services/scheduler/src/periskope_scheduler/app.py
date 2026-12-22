@@ -20,7 +20,7 @@ from periskope_db import connect, decisions, environment, runs, vulns
 from periskope_db import settings as hot
 from periskope_db.bootstrap import bootstrap
 
-from periskope_scheduler import argocd, dtrack, feeds, storage, tokens
+from periskope_scheduler import dtrack, feeds, tokens
 
 log = structlog.get_logger()
 TZ = ZoneInfo(env("TIMEZONE", "Europe/Paris"))
@@ -137,11 +137,9 @@ async def cron_loop() -> None:
                 conf = await hot.load(state["db"])
                 if dtrack.configured() and await redis.set(f"scheduler:dt:{int(now.timestamp() // DT_EVERY_S)}", 1, nx=True, ex=2 * DT_EVERY_S):
                     await dt_sync()
-                # Hourly, or within 20 s of an admin's « Vérifier »: the keys of Dependency-Track, Argo CD, Harbor and Nexus.
+                # Hourly, or within 20 s of an admin's « Vérifier »: the keys of Dependency-Track.
                 if await redis.getdel(tokens.ASKED) or await redis.set(f"scheduler:tokens:{int(now.timestamp() // DT_EVERY_S)}", 1, nx=True, ex=2 * DT_EVERY_S):
                     log.info("tokens", **{f"{x['source']}:{x['host']}": x["state"] for x in await tokens.refresh(redis)})
-                if argocd.configured() and await redis.set(f"scheduler:argocd:{int(now.timestamp() // DT_EVERY_S)}", 1, nx=True, ex=2 * DT_EVERY_S):
-                    await argocd_sync()
                 if await redis.set(f"scheduler:alerts:{int(now.timestamp() // ALERTS_EVERY_S)}", 1, nx=True, ex=2 * ALERTS_EVERY_S):
                     await retry_nightly()
                     log.info("decisions", **await decisions.lapse(state["db"]))
@@ -175,19 +173,6 @@ async def dt_sync() -> None:
         return
     # New findings and vectors: scored again in their project's environment.
     log.info("environment", **await environment.refresh(state["db"]))
-
-
-async def argocd_sync() -> None:
-    try:
-        await argocd.sync(state["db"])
-    except Exception:
-        # Argo CD or a registry down: the last journal and verdicts stay until the next hour.
-        log.exception("argocd_sync_failed")
-    if storage.configured():
-        try:
-            await storage.sync(state["db"])
-        except Exception:
-            log.exception("storage_sync_failed")
 
 
 async def sync_projects() -> None:
@@ -294,10 +279,11 @@ async def alerts() -> None:
     db = state["db"]
     conf = await hot.load(db)
     base = env("PUBLIC_URL", "").rstrip("/")
+    # Same check catalogue on both sides: an upgrade that adds or retires checks moves scores without anybody moving.
     drops = await db.fetch(
         "SELECT r.id, p.instance, p.path, r.score, prev.score AS before FROM runs r JOIN projects p ON p.id = r.project_id"
         " JOIN LATERAL (SELECT x.score FROM runs x WHERE x.project_id = r.project_id AND x.branch = r.branch AND x.status = 'succeeded'"
-        " AND x.score IS NOT NULL AND x.created_at < r.created_at ORDER BY x.created_at DESC LIMIT 1) prev ON true"
+        " AND x.score IS NOT NULL AND x.created_at < r.created_at AND x.catalog_version = r.catalog_version ORDER BY x.created_at DESC LIMIT 1) prev ON true"
         " WHERE r.branch = p.default_branch AND r.status = 'succeeded' AND r.finished_at > now() - interval '1 day'"
         " AND r.score <= prev.score - $1 ORDER BY r.id", conf.alert_drop)
     # Opened in the last week only: switching alerts on never floods the channel with the old stock.

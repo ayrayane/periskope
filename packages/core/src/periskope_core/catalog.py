@@ -60,8 +60,7 @@ CHECKS: tuple[Check, ...] = (
     Check('repo.precommit_lint', 'Linting local (pre-commit, editorconfig)', 'Dépôt', 'Local development linting & style checks performed', 5, Kind.HINT),
     Check('gitlab.dead_code', 'Détection de code mort', 'CI fusionnée', 'Dead code elimination', 5, Kind.HINT),
     Check('sonar.duplication', 'Duplication mesurée et sous le seuil', 'SonarQube', 'Exclusion of source code duplicates', 5, Kind.PROOF),
-    # Supply chain: facts read where they happen (commit signatures, runners, archived reports, Argo CD, the registry), never a job's presence.
-    Check('deploy.gitops_journal', 'Journal GitOps : révision, digest, date et acteur de chaque déploiement', 'Argo CD', 'Defined deployment process', 1, Kind.PROOF),
+    # Supply chain: facts read where they happen (commit signatures, runners, archived reports), never a job's presence.
     Check('gitlab.ephemeral_build', 'Construction dans un pod neuf par job', 'API jobs', 'Building and testing of artifacts in virtualized environments', 2, Kind.PROOF),
     Check('gitlab.ephemeral_test', 'Tests dans un pod neuf par job', 'API jobs', 'Building and testing of artifacts in virtualized environments', 2, Kind.PROOF),
     Check('org.security_attestation', 'Organisation de la sécurité attestée (désignation, périmètre, rôles)', 'Dépôt du groupe', 'Each team has a security champion', 2, Kind.HINT),
@@ -69,7 +68,6 @@ CHECKS: tuple[Check, ...] = (
     Check('ci.antivirus_dependencies', 'Rapport ClamAV archivé sur les binaires des dépendances', 'Artefacts', 'Test for malware', 3, Kind.PROOF),
     Check('ci.antivirus_deliverables', 'Rapport ClamAV archivé sur les artefacts livrés', 'Artefacts', 'Test for malware', 3, Kind.PROOF),
     Check('ci.sandbox_detonation', 'Détonation des binaires des dépendances en bac à sable', 'Artefacts', 'Test for malware', 3, Kind.PROOF),
-    Check('deploy.signature_verified', 'Signature cosign du digest déployé vérifiée par Periskope', 'Argo CD et registre', 'Signing of artifacts', 5, Kind.PROOF),
     # Organisation and evidence the audit asks for: people and roles, incidents, indicators held to targets, sources, storage, rebuild.
     Check('gitlab.role_attribution', 'Chaque Maintainer ou Owner a un rôle dans l\'organisation approuvée', 'API membres + dépôt du groupe', 'Account inventory', 2, Kind.PROOF),
     Check('gitlab.tests_archived', 'Campagne de tests de la version archivée au moins un an', 'Artefacts', 'Archived test campaigns', 2, Kind.PROOF),
@@ -79,13 +77,11 @@ CHECKS: tuple[Check, ...] = (
     Check('org.annual_review', 'Revue annuelle approuvée avec cartographie des zones à risque', 'Dépôt du groupe', 'Security-Lessoned-Learned', 3, Kind.HINT),
     Check('ledger.kpi_targets', 'Indicateurs de correction tenus à leur cible', 'Registre des vuln.', 'Generation of response statistics', 3, Kind.PROOF),
     Check('gitlab.sast_incremental', 'Analyse statique du nouveau code avant chaque merge', 'API MR + SonarQube', 'Static analysis for important server side components', 3, Kind.PROOF),
-    Check('deploy.immutable_storage', 'Versions livrées immuables dans Harbor et Nexus, push au journal', 'Harbor et Nexus', 'Immutable artifact repository', 3, Kind.PROOF),
     Check('ci.reproducible_build', 'Version livrée reconstruite à l\'identique par un tiers', 'Projet sécurité du groupe', 'Reproducible build of delivered versions', 4, Kind.PROOF),
-    Check('deploy.same_digest', 'Le digest en prod a d\'abord tourné en test', 'Argo CD', 'Same artifact for environments', 4, Kind.PROOF),
 )
 
 # What a score is computed from: each check, the practice it proves and how. A run records it, so a trend or a diff can tell two scores
-# computed on different catalogues (54 checks before 1.10.0, 74 after) from a real change. Titles and wording do not count.
+# computed on different catalogues (54 checks before 1.10.0, then 74, 70 without Argo CD and the registries) from a real change. Titles and wording do not count.
 CATALOG_VERSION = hashlib.sha256(json.dumps(sorted((c.id, c.activity, c.level, str(c.kind)) for c in CHECKS)).encode()).hexdigest()[:12]
 
 # How to fix each check: steps, an optional snippet and official docs. Served with the catalogue, never stored with runs.
