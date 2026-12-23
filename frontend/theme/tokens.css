@@ -36,25 +36,38 @@
   --color-focus: #0a84ff;
 
   /* Surfaces: the page behind everything, cards on it, raised controls (fields, popovers), insets (wells, grey badges). */
-  --color-surface-page: #f5f5f7;
+  --color-surface-page: #f5f9fb;
   --color-surface-card: #ffffff;
   --color-surface-raised: #ffffff;
   --color-surface-inset: #f0f0f3;
 
-  /* The page's soft gradient, four stops. */
-  --color-page-1: #eceefe;
-  --color-page-2: #f5f0fb;
-  --color-page-3: #fbeff4;
-  --color-page-4: #ebf3ff;
-  /* The sonar behind the page (theme/base.css): rings and sweep from the periscope's corner, the waterline, the projects below it. */
-  --color-sonar-ring: rgb(139 124 246 / 0.16);
-  --color-sonar-sweep: rgb(139 124 246 / 0.13);
-  --color-sonar-dot: rgb(139 124 246 / 0.22);
-  --color-sonar-sea: rgb(41 151 255 / 0.07);
-  --color-sonar-line: rgb(122 167 255 / 0.45);
-  /* The same sonar on the page banners, kept light enough that text crossing a ring stays at 4.5:1. */
-  --color-banner-ring: rgb(139 124 246 / 0.20);
-  --color-banner-dot: rgb(139 124 246 / 0.24);
+  /* The drawing behind every page (components/Backdrop.tsx), on --color-surface-page: a nautical chart, by day here, by night in
+     dark mode. Its lines (grid, depth, soundings, outlines, dotted route), the fills of its objects, and the three swells of the
+     sea, back to front. Text crosses it while the page scrolls: a swell keeps muted text at 4.5:1. */
+  --color-scene-grid: #e3ecf1;
+  --color-scene-depth: #d3e2ea;
+  --color-scene-sounding: #a9bfcc;
+  --color-scene-outline: #5d7d94;
+  --color-scene-route: #8ea9ba;
+  --color-scene-white: #ffffff;
+  --color-scene-pale: #dceaf1;
+  --color-scene-blue: #a9cbe4;
+  --color-scene-green: #a7d7ca;
+  --color-scene-amber: #f6d88c;
+  --color-scene-coral: #f3a798;
+  --color-scene-beam: rgb(246 216 140 / 0.6);
+  --color-scene-star: #cfe0f5;
+  --color-scene-sea-1: #e2eff4;
+  --color-scene-sea-2: #d5e8ef;
+  --color-scene-sea-3: #c9e1ea;
+  /* How much the drawing shows: 0 leaves a plain page. */
+  --opacity-scene: 1;
+
+  /* The sidebar: the current entry, the tree line under the current workspace, the glass of a porthole, a filter's match. */
+  --color-nav-current: #ebf3f8;
+  --color-nav-line: #8fb0c4;
+  --color-nav-glass: #f3f7fa;
+  --color-nav-match: #ffe39a;
 
   /* Borders: lines inside and around cards; strong where a field must show (3:1). */
   --color-line: #e3e3e8;
@@ -209,7 +222,9 @@
 
   /* ── Layout sizes that recur ── */
   --container-page: 1600px;
-  --container-nav: 280px;
+  --container-nav: 292px;
+  /* The sidebar reduced to its portholes. */
+  --container-rail: 72px;
   --container-report: 1000px;
   --container-login: 440px;
   --container-measure: 75ch;

@@ -131,9 +131,9 @@ function contrast(): string[] {
   const over = (top: Rgba, bottom: Rgba): Rgba => ({ r: top.r * top.a + bottom.r * (1 - top.a), g: top.g * top.a + bottom.g * (1 - top.a), b: top.b * top.a + bottom.b * (1 - top.a), a: 1 });
   const lum = ({ r, g, b }: Rgba) => { const ch = (v: number) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b); };
   const out: string[] = [];
-  // The page under everything: its gradient goes from near white to near black with the mode (data-theme, or the .dark class).
-  const root = document.documentElement;
-  const page = root.dataset.theme === "dark" || root.classList.contains("dark") ? { r: 0, g: 0, b: 0, a: 1 } : { r: 255, g: 255, b: 255, a: 1 };
+  // The page under everything is a drawing: its text is judged on the tint that leaves it the least contrast, the deepest sea by day
+  // and the lightest one by night (--color-scene-sea-3).
+  const page = parse(getComputedStyle(document.documentElement).getPropertyValue("--color-scene-sea-3").trim());
   for (const e of document.querySelectorAll("main *, header *")) {
     const el = e as HTMLElement;
     if (!el.offsetParent || el.closest("[aria-hidden=true], [disabled], svg, .sr-only")) continue;
@@ -209,4 +209,30 @@ test("fiche projet : changements, corrections et vulnérabilités sur place", as
   await find.press("Enter");
   await page.locator(".since a", { hasText: "Voir les changements" }).click();
   await expect(page.locator("main h2", { hasText: "Changements depuis l'analyse précédente" })).toBeVisible();
+});
+
+// The sidebar: filter, reduce to the portholes, and the panel of a small screen.
+test("barre latérale : filtrer, réduire, petit écran", async ({ page }) => {
+  await open(page, { name: "tableau de bord", path: [] }, "light");
+  const bar = page.getByRole("navigation", { name: "Workspaces et groupes GitLab" });
+  await bar.getByRole("searchbox").fill("pipelines");
+  await bar.getByRole("searchbox").press("Enter");
+  await expect(page.locator("main h1")).toHaveText("pipelines");
+  await bar.getByRole("button", { name: "Réduire la barre latérale" }).click();
+  await expect.poll(async () => (await bar.boundingBox())!.width).toBeLessThan(80);
+  const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+  expect(axe.violations.map((v) => v.id), "axe, barre réduite").toEqual([]);
+  await bar.getByRole("link", { name: /GitLab Lorient/ }).click();
+  await expect(page.locator("main h1")).toHaveText("GitLab Lorient");
+  // Kept on the project page.
+  await page.getByRole("tab", { name: "Inventaire" }).click();
+  await page.locator(".table .name a").first().click();
+  await expect(page.locator(".project-head")).toBeVisible();
+  expect((await bar.boundingBox())!.width).toBeLessThan(80);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(bar.getByRole("searchbox")).toBeHidden();
+  await bar.getByRole("button", { name: /Périmètre/ }).click();
+  await bar.getByRole("link", { name: /GitLab Brest/ }).click();
+  await expect(page.locator("main h1")).toHaveText("GitLab Brest");
+  await expect(bar.getByRole("searchbox")).toBeHidden();
 });

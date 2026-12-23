@@ -12,10 +12,9 @@
   --color-focus: #14b8a6;
   --color-surface-page: #f7faf9;
   --color-surface-inset: #f0f4f8;
-  --color-page-1: #f7faf9;
-  --color-page-2: #f7faf9;
-  --color-page-3: #f7faf9;
-  --color-page-4: #f7faf9;
+  --opacity-scene: 0;
+  --color-nav-current: #ccfbf1;
+  --color-nav-line: #0f766e;
   --color-line: #d9e2ec;
   --color-chart: #0f766e;
   --radius-card: 6px;
@@ -37,10 +36,9 @@
   --color-surface-card: #1b2524;
   --color-surface-raised: #1b2524;
   --color-surface-inset: #17201f;
-  --color-page-1: #111817;
-  --color-page-2: #111817;
-  --color-page-3: #111817;
-  --color-page-4: #111817;
+  --color-nav-current: #123b37;
+  --color-nav-line: #2dd4bf;
+  --color-nav-glass: #17201f;
   --color-line: #27323a;
   --color-chart: #2dd4bf;
 }

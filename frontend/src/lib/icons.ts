@@ -1,7 +1,13 @@
-// Every icon of Periskope, as the paths of a 24-unit stroke icon: status marks next to their label, and the five DSOMM families.
+// Every icon of Periskope, as the paths of a 24-unit stroke icon: status marks next to their label, the sidebar, and the five DSOMM families.
 // A fork redraws one through configureBranding({ icons }) (lib/branding.ts), never in a component.
 
 export const DEFAULT_ICONS = {
+  // The sidebar: every workspace (the periscope over the sea), filter, fold, reduce and expand.
+  "nav.tenant": ["M8.5 15.5V8A3.5 3.5 0 0 1 12 4.5h5v4.5h-4v6.5", "M3 19c3-2 6-2 9 0s6 2 9 0"],
+  "nav.search": ["M10.5 16.5a6 6 0 1 0 0-12 6 6 0 0 0 0 12Z", "m15 15 4.5 4.5"],
+  "nav.fold": ["m9.5 6 6 6-6 6"],
+  "nav.reduce": ["M7 4h10a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4Z", "M9 4v16", "m16.5 9.5-2.5 2.5 2.5 2.5"],
+  "nav.expand": ["M7 4h10a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4Z", "M9 4v16", "m14 9.5 2.5 2.5-2.5 2.5"],
   "status.check": ["M5 12.5l4.5 4.5L19 7.5"],
   "status.cross": ["M6.5 6.5l11 11M17.5 6.5l-11 11"],
   "status.question": ["M9.2 9.3a3 3 0 1 1 4.3 2.7c-.9.5-1.5 1.1-1.5 2.1v.4M12 18.2h.01"],

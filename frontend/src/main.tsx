@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, MemoryRouter, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { api, ApiError, meQuery } from "./api";
 import { Callback, forgetSession, RequireAuth, useUser, userManager } from "./auth";
+import Backdrop from "./components/Backdrop";
 import { Brand } from "./components/Brand";
 import { branding } from "./lib/branding";
 import QuickFind from "./components/QuickFind";
@@ -225,6 +226,7 @@ const Router = import.meta.env.VITE_DEMO === "1" ? MemoryRouter : BrowserRouter;
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
+    <Backdrop />
     <QueryClientProvider client={queries}>
       <Router>
         <Routes>

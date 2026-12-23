@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.19.0-skinless — 2026-12-23
+
+- The sidebar of workspaces and groups is redone. Each workspace has a porthole: two letters that tell it from the others, its average score as the ring around them; scores and chevrons line up from a workspace to its last subgroup, on tree lines. It filters workspaces and groups (accents ignored, Enter opens the first match), is walked with the arrows, reduces to the portholes alone (kept in the browser), and keeps what is unfolded from one page to the next. Under 1100 px it is one button that names the scope and opens the list, no longer the whole list above the page.
+- A new background on every page, in the spirit of Pupitre's, in place of the gradient and its sonar rings: a nautical chart with the badge's submarine at periscope depth and what Periskope watches drawn around the edges. One drawing (`components/Backdrop.tsx`), a day chart in light and a night one in dark, whose cards turn navy to match. A page's banner is a window on it, except a project's and a CVE's, which stay plain. On a small screen only the chart and the sea remain; prints leave it out.
+- Themes: `--color-page-1…4`, `--color-sonar-*` and `--color-banner-*` are gone; a fork that set them now sets `--color-surface-page`, and `--color-scene-*` or `--opacity-scene: 0` for a plain page. New: `--color-nav-*`, `--container-rail`, and the icons `nav.*`.
+- CI: text over the page is judged against the deepest tint of the sea, and an e2e test covers the sidebar (filter, reduced, small screen).
+
 ## 1.18.0-skinless — 2026-12-22
 
 - **Argo CD, Harbor and Nexus are no longer read.** Four checks leave the catalogue (70 checks, 56 practices): `deploy.gitops_journal`, `deploy.signature_verified`, `deploy.immutable_storage`, `deploy.same_digest`. « Defined deployment process », « Signing of artifacts » and « Immutable artifact repository » are no longer measured; « Same artifact for environments » still is, by Dependency-Track. **Before upgrading**, remove from the values `argocd`, `signing.cosignKeysSecret`, `signing.registriesSecret`, `signing.nexusRepositories` and each workspace's `nexusRepositories` (the chart refuses the last four); the Secrets `periskope-argocd`, `periskope-cosign` and `periskope-registries` are no longer used. `harborHosts` and `nexusUrl` stay: they are the allowed sources, by address only. The tables `deployments`, `oci_signatures` and `registry_policies` stay in the database, unused, so a rollback finds them.
