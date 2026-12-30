@@ -4,6 +4,7 @@ the freshness of its vulnerability sources. Periskope never writes to DT."""
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -39,16 +40,38 @@ def client(url: str, key_secret: str, **kw: Any) -> httpx.AsyncClient:
     return httpx.AsyncClient(base_url=url + "/api", headers={"X-Api-Key": key}, timeout=httpx.Timeout(60, connect=10), verify=trust(), **kw)
 
 
-async def pages(dt: httpx.AsyncClient, path: str, **params: Any) -> list[dict]:
-    out: list[dict] = []
+async def pages(dt: httpx.AsyncClient, path: str, keep: Callable[[dict], Any] = lambda x: x, **params: Any) -> list[Any]:
+    """Every item of a paginated list, `keep` taking from each one what will be used: DT's own are ten times larger."""
+    out: list[Any] = []
     for number in range(1, 10_000):
         resp = await dt.get(path, params={**params, "pageSize": PAGE, "pageNumber": number})
         resp.raise_for_status()
         batch = resp.json()
-        out += batch
+        out += map(keep, batch)
         if len(batch) < PAGE:
             return out
     return out
+
+
+def version_of(p: dict) -> dict:
+    """What the sync uses of a DT project: DT keeps one per GitLab tag, tens of thousands in the end."""
+    return {**{k: p.get(k) for k in ("uuid", "name", "version", "lastBomImport")}, "active": p.get("active", True),
+            "tags": {t.get("name", "").lower() for t in p.get("tags") or []}}
+
+
+def part(c: dict) -> tuple[str, str, str]:
+    """A component as it is looked for: what tells it apart (its purl without qualifiers, else its name and version), name and version."""
+    name, version = ":".join(filter(None, (c.get("group"), c.get("name")))), c.get("version") or ""
+    return re.split(r"[?#]", c.get("purl") or "")[0] or f"{name}@{version}", name or "?", version
+
+
+async def part_ids(db: asyncpg.Pool, components: list[tuple[str, str, str]]) -> list[int]:
+    """The ids of a version's components, those never seen before added. Only them: a sequence moves even on a conflict, and half a
+    million components an hour would exhaust it."""
+    refs, names, versions = zip(*dict.fromkeys(components), strict=True) if components else ((), (), ())
+    await db.execute("INSERT INTO dt_components (ref, name, version) SELECT DISTINCT ON (u.ref) u.ref, u.name, u.version FROM unnest($1::text[], $2::text[], $3::text[]) AS u(ref, name, version)"
+                     " WHERE NOT EXISTS (SELECT 1 FROM dt_components c WHERE c.ref = u.ref)", refs, names, versions)
+    return [r["id"] for r in await db.fetch("SELECT id FROM dt_components WHERE ref = ANY($1::text[]) ORDER BY id", refs)]
 
 
 def ms(value: Any) -> datetime | None:
@@ -132,20 +155,22 @@ async def sync_one(db: asyncpg.Pool, dt: httpx.AsyncClient, instance: str) -> di
     else the project's latest SBOM) into dt_findings, then rebuilds each project's open findings."""
     conf = await hot.load(db)
     projects = await link(db, instance)
-    known = {r["uuid"]: r for r in await db.fetch("SELECT uuid, bom_at, components, no_purl FROM dt_projects WHERE instance = $1", instance)}
-    every = {p["uuid"]: p for p in await pages(dt, "/v1/project", excludeInactive="false")}
+    # listed: its components were read from this SBOM already.
+    known = {r["uuid"]: r for r in await db.fetch("SELECT uuid, bom_at, components, no_purl, EXISTS (SELECT 1 FROM dt_parts x WHERE x.project = uuid) AS listed"
+                                                  " FROM dt_projects WHERE instance = $1", instance)}
+    every = {p["uuid"]: p for p in await pages(dt, "/v1/project", version_of, excludeInactive="false")}
     # A delivered version: a DT project tagged « version-livree », named after the product, its version the delivery's. Its SBOM is
     # the chosen brick versions merged, each brick a component named and versioned as its own DT project.
-    deliveries = [p for p in every.values() if DELIVERY in {t.get("name", "").lower() for t in p.get("tags") or []}]
-    own = {(p["name"].lower(), p.get("version")): p for p in every.values() if DELIVERY not in {t.get("name", "").lower() for t in p.get("tags") or []}}
+    deliveries = [p for p in every.values() if DELIVERY in p["tags"]]
+    own = {(p["name"].lower(), p["version"]): p for p in every.values() if DELIVERY not in p["tags"]}
     # A brick: a component of a delivered version that is also a DT project of its own (same name, same version), whatever its name.
     # Its findings and analyses are read there, once, however many delivered versions hold it.
     # shortcut: every component of every delivered version is listed each hour; the bricks alone (onlyDirect) once DT's dependency graph is relied on.
     members: dict[tuple[str, str], None] = {}
     for d in deliveries:
-        for c in await pages(dt, f"/v1/component/project/{d['uuid']}"):
-            names = [c["name"].lower()] + ([f"{c['group']}/{c['name']}".lower()] if c.get("group") else [])
-            if hit := next((own[(n, c.get("version"))] for n in names if (n, c.get("version")) in own), None):
+        for group, name, version in await pages(dt, f"/v1/component/project/{d['uuid']}", lambda c: (c.get("group"), c["name"].lower(), c.get("version"))):
+            names = [name] + ([f"{group}/{name}".lower()] if group else [])
+            if hit := next((own[(n, version)] for n in names if (n, version) in own), None):
                 members[(d["uuid"], hit["uuid"])] = None
     bricks = {u: every[u] for _, u in members}
     delivered = {d["uuid"] for d in deliveries}
@@ -153,55 +178,69 @@ async def sync_one(db: asyncpg.Pool, dt: httpx.AsyncClient, instance: str) -> di
     latest: dict[int, dict] = {}
     for p in kept.values():
         pid = projects.get(p["name"].lower())
-        if pid and p["uuid"] not in bricks and p.get("active", True) and p.get("lastBomImport") and p["lastBomImport"] > (latest.get(pid) or {}).get("lastBomImport", 0):
+        if pid and p["uuid"] not in bricks and p["active"] and p["lastBomImport"] and p["lastBomImport"] > (latest[pid]["lastBomImport"] if pid in latest else 0):
             latest[pid] = p
     in_links = {projects.get(c["name"].lower()) for c in bricks.values()}
     rows: list[tuple] = []
-    findings: dict[str, list[dict]] = {}
-    for p in kept.values():
-        pid = projects.get(p["name"].lower())
-        bom_at = ms(p.get("lastBomImport"))
-        tags = {t.get("name", "").lower() for t in p.get("tags") or []}
-        components = no_purl = None
-        runs = p["uuid"] in bricks or (pid not in in_links and latest.get(pid) is p)
-        if runs and bom_at:
-            before = known.get(p["uuid"])
-            # Components change only with a new SBOM: counted again only then.
-            if before and before["bom_at"] == bom_at and before["components"] is not None:
-                components, no_purl = before["components"], before["no_purl"]
-            else:
-                parts = await pages(dt, f"/v1/component/project/{p['uuid']}")
-                components, no_purl = len(parts), sum(1 for c in parts if not c.get("purl"))
-            found = [r for f in await pages(dt, f"/v1/finding/project/{p['uuid']}", suppressed="true") if not (r := finding_row(f))["rejected"]]
-            for row in found:
-                if row["state"] not in (None, "NOT_SET") or row["suppressed"]:
-                    await analysis(dt, p["uuid"], row, conf.exception_days)
-            findings[p["uuid"]] = found
-        rows.append((p["uuid"], p["name"], p.get("version"), p.get("active", True), bom_at,
-                     "deploiement-par-tag" in tags, components, no_purl, pid))
-    async with db.acquire() as conn, conn.transaction():
+    # The versions that run, and the components of those whose SBOM changed.
+    running: list[str] = []
+    parts: list[tuple[str, list[int]]] = []
+    findings = 0
+    # The findings wait in a table of this connection, not in memory: a thousand projects of sixty CVEs would not fit the scheduler's.
+    async with db.acquire() as conn:
+        await conn.execute("CREATE TEMP TABLE IF NOT EXISTS dt_found (LIKE dt_findings); TRUNCATE dt_found")
+        for p in kept.values():
+            pid, bom_at = projects.get(p["name"].lower()), ms(p["lastBomImport"])
+            components = no_purl = None
+            if bom_at and (p["uuid"] in bricks or (pid not in in_links and latest.get(pid) is p)):
+                before = known.get(p["uuid"])
+                # Components change only with a new SBOM: read again only then.
+                if before and before["bom_at"] == bom_at and before["listed"]:
+                    components, no_purl = before["components"], before["no_purl"]
+                else:
+                    held = await pages(dt, f"/v1/component/project/{p['uuid']}", lambda c: (part(c), bool(c.get("purl"))))
+                    components, no_purl = len(held), sum(not purl for _, purl in held)
+                    parts.append((p["uuid"], await part_ids(db, [c for c, _ in held])))
+                found = [f for f in await pages(dt, f"/v1/finding/project/{p['uuid']}", finding_row, suppressed="true") if not f["rejected"]]
+                for row in found:
+                    if row["state"] not in (None, "NOT_SET") or row["suppressed"]:
+                        await analysis(dt, p["uuid"], row, conf.exception_days)
+                # A component in two places of one SBOM is one finding.
+                records = list({(f["component"], f["vuln"]): (p["uuid"], *(f.get(c) for c in COLUMNS[1:])) for f in found}.values())
+                await conn.copy_records_to_table("dt_found", records=records, columns=COLUMNS)
+                running.append(p["uuid"])
+                findings += len(found)
+            rows.append((p["uuid"], p["name"], p["version"], p["active"], bom_at, "deploiement-par-tag" in p["tags"], components, no_purl, pid, instance))
+        await store(conn, instance, deliveries, rows, list(members), running, parts)
+    await sources(db, dt, instance)
+    log.info("dt_synced", instance=instance, deliveries=len(deliveries), projects=len(rows), read=len(running), findings=findings)
+    return {"deliveries": len(deliveries), "projects": len(rows), "read": len(running)}
+
+
+COLUMNS = ("project", "component", "vuln", "key", "cve", "severity", "title", "component_name", "component_version", "purl", "vector", "kev", "epss",
+           "state", "suppressed", "response", "justification", "detail", "analysed_at", "expires_on", "attributed_at", "source", "scope", "latest_version", "ghsa")
+
+
+async def store(conn: asyncpg.Connection, instance: str, deliveries: list[dict], rows: list[tuple], members: list[tuple[str, str]],
+                running: list[str], parts: list[tuple[str, list[int]]]) -> None:
+    """What was read of the workspace's DT takes the place of what was known, at once: the screens never see half of it."""
+    async with conn.transaction():
         await conn.execute("DELETE FROM dt_collections WHERE instance = $1", instance)
         await conn.executemany("INSERT INTO dt_collections (uuid, name, version, active, instance) VALUES ($1, $2, $3, $4, $5)",
-                               [(k["uuid"], k["name"], k.get("version"), k.get("active", True), instance) for k in deliveries])
+                               [(k["uuid"], k["name"], k["version"], k["active"], instance) for k in deliveries])
         await conn.execute("DELETE FROM dt_projects WHERE instance = $1 AND NOT (uuid = ANY($2::text[]))", instance, [r[0] for r in rows])
         await conn.executemany(
             "INSERT INTO dt_projects (uuid, name, version, active, bom_at, by_tag, components, no_purl, project_id, instance, synced_at)"
             " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now()) ON CONFLICT (uuid) DO UPDATE SET name = $2, version = $3,"
-            " active = $4, bom_at = $5, by_tag = $6, components = $7, no_purl = $8, project_id = $9, instance = $10, synced_at = now()",
-            [(*r, instance) for r in rows])
+            " active = $4, bom_at = $5, by_tag = $6, components = $7, no_purl = $8, project_id = $9, instance = $10, synced_at = now()", rows)
+        await conn.execute("DELETE FROM dt_parts x USING dt_projects d WHERE d.uuid = x.project AND d.instance = $1 AND NOT (x.project = ANY($2::text[]))", instance, running)
+        await conn.executemany("INSERT INTO dt_parts (project, components) VALUES ($1, $2) ON CONFLICT (project) DO UPDATE SET components = excluded.components", parts)
         # Emptied with dt_collections above (cascade): which delivered versions hold which brick, as read now.
-        await conn.executemany("INSERT INTO dt_members (tree, project) VALUES ($1, $2)", list(members))
+        await conn.executemany("INSERT INTO dt_members (tree, project) VALUES ($1, $2)", members)
         # Findings of the versions no longer read are dropped with the others: only what runs is kept.
         await conn.execute("DELETE FROM dt_findings f USING dt_projects d WHERE d.uuid = f.project AND d.instance = $1", instance)
-        cols = ["project", "component", "vuln", "key", "cve", "severity", "title", "component_name", "component_version", "purl", "vector", "kev", "epss",
-                "state", "suppressed", "response", "justification", "detail", "analysed_at", "expires_on", "attributed_at", "source", "scope", "latest_version", "ghsa"]
-        # A component in two places of one SBOM is one finding.
-        records = list({(u, r["component"], r["vuln"]): tuple([u] + [r.get(c) for c in cols[1:]]) for u, rs in findings.items() for r in rs}.values())
-        await conn.copy_records_to_table("dt_findings", records=records, columns=cols)
-        await rebuild(conn)
-    await sources(db, dt, instance)
-    log.info("dt_synced", instance=instance, deliveries=len(deliveries), projects=len(rows), read=len(findings), findings=sum(map(len, findings.values())))
-    return {"deliveries": len(deliveries), "projects": len(rows), "read": len(findings)}
+        await conn.execute(f"INSERT INTO dt_findings ({', '.join(COLUMNS)}) SELECT {', '.join(COLUMNS)} FROM dt_found; TRUNCATE dt_found")
+        await rebuild(conn, instance)
 
 
 async def sources(db: asyncpg.Pool, dt: httpx.AsyncClient, instance: str) -> None:
@@ -289,11 +328,12 @@ def affected(v: dict) -> list[dict]:
 
 async def advisories(db: asyncpg.Pool, dt: httpx.AsyncClient, instance: str) -> dict[str, int]:
     """The affected ranges of the GitHub advisories the workspace's findings name, from DT's GitHub mirror, else its OSV mirror (which
-    carries the GHSA too): the version that fixes each CVE (quick wins, CVE sheet), without Internet. Kept a week; one that failed is
-    tried again at the next sync."""
+    carries the GHSA too): the version that fixes each CVE (updates, CVE sheet), without Internet. Kept a week, a day while it names no
+    fixed version (the fix may come out tomorrow); one that failed is tried again at the next sync."""
     ids = [r["id"] for r in await db.fetch(
         "SELECT DISTINCT unnest(f.ghsa) AS id FROM dt_findings f JOIN dt_projects b ON b.uuid = f.project WHERE b.instance = $1 EXCEPT"
-        f" SELECT id FROM vuln_osv WHERE error IS NULL AND fetched_at > now() - interval '{RECORDS_KEEP_DAYS} days' ORDER BY 1 LIMIT {RECORDS_PER_RUN}", instance)]
+        f" SELECT id FROM vuln_osv WHERE error IS NULL AND fetched_at > now() - make_interval(days => CASE WHEN affected::text LIKE '%\"fixed\"%'"
+        f" THEN {RECORDS_KEEP_DAYS} ELSE 1 END) ORDER BY 1 LIMIT {RECORDS_PER_RUN}", instance)]
     read = failed = 0
     for i in ids:
         try:

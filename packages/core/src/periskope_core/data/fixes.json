@@ -2,7 +2,8 @@
  "gitlab.version_control": {
   "steps": [
    "Créer le projet dans le bon groupe GitLab.",
-   "Pousser le code et toutes ses branches : git remote add origin <url> puis git push -u origin --all."
+   "Pousser le code et toutes ses branches : git remote add origin <url> puis git push -u origin --all.",
+   "Vérifier : le code s'affiche sur la page du projet GitLab."
   ],
   "docs": [
    {
@@ -14,7 +15,8 @@
  "gitlab.visibility": {
   "steps": [
    "Settings > General > Visibility, project features, permissions.",
-   "Passer « Project visibility » à Internal ou Private, puis Save changes."
+   "Passer « Project visibility » à Internal ou Private, puis Save changes.",
+   "Vérifier : ouvrir l'adresse du projet dans une fenêtre privée ; GitLab demande de se connecter."
   ],
   "docs": [
    {
@@ -26,7 +28,8 @@
  "gitlab.ci_defined": {
   "steps": [
    "Ajouter un fichier .gitlab-ci.yml à la racine du dépôt.",
-   "Partir des composants CI de la plateforme quand ils existent, sinon d'un job minimal qui construit et teste."
+   "Partir des composants CI de la plateforme quand ils existent, sinon d'un job minimal qui construit et teste.",
+   "Vérifier : Build > Pipelines affiche un pipeline vert pour votre branche."
   ],
   "snippet": {
    "file": ".gitlab-ci.yml",
@@ -55,14 +58,15 @@
  },
  "gitlab.renovate": {
   "steps": [
-   "Faire tourner Renovate sur le projet (runner Renovate de la plateforme, ou le projet renovate-runner).",
-   "Ajouter renovate.json à la racine du dépôt.",
-   "Fusionner la MR d'onboarding que Renovate ouvre."
+   "Demander à la plateforme que son runner Renovate couvre ce projet.",
+   "Ajouter renovate.json à la racine du dépôt et merger : Renovate commence à son passage suivant, sans MR d'onboarding.",
+   "osvVulnerabilityAlerts ouvre tout de suite une MR [SECURITY] pour chaque CVE d'une dépendance directe. Réseau fermé : la plateforme pointe OSV_OFFLINE_DATABASE_URL sur un miroir interne.",
+   "Vérifier : l'issue « Dependency Dashboard » apparaît dans le projet après le passage de Renovate."
   ],
   "snippet": {
    "file": "renovate.json",
    "lang": "json",
-   "code": "{\n  \"$schema\": \"https://docs.renovatebot.com/renovate-schema.json\",\n  \"extends\": [\"config:recommended\"]\n}\n"
+   "code": "{\n  \"$schema\": \"https://docs.renovatebot.com/renovate-schema.json\",\n  \"extends\": [\"config:recommended\"],\n  \"osvVulnerabilityAlerts\": true\n}\n"
   },
   "docs": [
    {
@@ -79,7 +83,8 @@
   "steps": [
    "Secure > Vulnerability report, filtrer sur l'identifiant CWE-79.",
    "Corriger chaque XSS (encodage de sortie, pas de HTML brut construit depuis une entrée).",
-   "Si une alerte est fausse, la passer en « Dismissed » avec un motif."
+   "Si une alerte est fausse, la passer en « Dismissed » avec un motif.",
+   "Vérifier : après un nouveau scan de la branche principale, passer en « Resolved » celles que GitLab dit « No longer detected ». Le rapport filtré est vide."
   ],
   "tier": "Ultimate pour le rapport de vulnérabilités",
   "docs": [
@@ -97,7 +102,8 @@
   "steps": [
    "Secure > Vulnerability report, filtrer sur CWE-89 (SQL) et CWE-78 (commande).",
    "Remplacer les requêtes concaténées par des requêtes paramétrées ; ne jamais passer d'entrée à un shell.",
-   "Passer les faux positifs en « Dismissed » avec un motif."
+   "Passer les faux positifs en « Dismissed » avec un motif.",
+   "Vérifier : après un nouveau scan de la branche principale, passer en « Resolved » celles que GitLab dit « No longer detected ». Le rapport filtré est vide."
   ],
   "tier": "Ultimate pour le rapport de vulnérabilités",
   "docs": [
@@ -116,7 +122,10 @@
    "Inclure le template Secret-Detection dans .gitlab-ci.yml (disponible dans toutes les éditions).",
    "Vérifier qu'un stage test existe : le job secret_detection s'y range.",
    "Vérifier que le job s'exécute : un job manuel, ignoré ou dont les règles ne sont jamais remplies ne compte pas.",
-   "Si .gitlab-ci.yml a déjà une clé include:, ajouter seulement la ligne « - template: … » dessous : deux clés include: s'annulent."
+   "Si .gitlab-ci.yml a déjà une clé include:, ajouter seulement la ligne « - template: … » dessous : deux clés include: s'annulent.",
+   "Réseau fermé : la plateforme copie les images d'analyse dans le registre interne et pose SECURE_ANALYZERS_PREFIX sur le groupe ; sans cela, le job ne démarre jamais.",
+   "Lancer une fois un pipeline avec la variable SECRET_DETECTION_HISTORIC_SCAN = true : sans cela, l'historique Git n'est pas fouillé, et un secret effacé du code y reste lisible.",
+   "Vérifier : lire le résultat dans l'artefact gl-secret-detection-report.json du job (onglet Security avec Ultimate). Un secret trouvé se révoque : l'effacer du code ne suffit pas."
   ],
   "snippet": {
    "file": ".gitlab-ci.yml",
@@ -133,14 +142,14 @@
  "gitlab.image_secret_scan": {
   "steps": [
    "Ajouter un job qui scanne l'image construite à la recherche de secrets.",
-   "Placer le job après celui qui pousse l'image, et reprendre ici l'étiquette qu'il lui donne.",
+   "Mettre dans IMAGE l'adresse exacte que pousse votre job de build (Harbor compris) et placer ce job après lui : sans cette image, il échoue à chaque pipeline.",
    "Faire échouer le job si un secret est trouvé (--exit-code 1).",
    "Vérifier que le job s'exécute : un job manuel, ignoré ou dont les règles ne sont jamais remplies ne compte pas."
   ],
   "snippet": {
    "file": ".gitlab-ci.yml",
    "lang": "yaml",
-   "code": "image_secrets:\n  stage: test\n  image:\n    name: aquasec/trivy:0.58.1\n    entrypoint: [\"\"]\n  variables:\n    TRIVY_USERNAME: $CI_REGISTRY_USER\n    TRIVY_PASSWORD: $CI_REGISTRY_PASSWORD\n  script:\n    - trivy image --scanners secret --exit-code 1 \"$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA\"\n"
+   "code": "image_secrets:\n  stage: test\n  image:\n    name: $MIROIR_IMAGES/aquasec/trivy:0.77.0\n    entrypoint: [\"\"]\n  variables:\n    MIROIR_IMAGES: docker.io   # réseau fermé : variable du groupe GitLab, par exemple harbor.interne/mirror\n    IMAGE: $CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA   # l'adresse exacte que pousse votre job de build\n    TRIVY_USERNAME: $CI_REGISTRY_USER\n    TRIVY_PASSWORD: $CI_REGISTRY_PASSWORD\n  script:\n    - trivy image --scanners secret --exit-code 1 \"$IMAGE\"\n"
   },
   "docs": [
    {
@@ -157,12 +166,13 @@
   "steps": [
    "Générer un SBOM CycloneDX dans la CI.",
    "Le publier comme rapport cyclonedx : GitLab l'attache au pipeline.",
-   "Ou envoyer le SBOM de la version à Dependency-Track : une brique en service avec son SBOM suffit."
+   "Puis l'envoyer à Dependency-Track (guide « Dépendances analysées ») : c'est lui qui y trouve les CVE. Publié seulement dans le pipeline, le SBOM n'en montre aucune.",
+   "Vérifier : l'artefact gl-sbom-fs.cdx.json du job sbom liste vos dépendances."
   ],
   "snippet": {
    "file": ".gitlab-ci.yml",
    "lang": "yaml",
-   "code": "sbom:\n  stage: test\n  image:\n    name: aquasec/trivy:0.58.1\n    entrypoint: [\"\"]\n  script:\n    - trivy fs --format cyclonedx --output gl-sbom-fs.cdx.json .\n  artifacts:\n    reports:\n      cyclonedx: gl-sbom-fs.cdx.json\n"
+   "code": "sbom:\n  stage: test\n  image:\n    name: $MIROIR_IMAGES/aquasec/trivy:0.77.0\n    entrypoint: [\"\"]\n  variables:\n    MIROIR_IMAGES: docker.io   # réseau fermé : variable du groupe GitLab, par exemple harbor.interne/mirror\n  script:\n    - trivy fs --format cyclonedx --output gl-sbom-fs.cdx.json .\n  artifacts:\n    paths: [gl-sbom-fs.cdx.json]\n    reports:\n      cyclonedx: gl-sbom-fs.cdx.json\n"
   },
   "docs": [
    {
@@ -178,8 +188,9 @@
  "gitlab.masked_secrets": {
   "steps": [
    "Settings > CI/CD > Variables.",
-   "Pour chaque variable qui porte un secret : Edit, cocher « Masked » (ou « Masked and hidden »), Save.",
-   "Une valeur qui ne peut pas être masquée (trop courte, caractères refusés) doit être régénérée."
+   "Pour chaque variable qui porte un secret : Edit, choisir « Masked », Save. « Masked and hidden » n'existe qu'à la création : pour cacher une variable, la supprimer puis la recréer.",
+   "Une valeur qui ne peut pas être masquée (trop courte, caractères refusés) doit être régénérée.",
+   "Vérifier : un job qui affiche la variable montre [MASKED]."
   ],
   "docs": [
    {
@@ -191,12 +202,14 @@
  "gitlab.automerge": {
   "steps": [
    "Autoriser Renovate à merger seul les mises à jour mineures et correctives.",
-   "Garder « Pipelines must succeed » actif : rien ne se merge sans CI verte."
+   "Garder « Pipelines must succeed » actif : rien ne se merge sans CI verte.",
+   "Si une approbation est exigée, Renovate attend qu'une personne approuve : l'automerge ne la contourne pas.",
+   "Vérifier : la description de la MR Renovate porte « Automerge: Enabled »."
   ],
   "snippet": {
    "file": "renovate.json",
    "lang": "json",
-   "code": "{\n  \"extends\": [\"config:recommended\"],\n  \"packageRules\": [\n    {\n      \"matchUpdateTypes\": [\"minor\", \"patch\"],\n      \"automerge\": true,\n      \"platformAutomerge\": true\n    }\n  ]\n}\n"
+   "code": "{\n  \"extends\": [\"config:recommended\"],\n  \"osvVulnerabilityAlerts\": true,\n  \"packageRules\": [\n    {\n      \"matchUpdateTypes\": [\"minor\", \"patch\"],\n      \"automerge\": true,\n      \"platformAutomerge\": true\n    }\n  ]\n}\n"
   },
   "docs": [
    {
@@ -209,12 +222,13 @@
   "steps": [
    "Build > Pipeline schedules > New schedule.",
    "Choisir « Every day », la branche par défaut, puis Create pipeline schedule.",
-   "Laisser les jobs coûteux (images de base, scans) tourner sur ce pipeline."
+   "Reconstruire l'image chaque nuit avec --pull, la pousser puis la déployer : c'est ainsi que les correctifs du système arrivent en production.",
+   "Vérifier : l'étiquette nightly porte la date du jour dans Deploy > Container registry."
   ],
   "snippet": {
    "file": ".gitlab-ci.yml",
    "lang": "yaml",
-   "code": "nightly_images:\n  image: docker:28\n  services: [\"docker:28-dind\"]   # demande un runner qui accepte Docker-in-Docker\n  rules:\n    - if: $CI_PIPELINE_SOURCE == \"schedule\"\n  script:\n    - docker build --pull -t \"$CI_REGISTRY_IMAGE:nightly\" .\n"
+   "code": "nightly_images:\n  image: docker:28\n  services: [\"docker:28-dind\"]   # demande un runner qui accepte Docker-in-Docker\n  rules:\n    - if: $CI_PIPELINE_SOURCE == \"schedule\"\n  script:\n    - echo \"$CI_REGISTRY_PASSWORD\" | docker login \"$CI_REGISTRY\" -u \"$CI_REGISTRY_USER\" --password-stdin\n    - docker build --pull --no-cache -t \"$CI_REGISTRY_IMAGE:nightly\" .\n    - docker push \"$CI_REGISTRY_IMAGE:nightly\"\n"
   },
   "docs": [
    {
@@ -226,7 +240,8 @@
  "gitlab.protection_requirement": {
   "steps": [
    "Settings > General : ajouter un topic de criticité au projet (par exemple criticite-haute).",
-   "Ou, en édition Premium/Ultimate, rattacher un framework de conformité au projet."
+   "Ou, en édition Premium/Ultimate, rattacher un framework de conformité au projet.",
+   "Vérifier : le topic ou le framework s'affiche sous le nom du projet."
   ],
   "docs": [
    {
@@ -238,7 +253,8 @@
  "gitlab.approvals_required": {
   "steps": [
    "Settings > Merge requests > Merge request approvals : ajouter une règle avec au moins 1 approbation.",
-   "Cocher « Prevent approval by merge request creator »."
+   "Cocher « Prevent approval by merge request creator ».",
+   "Vérifier : une nouvelle MR réclame une approbation, et son auteur ne peut pas la donner."
   ],
   "tier": "Premium",
   "docs": [
@@ -254,8 +270,9 @@
  },
  "gitlab.protected_branch_no_push": {
   "steps": [
-   "Settings > Repository > Protected branches.",
-   "Protéger la branche par défaut : « Allowed to merge » Maintainers, « Allowed to push and merge » No one."
+   "Settings > Repository > Branch rules (« Protected branches » dans les anciennes versions).",
+   "Protéger la branche par défaut : « Allowed to merge » Maintainers, « Allowed to push and merge » No one.",
+   "Vérifier : un git push direct sur la branche est refusé."
   ],
   "docs": [
    {
@@ -267,7 +284,8 @@
  "gitlab.account_inventory": {
   "steps": [
    "Settings > Access tokens : revoir chaque jeton du projet.",
-   "Révoquer ceux qui ne servent plus ; recréer les autres avec un nom qui dit leur usage et une date d'expiration."
+   "Révoquer ceux qui ne servent plus ; recréer les autres avec un nom qui dit leur usage et une date d'expiration.",
+   "Vérifier : dans la liste des jetons actifs, chacun a un nom parlant et une date dans « Expires »."
   ],
   "docs": [
    {
@@ -280,7 +298,8 @@
   "steps": [
    "Manage > Members : trier par rôle.",
    "Redescendre en Developer les comptes Maintainer ou Owner qui n'administrent pas le projet.",
-   "Donner une date d'expiration aux accès temporaires."
+   "Donner une date d'expiration aux accès temporaires.",
+   "Vérifier : trier de nouveau par rôle ; il reste trois comptes Maintainer ou Owner au plus, ou un membre sur cinq dans une grande équipe."
   ],
   "docs": [
    {
@@ -294,12 +313,14 @@
    "Couvrir au moins deux couches : code (SAST), dépendances, conteneurs ou application (DAST).",
    "Le plus simple : SAST et scan de conteneurs, disponibles dans toutes les éditions.",
    "Un SBOM dans Dependency-Track compte pour la couche dépendances.",
-   "Si .gitlab-ci.yml a déjà une clé include:, ajouter seulement la ligne « - template: … » dessous : deux clés include: s'annulent."
+   "Si .gitlab-ci.yml a déjà une clé include:, ajouter seulement la ligne « - template: … » dessous : deux clés include: s'annulent.",
+   "Réseau fermé : la plateforme copie les images d'analyse dans le registre interne et pose SECURE_ANALYZERS_PREFIX sur le groupe ; sans cela, le job ne démarre jamais. Pour le scan de conteneurs, la variable est CS_ANALYZER_IMAGE.",
+   "Vérifier : le pipeline a produit gl-sast-report.json et gl-container-scanning-report.json."
   ],
   "snippet": {
    "file": ".gitlab-ci.yml",
    "lang": "yaml",
-   "code": "include:\n  - template: Jobs/SAST.gitlab-ci.yml\n  - template: Jobs/Container-Scanning.gitlab-ci.yml\n"
+   "code": "include:\n  - template: Jobs/SAST.gitlab-ci.yml\n  - template: Jobs/Container-Scanning.gitlab-ci.yml\n\ncontainer_scanning:\n  variables:\n    CS_IMAGE: $CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA   # l'adresse exacte que pousse votre job de build\n"
   },
   "docs": [
    {
@@ -320,7 +341,8 @@
   "steps": [
    "Revoir les MR Renovate ouvertes chaque semaine et merger celles qui passent.",
    "Activer l'automerge des mises à jour mineures pour que le délai baisse sans effort.",
-   "Grouper les mises à jour d'un même écosystème pour réduire le nombre de MR."
+   "Grouper les mises à jour d'un même écosystème pour réduire le nombre de MR.",
+   "Vérifier : dans les merge requests fusionnées de Renovate, la plupart l'ont été en moins de 14 jours."
   ],
   "docs": [
    {
@@ -336,7 +358,8 @@
  "gitlab.tests_run": {
   "steps": [
    "Faire produire un rapport JUnit par le job de tests.",
-   "Le publier en rapport junit, avec when: always pour garder les échecs."
+   "Le publier en rapport junit, avec when: always pour garder les échecs.",
+   "Vérifier : l'onglet « Tests » du pipeline liste vos tests."
   ],
   "snippet": {
    "file": ".gitlab-ci.yml",
@@ -353,12 +376,13 @@
  "gitlab.integration_suite": {
   "steps": [
    "Ajouter un job d'intégration qui démarre les dépendances (services) et teste de bout en bout.",
-   "Publier son rapport JUnit avec une suite nommée « integration »."
+   "Publier son rapport JUnit avec une suite nommée « integration ».",
+   "Vérifier : l'onglet Tests du pipeline montre le job integration et ses tests."
   ],
   "snippet": {
    "file": ".gitlab-ci.yml",
    "lang": "yaml",
-   "code": "integration:\n  services:\n    - postgres:16\n  script:\n    - pytest tests/integration --junitxml=integration.xml -o junit_suite_name=integration\n  artifacts:\n    when: always\n    reports:\n      junit: integration.xml\n"
+   "code": "integration:\n  services:\n    - postgres:16\n  variables:\n    POSTGRES_PASSWORD: test\n  script:\n    - pytest tests/integration --junitxml=integration.xml -o junit_suite_name=integration\n  artifacts:\n    when: always\n    reports:\n      junit: integration.xml\n"
   },
   "docs": [
    {
@@ -372,7 +396,9 @@
    "Inclure l'analyse IaC (KICS), qui couvre aussi les Dockerfile.",
    "Ou ajouter un job hadolint sur chaque Dockerfile.",
    "Vérifier que le job s'exécute : un job manuel, ignoré ou dont les règles ne sont jamais remplies ne compte pas.",
-   "Si .gitlab-ci.yml a déjà une clé include:, ajouter seulement la ligne « - template: … » dessous : deux clés include: s'annulent."
+   "Si .gitlab-ci.yml a déjà une clé include:, ajouter seulement la ligne « - template: … » dessous : deux clés include: s'annulent.",
+   "Réseau fermé : la plateforme copie les images d'analyse dans le registre interne et pose SECURE_ANALYZERS_PREFIX sur le groupe ; sans cela, le job ne démarre jamais.",
+   "Vérifier : le job kics-iac-sast est dans le pipeline ; résultats dans l'artefact gl-sast-report.json (onglet Security avec Ultimate)."
   ],
   "snippet": {
    "file": ".gitlab-ci.yml",
@@ -393,7 +419,8 @@
  "gitlab.secure_headers": {
   "steps": [
    "Lancer le DAST contre un environnement de revue ou de recette.",
-   "Ajouter les en-têtes manquants côté serveur : Content-Security-Policy, Strict-Transport-Security, X-Content-Type-Options, Referrer-Policy."
+   "Ajouter les en-têtes manquants côté serveur : Content-Security-Policy, Strict-Transport-Security, X-Content-Type-Options, Referrer-Policy.",
+   "Vérifier : curl -sI https://<votre application> affiche les quatre en-têtes."
   ],
   "tier": "Ultimate pour le DAST",
   "docs": [
@@ -409,8 +436,9 @@
  },
  "gitlab.no_force_push": {
   "steps": [
-   "Settings > Repository > Protected branches.",
-   "Sur la branche par défaut, désactiver « Allowed to force push »."
+   "Settings > Repository > Branch rules (« Protected branches » dans les anciennes versions).",
+   "Sur la branche par défaut, désactiver « Allowed to force push ».",
+   "Vérifier : la règle de la branche affiche « Allowed to force push » désactivé."
   ],
   "docs": [
    {
@@ -422,7 +450,8 @@
  "gitlab.secret_push_protection": {
   "steps": [
    "Secure > Security configuration.",
-   "Activer « Secret push protection » : un push contenant un secret connu est refusé."
+   "Activer « Secret push protection » : un push contenant un secret connu est refusé.",
+   "Vérifier : Secure > Security configuration affiche « Secret push protection » activée."
   ],
   "tier": "Ultimate",
   "docs": [
@@ -435,7 +464,8 @@
  "gitlab.reset_approvals_on_push": {
   "steps": [
    "Settings > Merge requests > Merge request approvals.",
-   "Cocher « Remove all approvals when commits are added to the source branch »."
+   "Cocher « Remove all approvals when commits are added to the source branch ».",
+   "Vérifier : sur une merge request déjà approuvée, un nouveau commit retire l'approbation."
   ],
   "tier": "Premium",
   "docs": [
@@ -448,7 +478,8 @@
  "gitlab.pipeline_must_succeed": {
   "steps": [
    "Settings > Merge requests > Merge checks.",
-   "Cocher « Pipelines must succeed », puis Save changes."
+   "Cocher « Pipelines must succeed », puis Save changes.",
+   "Vérifier que chaque merge request lance un pipeline : sans pipeline du tout, GitLab bloque aussi le merge."
   ],
   "docs": [
    {
@@ -460,7 +491,8 @@
  "gitlab.approved_mrs": {
   "steps": [
    "Désigner au moins un relecteur sur chaque MR.",
-   "Rendre la règle obligatoire (approbation requise, auteur exclu) pour que ce ne soit plus une habitude mais un contrôle."
+   "Rendre la règle obligatoire (approbation requise, auteur exclu) pour que ce ne soit plus une habitude mais un contrôle.",
+   "Vérifier : sur les dernières merge requests fusionnées, une autre personne que l'auteur a approuvé."
   ],
   "docs": [
    {
@@ -474,7 +506,9 @@
    "Inclure le template SAST (disponible dans toutes les éditions).",
    "Les analyseurs sont choisis selon les langages du dépôt.",
    "Vérifier que le job s'exécute : un job manuel, ignoré ou dont les règles ne sont jamais remplies ne compte pas.",
-   "Si .gitlab-ci.yml a déjà une clé include:, ajouter seulement la ligne « - template: … » dessous : deux clés include: s'annulent."
+   "Si .gitlab-ci.yml a déjà une clé include:, ajouter seulement la ligne « - template: … » dessous : deux clés include: s'annulent.",
+   "Réseau fermé : la plateforme copie les images d'analyse dans le registre interne et pose SECURE_ANALYZERS_PREFIX sur le groupe ; sans cela, le job ne démarre jamais.",
+   "Vérifier : le pipeline contient un job en « -sast » ; ses résultats sont dans l'artefact gl-sast-report.json (onglet Security avec Ultimate)."
   ],
   "snippet": {
    "file": ".gitlab-ci.yml",
@@ -513,7 +547,8 @@
  "repo.patch_policy": {
   "steps": [
    "Ajouter SECURITY.md à la racine du dépôt.",
-   "Y écrire comment signaler une faille et les délais de correction par sévérité."
+   "Y écrire comment signaler une faille et les délais de correction par sévérité.",
+   "Vérifier : chaque sévérité a son délai en jours dans SECURITY.md."
   ],
   "snippet": {
    "file": "SECURITY.md",
@@ -530,7 +565,8 @@
  "repo.lockfiles": {
   "steps": [
    "Générer le fichier de verrouillage du gestionnaire (package-lock.json, poetry.lock, uv.lock, go.sum…).",
-   "Le committer et installer en CI à partir de lui (npm ci, uv sync --locked…)."
+   "Le committer et installer en CI à partir de lui (npm ci, uv sync --locked…).",
+   "Vérifier : npm ci (ou uv sync --locked) réussit dans la CI ; il échoue si le lock n'est plus à jour."
   ],
   "docs": [
    {
@@ -546,7 +582,9 @@
  "repo.pinning_images": {
   "steps": [
    "Remplacer chaque FROM en :latest (ou sans tag) par un tag de version, idéalement avec son digest.",
-   "Laisser Renovate tenir les tags et digests à jour."
+   "Laisser Renovate tenir les tags et digests à jour.",
+   "Lire le digest à écrire après sha256: avec docker buildx imagetools inspect python:3.12-slim, ligne « Digest ».",
+   "Vérifier : git grep -n '^FROM' ne montre plus ni « latest » ni image sans version."
   ],
   "snippet": {
    "file": "Dockerfile",
@@ -563,8 +601,11 @@
  "repo.security_champion": {
   "steps": [
    "Ajouter un fichier CODEOWNERS (racine, .gitlab/ ou docs/).",
-   "Déclarer une section [Security] avec le référent sur les fichiers sensibles."
+   "Déclarer une section [Security] avec le référent sur les fichiers sensibles.",
+   "Activer « Required approval from code owners » sur la branche protégée : sans cela, CODEOWNERS n'oblige personne à relire.",
+   "Vérifier : une merge request qui touche un fichier sensible affiche le référent parmi les approbations attendues."
   ],
+  "tier": "Premium pour l'approbation des Code Owners",
   "snippet": {
    "file": ".gitlab/CODEOWNERS",
    "lang": "text",
@@ -580,7 +621,8 @@
  "repo.security_unit_tests": {
   "steps": [
    "Écrire des tests unitaires sur l'authentification, les droits et la validation des entrées.",
-   "Nommer les fichiers pour qu'on les retrouve (test_auth, test_permissions…)."
+   "Nommer les fichiers pour qu'on les retrouve (test_auth, test_permissions…).",
+   "Vérifier : retirer un contrôle d'accès sur votre poste ; un test doit échouer."
   ],
   "docs": [
    {
@@ -604,7 +646,8 @@
  "repo.precommit_security": {
   "steps": [
    "Ajouter gitleaks à .pre-commit-config.yaml.",
-   "Chaque développeur l'installe une fois : pre-commit install."
+   "Chaque développeur l'installe une fois : pre-commit install.",
+   "Vérifier : pre-commit run gitleaks --all-files se termine sans erreur."
   ],
   "snippet": {
    "file": ".pre-commit-config.yaml",
@@ -625,7 +668,8 @@
  "repo.gitignore": {
   "steps": [
    "Ajouter un .gitignore à la racine, partant du modèle du langage.",
-   "Y mettre au moins les fichiers .env, les clés et les dossiers de build."
+   "Y mettre au moins les fichiers .env, les clés et les dossiers de build.",
+   "Vérifier : git ls-files '*.env' ne renvoie rien. Un fichier déjà suivi le reste : git rm --cached <fichier> le retire."
   ],
   "docs": [
    {
@@ -636,7 +680,8 @@
  },
  "repo.precommit_lint": {
   "steps": [
-   "Ajouter un .pre-commit-config.yaml avec le linter du langage, ou au minimum un .editorconfig."
+   "Ajouter un .pre-commit-config.yaml avec le linter du langage, ou au minimum un .editorconfig.",
+   "Vérifier : avec pre-commit, pre-commit run --all-files se termine sans erreur."
   ],
   "snippet": {
    "file": ".pre-commit-config.yaml",
@@ -657,7 +702,8 @@
  "sonar.false_positive": {
   "steps": [
    "Dans SonarQube, ouvrir Issues et Security Hotspots du projet.",
-   "Marquer les faux positifs (« False positive ») avec un commentaire, et revoir chaque hotspot."
+   "Marquer les faux positifs (« False positive ») avec un commentaire, et revoir chaque hotspot.",
+   "Vérifier : dans Issues, le filtre « Open » ne garde que ce qui reste à corriger."
   ],
   "docs": [
    {
@@ -669,19 +715,21 @@
  "sonar.security_gate": {
   "steps": [
    "Quality Gates : partir de la gate de la plateforme ou en copier une.",
-   "Ajouter une condition sur Security Rating ou sur « Security Hotspots Reviewed » à 100 %, puis l'associer au projet."
+   "Ajouter une condition sur Security Rating ou sur « Security Hotspots Reviewed » à 100 %, puis l'associer au projet.",
+   "Vérifier : Project Settings > Quality Gate nomme cette gate, et elle contient la condition."
   ],
   "docs": [
    {
     "title": "SonarQube : quality gates",
-    "url": "https://docs.sonarsource.com/sonarqube-server/latest/instance-administration/analysis-functions/quality-gates/"
+    "url": "https://docs.sonarsource.com/sonarqube-server/quality-standards-administration/managing-quality-gates/introduction"
    }
   ]
  },
  "sonar.hotspots_reviewed": {
   "steps": [
-   "Security Hotspots : passer chaque hotspot en Safe, Fixed ou Acknowledged.",
-   "Viser au moins 80 % revus ; 100 % sur le nouveau code."
+   "Dans SonarQube, ouvrir le projet, puis Security Hotspots : la liste « To review » montre les endroits du code à relire.",
+   "Pour chacun, choisir Safe (sans risque ici), Fixed (corrigé) ou Acknowledged (vrai risque, accepté pour l'instant).",
+   "Vérifier : « Security Hotspots Reviewed » atteint 80 %, et 100 % sur le nouveau code."
   ],
   "docs": [
    {
@@ -693,41 +741,46 @@
  "sonar.metrics": {
   "steps": [
    "Créer le projet dans SonarQube et récupérer sa clé.",
-   "Ajouter le job d'analyse à la CI (voir « Analyse SonarQube récente »)."
+   "Ajouter le job d'analyse à la CI (voir « Analyse SonarQube récente »).",
+   "Vérifier : la page du projet dans SonarQube affiche une note de sécurité et la date de l'analyse."
   ],
   "docs": [
    {
     "title": "SonarQube et GitLab CI",
-    "url": "https://docs.sonarsource.com/sonarqube-server/latest/devops-platform-integration/gitlab-integration/adding-analysis-to-gitlab-ci-cd/"
+    "url": "https://docs.sonarsource.com/sonarqube-server/analyzing-source-code/ci-integration/gitlab-ci-cd"
    }
   ]
  },
  "sonar.recent_analysis": {
   "steps": [
    "Ajouter un job sonar-scanner sur la branche par défaut.",
-   "Déclarer SONAR_HOST_URL et SONAR_TOKEN (masquée) dans les variables CI/CD."
+   "Déclarer SONAR_HOST_URL et SONAR_TOKEN (masquée) dans les variables CI/CD.",
+   "La clé doit être le chemin GitLab avec _ à la place de / (groupe_sous-groupe_projet) : avec une autre clé, Periskope dit « absent de SonarQube ».",
+   "Vérifier : dans SonarQube, la dernière analyse du projet est du jour."
   ],
   "snippet": {
    "file": ".gitlab-ci.yml",
    "lang": "yaml",
-   "code": "sonarqube:\n  image:\n    name: sonarsource/sonar-scanner-cli:11\n    entrypoint: [\"\"]\n  rules:\n    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH\n  script:\n    - sonar-scanner -Dsonar.projectKey=$CI_PROJECT_PATH_SLUG\n"
+   "code": "sonarqube:\n  image:\n    name: sonarsource/sonar-scanner-cli:11\n    entrypoint: [\"\"]\n  variables:\n    GIT_DEPTH: \"0\"\n  rules:\n    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH\n  script:\n    - sonar-scanner -Dsonar.projectKey=\"$(echo \"$CI_PROJECT_PATH\" | tr / _)\"\n"
   },
   "docs": [
    {
     "title": "SonarQube et GitLab CI",
-    "url": "https://docs.sonarsource.com/sonarqube-server/latest/devops-platform-integration/gitlab-integration/adding-analysis-to-gitlab-ci-cd/"
+    "url": "https://docs.sonarsource.com/sonarqube-server/analyzing-source-code/ci-integration/gitlab-ci-cd"
    }
   ]
  },
  "sonar.all_components": {
   "steps": [
    "Vérifier sonar.sources : il doit couvrir tout le code, pas un seul dossier.",
-   "Ne garder dans sonar.exclusions que le code généré et les dépendances embarquées."
+   "Ne garder dans sonar.exclusions que le code généré et les dépendances embarquées.",
+   "Garder les tests hors de sonar.sources : un fichier dans les deux périmètres arrête l'analyse (« can't be indexed twice »).",
+   "Vérifier : le job réussit, et Measures > Size compte les lignes de tous vos dossiers."
   ],
   "snippet": {
    "file": "sonar-project.properties",
    "lang": "properties",
-   "code": "sonar.sources=.\nsonar.exclusions=**/node_modules/**,**/dist/**,**/*.generated.*\nsonar.tests=tests\n"
+   "code": "sonar.sources=.\nsonar.exclusions=tests/**,**/node_modules/**,**/dist/**,**/*.generated.*\nsonar.tests=tests\n"
   },
   "docs": [
    {
@@ -739,7 +792,8 @@
  "sonar.duplication": {
   "steps": [
    "Ouvrir Measures > Duplications et trier les fichiers par lignes dupliquées.",
-   "Factoriser les blocs les plus gros en fonctions ou modules partagés."
+   "Factoriser les blocs les plus gros en fonctions ou modules partagés.",
+   "Vérifier : « Duplications » est sous 5 % après l'analyse suivante."
   ],
   "docs": [
    {
@@ -750,9 +804,16 @@
  },
  "dt.sca": {
   "steps": [
-   "Envoyer le SBOM de chaque version à Dependency-Track : il analyse ses composants en continu.",
-   "À défaut, activer Dependency Scanning dans la CI (GitLab Ultimate)."
+   "Dans GitLab, déclarer les variables DT_URL et DT_API_KEY (masquée, droits BOM_UPLOAD et PROJECT_CREATION_UPLOAD), de préférence sur le groupe.",
+   "Ajouter les deux jobs ci-dessous : à chaque tag, le SBOM part dans Dependency-Track. Le nom doit être le chemin GitLab complet, sinon Periskope ne relie pas le projet.",
+   "Vérifier : le projet apparaît dans Dependency-Track avec ses composants, puis ici dans l'onglet Vulnérabilités sous une heure.",
+   "À défaut, inclure le gabarit Jobs/Dependency-Scanning.v2.gitlab-ci.yml (GitLab Ultimate)."
   ],
+  "snippet": {
+   "file": ".gitlab-ci.yml",
+   "lang": "yaml",
+   "code": "sbom:\n  stage: test\n  image:\n    name: $MIROIR_IMAGES/aquasec/trivy:0.77.0\n    entrypoint: [\"\"]\n  variables:\n    MIROIR_IMAGES: docker.io   # réseau fermé : variable du groupe GitLab, par exemple harbor.interne/mirror\n  script:\n    - trivy fs --format cyclonedx --output gl-sbom-fs.cdx.json .\n  artifacts:\n    paths: [gl-sbom-fs.cdx.json]\n    reports:\n      cyclonedx: gl-sbom-fs.cdx.json\n\nsbom_dependency_track:\n  stage: .post\n  image: $MIROIR_IMAGES/curlimages/curl:8.24.0\n  variables:\n    MIROIR_IMAGES: docker.io\n  needs: [sbom]\n  rules:\n    - if: $CI_COMMIT_TAG\n  script:\n    - >-\n      curl --fail-with-body -X POST \"$DT_URL/api/v1/bom\" -H \"X-Api-Key: $DT_API_KEY\"\n      -F autoCreate=true -F \"projectName=$CI_PROJECT_PATH\" -F \"projectVersion=$CI_COMMIT_TAG\" -F bom=@gl-sbom-fs.cdx.json\n"
+  },
   "docs": [
    {
     "title": "Dependency-Track : envoyer un SBOM depuis la CI",
@@ -768,7 +829,8 @@
   "steps": [
    "Faire déclarer le projet par le job GitOps dans l'arbre « prod » de Dependency-Track, ou dans l'arbre de la version livrée.",
    "La brique porte le chemin GitLab du projet : c'est ainsi que Periskope la relie.",
-   "Si le projet ne va pas en production, poser le topic GitLab test ou dev : la preuve ne s'applique plus."
+   "Si le projet ne va pas en production, poser le topic GitLab test ou dev : la preuve ne s'applique plus.",
+   "Vérifier : dans Dependency-Track, la version livrée liste le projet parmi ses composants."
   ],
   "docs": [
    {
@@ -780,7 +842,8 @@
  "dt.prod_artifact": {
   "steps": [
    "Renseigner la version de chaque brique à l'envoi de son SBOM (projectVersion).",
-   "Une brique sans version ne dit pas ce qui tourne en production."
+   "Une brique sans version ne dit pas ce qui tourne en production.",
+   "Vérifier : dans Dependency-Track, chaque brique de la version livrée a un numéro de version."
   ],
   "docs": [
    {
@@ -791,8 +854,9 @@
  },
  "dt.prod_dependencies": {
   "steps": [
-   "Générer le SBOM CycloneDX de chaque version dans la CI.",
-   "L'envoyer à Dependency-Track pour la brique en production : sans SBOM, ses dépendances sont inconnues."
+   "Générer le SBOM CycloneDX de chaque version dans la CI (jobs prêts à copier dans le guide « Dépendances analysées »).",
+   "L'envoyer à Dependency-Track pour la brique en production : sans SBOM, ses dépendances sont inconnues.",
+   "Vérifier : dans l'onglet Vulnérabilités, la colonne SBOM de la version en service dit « oui »."
   ],
   "docs": [
    {
@@ -805,7 +869,8 @@
   "steps": [
    "Déployer d'abord la version en test ou en dev, puis la même version en production.",
    "Référencer l'image par son digest (image@sha256:…) et non par un tag : un tag peut désigner une autre image.",
-   "Periskope compare les versions déclarées dans Dependency-Track, pas les digests : la pratique reste à confirmer."
+   "Periskope compare les versions déclarées dans Dependency-Track, pas les digests : la pratique reste à confirmer.",
+   "Vérifier : dans Dependency-Track, la version en production figure aussi dans une version livrée de test ou de dev."
   ],
   "docs": [
    {
@@ -816,8 +881,12 @@
  },
  "ledger.sla": {
   "steps": [
-   "Ouvrir l'onglet Vulnérabilités du projet : les vulnérabilités hors délai y sont marquées.",
-   "Les corriger, ou les traiter dans Dependency-Track ou GitLab : non concernée, faux positif, ou exception datée."
+   "Ouvrir l'onglet Vulnérabilités du projet : il donne la version qui corrige.",
+   "Dépendance directe : monter sa version et régénérer le lock (npm install paquet@version, uv lock --upgrade-package paquet, version dans le pom.xml).",
+   "Dépendance transitive : monter celle qui l'apporte, ou imposer la version (overrides dans package.json, dependencyManagement dans le pom.xml). Image de base : changer le FROM et reconstruire.",
+   "Ouvrir la merge request, la merger, livrer la version et envoyer son SBOM : la CVE se ferme quand aucune version en service ne la contient plus.",
+   "CVE sans effet chez vous : l'écrire dans le fichier VEX du dépôt (justification, ou exception avec échéance), jamais à la main dans Dependency-Track.",
+   "Vérifier : l'onglet Vulnérabilités du projet n'affiche plus d'échéance dépassée."
   ],
   "docs": [
    {
@@ -833,7 +902,8 @@
  "ledger.fix_rate": {
   "steps": [
    "Faire mesurer les vulnérabilités du projet : SBOM dans Dependency-Track, ou rapports de sécurité GitLab.",
-   "Periskope calcule alors le taux de correction sur 90 jours ; il le mesure sans le juger, les délais relèvent de « Aucune vulnérabilité ouverte hors délai »."
+   "Rien d'autre à régler : le taux monte quand vos CVE se corrigent.",
+   "Vérifier : à l'analyse suivante, la preuve affiche un taux sur 90 jours."
   ],
   "docs": [
    {
@@ -848,9 +918,15 @@
  },
  "gitlab.ephemeral_build": {
   "steps": [
-   "Faire porter aux jobs de construction le tag d'un runner à exécuteur Kubernetes (un pod créé pour le job, détruit après).",
-   "Retirer les runners shell ou docker persistants partagés des projets livrés."
+   "Trouver le tag du runner Kubernetes : Settings > CI/CD > Runners, ou demandez-le à l'équipe plateforme. Ce runner crée un pod neuf pour chaque job et le détruit après.",
+   "Dans .gitlab-ci.yml, donner ce tag aux jobs de construction, ou à tous comme ci-dessous. Un job qui a déjà ses propres tags les garde.",
+   "Vérifier : le journal du job affiche « Using Kubernetes executor »."
   ],
+  "snippet": {
+   "file": ".gitlab-ci.yml",
+   "lang": "yaml",
+   "code": "default:\n  tags: [kubernetes]   # le tag de votre runner Kubernetes\n"
+  },
   "docs": [
    {
     "title": "GitLab Runner : exécuteur Kubernetes",
@@ -860,9 +936,15 @@
  },
  "gitlab.ephemeral_test": {
   "steps": [
-   "Faire porter aux jobs de test le tag d'un runner à exécuteur Kubernetes (un pod neuf par job).",
-   "Garder les tests hors des runners shell ou docker persistants partagés."
+   "Trouver le tag du runner Kubernetes : Settings > CI/CD > Runners, ou demandez-le à l'équipe plateforme. Ce runner crée un pod neuf pour chaque job et le détruit après.",
+   "Dans .gitlab-ci.yml, donner ce tag aux jobs de test, ou à tous comme ci-dessous. Un job qui a déjà ses propres tags les garde.",
+   "Vérifier : le journal du job affiche « Using Kubernetes executor »."
   ],
+  "snippet": {
+   "file": ".gitlab-ci.yml",
+   "lang": "yaml",
+   "code": "default:\n  tags: [kubernetes]   # le tag de votre runner Kubernetes\n"
+  },
   "docs": [
    {
     "title": "GitLab Runner : exécuteur Kubernetes",
@@ -874,7 +956,8 @@
   "steps": [
    "Créer dans le groupe GitLab un projet « securite » (droits restreints, branche protégée).",
    "Y publier organisation.yaml : responsable (nom, fonction), perimetre, roles (fonction, nom, périmètre), approuve_par (nom, fonction), date d'approbation, reference du dossier approuvé.",
-   "Le renouveler à chaque changement et au moins une fois par an : Periskope le relève comme indice, le dossier approuvé fait foi."
+   "Le renouveler à chaque changement et au moins une fois par an : Periskope le relève comme indice, le dossier approuvé fait foi.",
+   "Vérifier : à l'analyse suivante, Periskope affiche la date d'approbation du fichier."
   ],
   "snippet": {
    "file": "organisation.yaml",
@@ -890,10 +973,12 @@
  },
  "gitlab.signed_commits": {
   "steps": [
+   "D'abord, demander à l'administrateur de donner une clé de signature à Gitaly : par défaut, GitLab ne signe ni ses merges ni les commits de l'éditeur web, et un seul commit non signé fait échouer cette preuve.",
    "Chaque développeur enregistre une clé GPG, SSH ou X.509 dans GitLab et signe ses commits (git config commit.gpgsign true).",
-   "Activer la règle de push « Reject unsigned commits » sur le projet ou le groupe.",
-   "Les commits faits dans l'interface web sont signés par GitLab (statut verified_system)."
+   "Activer la règle de push « Reject unsigned commits » sur le projet ou le groupe. Donner avant une clé à Renovate (gitPrivateKey) : sinon ses push sont refusés.",
+   "Vérifier : vos nouveaux commits portent le badge « Verified » dans GitLab."
   ],
+  "tier": "Premium pour la règle « Reject unsigned commits »",
   "docs": [
    {
     "title": "Signer les commits",
@@ -902,13 +987,18 @@
    {
     "title": "Règles de push",
     "url": "https://docs.gitlab.com/user/project/repository/push_rules/"
+   },
+   {
+    "title": "Gitaly : signer les commits de l'interface",
+    "url": "https://docs.gitlab.com/administration/gitaly/configure_gitaly/#configure-commit-signing-for-gitlab-ui-commits"
    }
   ]
  },
  "ci.antivirus_dependencies": {
   "steps": [
    "Inclure le composant ci/preuves/antivirus.yml avec portee: dependances, après l'installation des dépendances.",
-   "Il lance ClamAV (base du jour) sur les binaires des dépendances et laisse periskope/antivirus-dependances.json dans ses artefacts, gardés un an."
+   "Il lance ClamAV (base du jour) sur les binaires des dépendances et laisse periskope/antivirus-dependances.json dans ses artefacts, gardés un an.",
+   "Vérifier : le job « antivirus-dependances » est vert et ses artefacts contiennent periskope/antivirus-dependances.json."
   ],
   "docs": [
    {
@@ -920,7 +1010,8 @@
  "ci.antivirus_deliverables": {
   "steps": [
    "Inclure le composant ci/preuves/antivirus.yml avec portee: livrables, dans le pipeline de tag, sur les artefacts finaux (images exportées, paquets).",
-   "Il laisse periskope/antivirus-livrables.json dans ses artefacts, gardés un an."
+   "Il laisse periskope/antivirus-livrables.json dans ses artefacts, gardés un an.",
+   "Vérifier : dans le pipeline du tag, le job « antivirus-livrables » est vert et ses artefacts contiennent periskope/antivirus-livrables.json."
   ],
   "docs": [
    {
@@ -932,7 +1023,8 @@
  "ci.sandbox_detonation": {
   "steps": [
    "Inclure le composant ci/preuves/detonation.yml, qui tourne sur un runner de bac à sable (runtimeClass gVisor, NetworkPolicy sans aucune sortie).",
-   "Il exécute chaque binaire des dépendances sous surveillance des appels système et laisse periskope/detonation.json dans ses artefacts, gardés un an."
+   "Il exécute chaque binaire des dépendances sous surveillance des appels système et laisse periskope/detonation.json dans ses artefacts, gardés un an.",
+   "Vérifier : le job « detonation » est vert et ses artefacts contiennent periskope/detonation.json."
   ],
   "docs": [
    {
@@ -945,7 +1037,8 @@
   "steps": [
    "Lister les Maintainer et Owner du projet (Gestion › Membres).",
    "Donner à chacun un rôle dans securite/organisation.yaml du groupe (fonction, nom, compte GitLab, périmètre), ou le descendre en Developer.",
-   "Faire approuver la mise à jour de l'organisation : la date d'approbation change."
+   "Faire approuver la mise à jour de l'organisation : la date d'approbation change.",
+   "Vérifier : chaque Maintainer et Owner de Manage > Members a une ligne dans organisation.yaml."
   ],
   "snippet": {
    "file": "organisation.yaml",
@@ -962,7 +1055,8 @@
  "gitlab.tests_archived": {
   "steps": [
    "Dans le job de tests du pipeline de tag, garder les rapports : artifacts: { reports: { junit: … }, expire_in: 1 year } (ou never).",
-   "Garder aussi « Keep artifacts from most recent successful jobs » activé."
+   "Garder aussi « Keep artifacts from most recent successful jobs » activé.",
+   "Vérifier : sur le job de tests du dernier tag, GitLab annonce des artefacts gardés un an ou plus."
   ],
   "docs": [
    {
@@ -975,7 +1069,8 @@
   "steps": [
    "Dans le projet securite du groupe, déclarer chaque incident signalé (hameçonnage, fuite, perte de matériel…) comme incident GitLab.",
    "Lui donner sa sévérité dès la qualification.",
-   "Une période sans incident se déclare aussi : un incident « Néant <période> » étiqueté incident::neant, au moins tous les trois mois."
+   "Une période sans incident se déclare aussi : un incident « Néant <période> » étiqueté incident::neant, au moins tous les trois mois.",
+   "Vérifier : dans le projet securite, la dernière entrée a moins de trois mois et toutes ont une sévérité."
   ],
   "docs": [
    {
@@ -986,7 +1081,8 @@
  },
  "org.incident_analysis": {
   "steps": [
-   "Avant de clore un incident, ajouter à sa description une section « ## Analyse » : cause, impact, actions, zones à risque touchées."
+   "Avant de clore un incident, ajouter à sa description une section « ## Analyse » : cause, impact, actions, zones à risque touchées.",
+   "Vérifier : dans le projet securite, chaque incident clos contient « ## Analyse »."
   ],
   "docs": [
    {
@@ -998,7 +1094,8 @@
  "org.annual_review": {
   "steps": [
    "Publier chaque année dans le projet securite du groupe revue-annuelle.yaml : annee, date d'approbation, approuve_par, zones_a_risque, reference du rapport.",
-   "La cartographie des zones à risque se nourrit des analyses d'incidents et des indicateurs de Periskope."
+   "La cartographie des zones à risque se nourrit des analyses d'incidents et des indicateurs de Periskope.",
+   "Vérifier : la date d'approbation de revue-annuelle.yaml a moins d'un an."
   ],
   "snippet": {
    "file": "revue-annuelle.yaml",
@@ -1015,7 +1112,8 @@
  "ledger.kpi_targets": {
   "steps": [
    "Corriger les CVE critiques et élevées dans leur délai (fiche CVE, file À arbitrer pour les décisions de la cellule cyber).",
-   "Suivre le rapport du périmètre : la cible est 90 % dans les délais et 7 jours en moyenne pour une critique."
+   "Suivre le rapport du périmètre : la cible est 90 % dans les délais et 7 jours en moyenne pour une critique.",
+   "Vérifier : le rapport du périmètre affiche au moins 90 % dans les délais."
   ],
   "docs": [
    {
@@ -1028,19 +1126,23 @@
   "steps": [
    "Faire pointer npm, pip, Maven et Gradle vers le miroir Nexus interne (.npmrc, pip.conf, settings.xml, repositories {}), puis régénérer les lock files.",
    "Prendre les images de base et les images de CI dans Harbor (FROM harbor.interne/…, image: harbor.interne/…).",
-   "La liste des sources autorisées se règle dans le chart : supply.allowedSources."
+   "Une autre source est nécessaire ? L'administrateur de Periskope l'ajoute (réglage supply.allowedSources du chart).",
+   "Vérifier : dans le lock file régénéré, les adresses de téléchargement sont celles du miroir."
   ],
   "docs": [
    {
     "title": "Nexus : proxy de dépôts",
-    "url": "https://help.sonatype.com/en/proxy-repository-concepts.html"
+    "url": "https://help.sonatype.com/en/repository-types.html"
    }
   ]
  },
  "gitlab.sast_incremental": {
   "steps": [
-   "Faire tourner le job SAST (ou SonarQube) dans les pipelines de merge request : rules: - if: $CI_PIPELINE_SOURCE == \"merge_request_event\".",
-   "Dans SonarQube, définir le nouveau code et mettre dans la quality gate des conditions sur le nouveau code (new_security_rating, new_vulnerabilities…)."
+   "Inclure le gabarit SAST (guide « Analyse statique dans la CI ») : il analyse chaque branche, donc le code de chaque merge request.",
+   "Si vos pipelines sont des pipelines de merge request, ajouter sous variables: AST_ENABLE_MR_PIPELINES: \"true\" (GitLab 18.0 et plus).",
+   "Ne pas poser de rules: merge_request_event sur le seul job SAST : il formerait un pipeline à part, que GitLab fait passer avant celui des tests, et une MR aux tests rouges se mergerait.",
+   "Dans SonarQube, définir le nouveau code et mettre dans la quality gate des conditions sur le nouveau code (new_security_rating, new_vulnerabilities…).",
+   "Vérifier : le pipeline affiché dans une merge request contient le job SAST."
   ],
   "docs": [
    {
@@ -1056,7 +1158,8 @@
  "ci.reproducible_build": {
   "steps": [
    "Dans le projet securite du groupe, ajouter le job « reconstruction » (ci/preuves/reconstruction.yml) qui reconstruit la version livrée depuis son tag sur un autre runner.",
-   "Rendre le build reproductible (SOURCE_DATE_EPOCH, dépendances épinglées, build sans horodatage) jusqu'à obtenir les mêmes digests."
+   "Rendre le build reproductible (SOURCE_DATE_EPOCH, dépendances épinglées, build sans horodatage) jusqu'à obtenir les mêmes digests.",
+   "Vérifier : le rapport du job donne les mêmes digests que la version livrée."
   ],
   "docs": [
    {

@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from periskope_core.settings import env, queue
-from periskope_db import Viewer
+from periskope_db import Viewer, vulns
 from periskope_db import runs as runs_db
 from periskope_db import settings as hot
 from pydantic import BaseModel, Field
@@ -45,7 +45,8 @@ def router(state: dict[str, Any], current, audit) -> APIRouter:
             "SELECT i.slug, i.name, i.url, i.enterprise, i.space_dormant, i.last_sync_at, i.sonar_url IS NOT NULL AS sonar,"
             " i.token_state, i.token_checked_at, i.sonar_token_state, i.sonar_token_checked_at,"
             " count(p.id) FILTER (WHERE p.enabled) AS tracked, count(p.id) FILTER (WHERE NOT p.enabled) AS excluded,"
-            " min(s.next_due_at) FILTER (WHERE p.enabled AND s.next_due_at < now()) AS oldest_overdue"
+            # Late: due before today began and still waiting at six, once the night's review should be over; due earlier today is just tonight's.
+            " min(s.next_due_at) FILTER (WHERE p.enabled AND s.next_due_at < date_trunc('day', now() - interval '6 hours')) AS oldest_overdue"
             " FROM gitlab_instances i LEFT JOIN projects p ON p.instance = i.slug LEFT JOIN project_state s ON s.project_id = p.id"
             " WHERE i.enabled GROUP BY i.slug ORDER BY i.slug"):
             health = await arq.get(f"{queue(i['slug'])}:health-check")
@@ -146,6 +147,9 @@ def router(state: dict[str, Any], current, audit) -> APIRouter:
         except ValueError as e:
             raise HTTPException(422, str(e)) from None
         await audit(me, "settings.update", "settings", before={k: before[k] for k in changes}, after=changes)
+        # A new deadline or threshold shows in the lists at once: they count the ledger's lines.
+        if any(k.startswith(("sla_", "epss_")) for k in changes):
+            await vulns.ledger(state["db"])
         return after.model_dump()
 
     @r.get("/projects/excluded")

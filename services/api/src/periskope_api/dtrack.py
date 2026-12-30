@@ -1,28 +1,41 @@
-"""Dependency-Track views: the delivered versions (projects tagged « version-livree ») and their comparison, the follow-up sheet of a CVE, exceptions and VEX,
-DT's work items, and the indicators for management. A viewer sees only the bricks of the projects they may see.
+"""Dependency-Track views: the delivered versions (projects tagged « version-livree »), whether each may be shipped and their comparison, where
+a component is used, the follow-up sheet of a CVE, exceptions and VEX, DT's work items, and the indicators for management. A viewer sees
+only the bricks of the projects they may see.
 
 No `from __future__ import annotations` here: FastAPI resolves the closure-local dependencies from real annotations."""
 
 import re
-from functools import cmp_to_key
+from collections import defaultdict
+from collections.abc import Mapping
+from datetime import UTC, datetime, timedelta
+from itertools import groupby
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from periskope_core.recipes import recipe
 from periskope_core.settings import dtrack_of, instances
-from periskope_core.versions import below, fixed_in, package
+from periskope_core.versions import fixed_in, major, order, package, update
 from periskope_db import Viewer
 from periskope_db import settings as hot
 from periskope_db.dt import OUTSIDE
-from periskope_db.vulns import HELD, RESPONSES
+from periskope_db.tracking import by_month
+from periskope_db.vulns import OPEN, RESPONSES, STATUS
 
-# Status of a DT finding: open, not concerned (VEX: not affected, false positive), an accepted exception, or resolved.
-STATUS = ("CASE WHEN f.state = 'RESOLVED' THEN 'resolved' WHEN f.state IN ('NOT_AFFECTED', 'FALSE_POSITIVE') THEN 'not_concerned'"
-          " WHEN f.suppressed OR f.response IN ('WILL_NOT_FIX', 'CAN_NOT_FIX') THEN 'exception' ELSE 'open' END")
 # The feeds of the finding's CVE: Periskope's mirror first, else what DT says.
 JOIN_FEEDS = ("LEFT JOIN vuln_kev k ON k.cve = f.key LEFT JOIN vuln_epss e ON e.cve = f.key LEFT JOIN vuln_epss_peak ep ON ep.cve = f.key"
               " LEFT JOIN vuln_certfr cf ON cf.cve = f.key")
-SEV = "array_position(ARRAY['critical', 'high', 'medium', 'low', 'info', 'unknown'], f.severity)"
+# The project's open line in the ledger for finding f of brick b: the response that holds there, once its profile and the cyber cell's
+# decisions apply, and its deadline.
+JOIN_LEDGER = "LEFT JOIN vuln_ledger l ON l.project_id = b.project_id AND l.key = f.key AND l.closed_at IS NULL"
+SEVERITIES = ["critical", "high", "medium", "low", "info", "unknown"]
+SEV = f"array_position(ARRAY{SEVERITIES}, f.severity)"
+EXPLOITED = "(f.kev OR k.cve IS NOT NULL OR cf.cve IS NOT NULL)"
 STALE_DAYS = 2
+# How many projects one update, or one component version, lists.
+CARRIERS = 50
+# How many versions of components one search lists, and how many names it looks into.
+FOUND, MATCHES = 100, 5000
+NEVER = datetime.max.replace(tzinfo=UTC)
 # The findings of DT versions that still run: an active brick of at least one active delivered version, or an active project in none.
 IN_FORCE = ("dt_findings f JOIN dt_projects b ON b.uuid = f.project",
             ("b.active AND (NOT EXISTS (SELECT 1 FROM dt_members m WHERE m.project = b.uuid)"
@@ -37,15 +50,67 @@ def fix(osv: dict[str, list], purl: str | None, version: str | None, ghsa: list[
     and version in use says ("fixed", version), ("no_fix", None) or, when none does, ("unknown", None)."""
     pkg = package(purl)
     for g in ghsa or []:
-        if pkg and version and g in osv and (verdict := fixed_in(osv[g], *pkg, version))[0] != "unknown":
+        if pkg and version and g in osv and (verdict := fixed_in(osv[g], *pkg, version))[0] in ("fixed", "no_fix"):
             return verdict
     return "unknown", None
 
 
-def major(current: str | None, target: str | None) -> bool:
-    """The update crosses a major version (1.x → 2.x): it may break the API, so it is planned with tests, not merged blind."""
-    a, b = (re.match(r"\d+", v or "") for v in (current, target))
-    return bool(a and b and int(b[0]) > int(a[0]))
+def plan(osv: dict[str, list], purl: str | None, version: str | None, found: list[dict], key: str | None = None) -> dict[str, Any]:
+    """The one update of a component version for all its CVEs: `target`, the version to move to now; `beyond`, the major one that fixes the
+    rest; how many of the CVEs the target removes and how many have no fix yet. `keys`: one entry per CVE, the exploited and most severe
+    first, with its own fixed version, whether the target removes it (`gone`) and `fix`: "fixed" when the target or the major one does.
+    With `key`, the target is the version that removes this CVE, even when a nearer one removes others."""
+    # DT finds a CVE twice when the NVD and GitHub both have it: the worst severity, the advisories of both.
+    keys: dict[str, dict] = {}
+    for x in found:
+        k = keys.setdefault(x["key"], {**{f: x[f] for f in ("key", "title", "severity", "exploited") if f in x}, "ghsa": []})
+        k["severity"], k["exploited"] = min(k["severity"], x["severity"], key=SEVERITIES.index), k["exploited"] or x["exploited"]
+        k["ghsa"] += [g for g in x["ghsa"] or [] if g not in k["ghsa"]]
+    pkg = package(purl) if version else None
+    records = {name: [osv[g] for g in k.pop("ghsa") if pkg and g in osv] for name, k in keys.items()}
+
+    def removed(to: str | None) -> set[str]:
+        """The CVEs whose advisories cover the version in use, and none of them the other one."""
+        covers = lambda name, v: any(fixed_in(r, *pkg, v)[0] != "clear" for r in records[name])
+        return {name for name in keys if to and covers(name, version) and not covers(name, to)}
+
+    target, beyond = update([r for rs in records.values() for r in rs], *pkg, version) if pkg else (None, None)
+    # A version that removes none is no update: of two advisories on one CVE, one may say « fixed » where the other still covers it.
+    now, later = removed(target), removed(beyond)
+    serves = lambda gone: key in gone if key else bool(gone)
+    if not serves(now):
+        target, beyond, now, later = (beyond, None, later, set()) if serves(later) else (None, None, set(), set())
+    for name, k in keys.items():
+        verdicts = [fixed_in(r, *pkg, version) for r in records[name]]
+        k["fixed_in"], k["gone"] = next((v for _, v in verdicts if v), None), name in now
+        k["fix"] = "fixed" if name in now | later else "no_fix" if any(v == "no_fix" for v, _ in verdicts) else "unknown"
+    rows = sorted(keys.values(), key=lambda k: (not k["exploited"], SEVERITIES.index(k["severity"]), k["key"]))
+    return {"target": target, "beyond": beyond, "major": major(version, target), "fixed": len(now), "no_fix": sum(k["fix"] == "no_fix" for k in rows), "keys": rows}
+
+
+def response_of(rank: int | None) -> str | None:
+    return RESPONSES[rank - 1] if rank else None
+
+
+def issue_of(x: Mapping[str, Any]) -> dict | None:
+    """The GitLab issue opened for a CVE in a project, as the collector last read it: where it stands and who holds it."""
+    return {k: x.get(k) for k in ("iid", "url", "state", "assignees", "mrs")} if x["iid"] else None
+
+
+def carriers(rows: list[dict], about: set[str], writable: set[str]) -> list[dict]:
+    """The projects an update is for, the most urgent first: one line per project, whatever its bricks (a brick of no project has its own),
+    with the earliest deadline, its most urgent CVE among those the update is `about` and the issue already opened for one of these.
+    `writable`: the workspaces where people open issues from Periskope."""
+    out: dict[tuple, dict] = {}
+    for x in sorted(rows, key=lambda x: (x["key"] not in about, x["rank"] or 9, x["key"])):
+        p = out.setdefault((x["instance"], x["path"] or x["brick"]), dict(x))
+        p["rank"] = min(filter(None, (p["rank"], x["rank"])), default=None)
+        p["deadline_at"] = min(filter(None, (p["deadline_at"], x["deadline_at"])), default=None)
+        if not p["iid"] and x["key"] in about:
+            p.update(issue_of(x) or {})
+    found = sorted(out.values(), key=lambda p: (p["rank"] or 9, p["deadline_at"] or NEVER, p["path"] or p["brick"]))
+    return [{"instance": p["instance"], "path": p["path"], "brick": p["brick"], "key": p["key"], "response": response_of(p["rank"]), "deadline_at": p["deadline_at"],
+             "issue": issue_of(p), "can_issue": p["instance"] in writable} for p in found]
 
 
 async def osv_records(db, ids) -> dict[str, list]:
@@ -95,22 +160,33 @@ def router(state: dict[str, Any], current, scoped) -> APIRouter:
             f"SELECT count(*) FROM {IN_FORCE[0]} WHERE {IN_FORCE[1]} AND {STATUS} = 'exception' AND f.expires_on < current_date AND {cond}", *params)
         stale = await db.fetch(
             f"SELECT name, completed_at, via FROM vuln_sources WHERE completed_at IS NULL OR completed_at < now() - interval '{STALE_DAYS} days'")
-        synced = await db.fetchval("SELECT max(synced_at) FROM dt_projects")
-        return {"configured": True, "synced_at": synced, "no_sbom": [dict(x) for x in no_sbom], "by_tag": [dict(x) for x in by_tag],
+        synced = {x["instance"]: x["at"] for x in await db.fetch("SELECT instance, max(synced_at) AS at FROM dt_projects GROUP BY 1")}
+        # The reader's workspaces whose own Dependency-Track said nothing, or nothing lately: another one's freshness hides theirs.
+        where, seen = scoped(me, instance, namespace, environment)
+        linked = {slug for slug, i in instances().items() if dtrack_of(i)}
+        mine = sorted(linked & {x["instance"] for x in await db.fetch(f"SELECT DISTINCT p.instance FROM projects p WHERE {where}", *seen)})
+        old = datetime.now(UTC) - timedelta(days=STALE_DAYS)
+        return {"configured": True, "synced_at": max(synced.values(), default=None), "silent": [{"instance": s, "synced_at": synced.get(s)} for s in mine if not synced.get(s) or synced[s] < old],
+                "no_sbom": [dict(x) for x in no_sbom], "by_tag": [dict(x) for x in by_tag],
                 "no_purl": [dict(x) for x in no_purl], "expired_exceptions": expired, "stale_sources": [dict(x) for x in stale]}
 
     @r.get("/dt/versions")
-    async def versions(me: Me) -> list[dict]:
-        """Every delivered version: the visible bricks it holds and their open findings."""
-        cond, params = visible(me)
-        response = await response_sql()
+    async def versions(me: Me, instance: str | None = None, namespace: str | None = None, environment: Env = None) -> list[dict]:
+        """Every delivered version: the visible bricks it holds, their open findings, and what stands in the way of shipping it (a CVE to
+        fix now, one past its deadline, an exception run out, a brick without its SBOM). `partial`: it holds other bricks, out of the scope
+        or of the reader's sight, about which nothing is said: such a version is never « ready »."""
+        cond, params = visible(me, instance, namespace, environment)
+        response = f"coalesce(l.response, {await response_sql()})"
         rows = await state["db"].fetch(
             f"SELECT t.uuid, t.name, t.env, t.active, t.synced_at, count(DISTINCT b.uuid) AS bricks,"
-            f" count(DISTINCT b.uuid) FILTER (WHERE b.bom_at IS NULL) AS no_sbom,"
+            f" (SELECT count(DISTINCT o.uuid) FROM dt_bricks o WHERE o.root = t.uuid AND o.active) > count(DISTINCT b.uuid) FILTER (WHERE b.active) AS partial,"
+            f" count(DISTINCT b.uuid) FILTER (WHERE b.active AND b.bom_at IS NULL) AS no_sbom,"
             f" count(DISTINCT f.key) FILTER (WHERE b.active AND {STATUS} = 'open') AS open,"
-            f" count(DISTINCT f.key) FILTER (WHERE b.active AND {STATUS} = 'open' AND {response} = 'immediate') AS immediate"
+            f" count(DISTINCT f.key) FILTER (WHERE b.active AND {STATUS} = 'open' AND {response} = 'immediate') AS immediate,"
+            f" count(DISTINCT f.key) FILTER (WHERE b.active AND {STATUS} = 'open' AND l.deadline_at < now()) AS overdue,"
+            f" count(DISTINCT f.key) FILTER (WHERE b.active AND {STATUS} = 'exception' AND f.expires_on < current_date) AS expired"
             f" FROM dt_trees t JOIN dt_bricks b ON b.root = t.uuid"
-            f" LEFT JOIN dt_findings f ON f.project = b.uuid {JOIN_FEEDS}"
+            f" LEFT JOIN dt_findings f ON f.project = b.uuid {JOIN_FEEDS} {JOIN_LEDGER}"
             f" WHERE {cond} GROUP BY t.uuid, t.name, t.env, t.active, t.synced_at ORDER BY t.env, t.active DESC, t.name DESC", *params)
         return [dict(x) for x in rows]
 
@@ -127,17 +203,18 @@ def router(state: dict[str, Any], current, scoped) -> APIRouter:
             f" FROM dt_bricks b LEFT JOIN projects p ON p.id = b.project_id WHERE b.root = {n} AND {cond} ORDER BY b.name", *params)
         if not bricks:
             raise HTTPException(404, "version introuvable")
-        response = await response_sql()
+        response = f"coalesce(l.response, {await response_sql()})"
         found = await db.fetch(
             f"SELECT f.key, bool_or(f.cve) AS cve, min(f.title) AS title, min({SEV}) AS rank, min(array_position(ARRAY['immediate', 'out_of_cycle', 'scheduled', 'deferred'], {response})) AS rrank,"
+            f" min(l.deadline_at) AS deadline_at,"
             f" bool_or(f.kev OR k.cve IS NOT NULL) AS kev, max(coalesce(ep.score, e.score, f.epss)) AS epss,"
             f" array_agg(DISTINCT b.name || ' ' || coalesce(b.version, '') || ' · ' || coalesce(f.component_name, '') || '@' || coalesce(f.component_version, '')) AS where_"
-            f" FROM dt_findings f JOIN dt_bricks b ON b.uuid = f.project JOIN dt_trees t ON t.uuid = b.root {JOIN_FEEDS}"
+            f" FROM dt_findings f JOIN dt_bricks b ON b.uuid = f.project JOIN dt_trees t ON t.uuid = b.root {JOIN_FEEDS} {JOIN_LEDGER}"
             f" WHERE b.root = {n} AND b.active AND {STATUS} = 'open' AND {cond} GROUP BY f.key ORDER BY rrank, rank, f.key", *params)
         sev = ("critical", "high", "medium", "low", "info", "unknown")
         resp = ("immediate", "out_of_cycle", "scheduled", "deferred")
         items = [{"key": x["key"], "cve": x["cve"], "title": x["title"], "severity": sev[x["rank"] - 1], "response": resp[x["rrank"] - 1],
-                  "kev": x["kev"], "epss": x["epss"], "where": sorted(x["where_"])} for x in found]
+                  "kev": x["kev"], "epss": x["epss"], "deadline_at": x["deadline_at"], "where": sorted(x["where_"])} for x in found]
         return dict(tree), [dict(b) for b in bricks], items
 
     @r.get("/dt/versions/{uuid}")
@@ -183,13 +260,13 @@ def router(state: dict[str, Any], current, scoped) -> APIRouter:
         where, lparams = scoped(me, None, None)
         lparams = [*lparams, key]
         ledger = await db.fetch(
-            f"SELECT p.instance, p.path, l.opened_at, l.closed_at, l.response, l.deadline_at FROM vuln_ledger l JOIN projects p ON p.id = l.project_id"
+            f"SELECT p.instance, p.path, l.opened_at, l.closed_at, l.fixed, l.response, l.deadline_at FROM vuln_ledger l JOIN projects p ON p.id = l.project_id"
             f" WHERE l.key = ${len(lparams)} AND {where} ORDER BY l.opened_at", *lparams)
         if not places and not ledger:
             raise HTTPException(404, "CVE introuvable")
         # The GitLab issues opened from Periskope for it, and the instances where a person may open one with their own account.
         from periskope_api.fixit import enabled  # fixit reads this module's STATUS
-        issues = await db.fetch(f"SELECT p.instance, p.path, i.iid, i.url FROM cve_issues i JOIN projects p ON p.id = i.project_id"
+        issues = await db.fetch(f"SELECT p.instance, p.path, i.iid, i.url, i.state, i.assignees, i.mrs FROM cve_issues i JOIN projects p ON p.id = i.project_id"
                                 f" WHERE i.key = ${len(lparams)} AND {where}", *lparams)
         # The NVD record from DT's mirror (scheduler dtrack.nvd): the sheet describes the CVE without Internet.
         nvd = await db.fetchval("SELECT record FROM vuln_nvd WHERE key = $1", key)
@@ -205,6 +282,53 @@ def router(state: dict[str, Any], current, scoped) -> APIRouter:
                 "ledger": [dict(x) for x in ledger], "issues": [dict(x) for x in issues],
                 "issue_instances": sorted({x["instance"] for x in ledger if enabled(x["instance"])})}
 
+    @r.get("/dt/components")
+    async def components(me: Me, q: Annotated[str, Query(min_length=2, max_length=200)], instance: str | None = None, namespace: str | None = None, environment: Env = None) -> dict:
+        """Where a component is used, in every version that runs, whether or not a CVE names it: the first question when a flaw is announced.
+        `q`: parts of its name and version. `read`: the versions whose components are known, `blind`: the projects without one, about which
+        an absence proves nothing."""
+        db = state["db"]
+        cond, params = visible(me, instance, namespace, environment)
+        where, seen = scoped(me, instance, namespace, environment)
+        tables, runs = "dt_parts x JOIN dt_projects b ON b.uuid = x.project", IN_FORCE[1]
+        read = await db.fetchval(f"SELECT count(*) FROM {tables} WHERE {runs} AND {cond}", *params)
+        blind = await db.fetchval(f"SELECT count(*) FROM projects p WHERE {where} AND NOT EXISTS (SELECT 1 FROM {tables} WHERE {runs} AND b.project_id = p.id)", *seen)
+        # shortcut: a look through the name of every component known (a tenth of a second for some hundred thousand); an index of their
+        # trigrams beyond a million.
+        words = [w for w in re.split(r"[\s@:/]+", q.lower()) if w]
+        named = {x["id"]: x for x in await db.fetch(
+            "SELECT id, name, version FROM dt_components WHERE NOT EXISTS (SELECT 1 FROM unnest($1::text[]) w WHERE strpos(lower(name || ' ' || version), w) = 0)"
+            f" LIMIT {MATCHES + 1}", words)} if words else {}
+        if len(named) > MATCHES:
+            raise HTTPException(422, "trop de composants portent ce nom : écrivez-le en entier, ou ajoutez sa version")
+        ids = f"${len(params) + 1}::int[]"
+        # One look in the index of the lists per name, whatever the size of the lists.
+        pairs = (f"SELECT h.id, b.uuid, b.name AS brick, b.version, b.project_id FROM unnest({ids}) AS h(id) JOIN dt_parts x ON x.components @> ARRAY[h.id]"
+                 f" JOIN dt_projects b ON b.uuid = x.project WHERE {runs} AND {cond}")
+        counts = await db.fetch(f"WITH pair AS MATERIALIZED ({pairs}) SELECT id, count(*) AS n, (SELECT count(DISTINCT coalesce(project_id::text, uuid)) FROM pair) AS projects FROM pair GROUP BY id",
+                                *params, list(named))
+        used = {x["id"]: x["n"] for x in counts}
+        flaws = {(x["name"], x["version"]): x["n"] for x in await db.fetch(
+            f"SELECT f.component_name AS name, coalesce(f.component_version, '') AS version, count(DISTINCT f.key) AS n FROM {IN_FORCE[0]}"
+            f" WHERE f.component_name = ANY(${len(params) + 1}::text[]) AND {OPEN} AND {runs} AND {cond} GROUP BY 1, 2", *params, list({named[i]["name"] for i in used}))}
+        clean = lambda i: (named[i]["name"], named[i]["version"]) not in flaws
+        flawed = {named[i]["name"] for i in used if not clean(i)}
+        # The component asked for before those whose name only holds it, those with a known flaw, then the most used; its versions together,
+        # those with a known flaw first, then the latest.
+        everywhere: dict[str, int] = defaultdict(int)
+        for i, count in used.items():
+            everywhere[named[i]["name"]] += count
+        other = lambda name: words[0] not in re.split(r"[:/]", name.lower())
+        shown = sorted(sorted(used, key=lambda i: order(named[i]["version"]), reverse=True), key=lambda i: (other(n := named[i]["name"]), n not in flawed, -everywhere[n], n, clean(i)))[:FOUND]
+        places = await db.fetch(
+            f"SELECT b.id, b.brick, b.version, p.instance, p.path, {TREES} AS trees FROM (SELECT *, row_number() OVER (PARTITION BY id ORDER BY brick, version) AS place FROM ({pairs}) pair) b"
+            f" LEFT JOIN projects p ON p.id = b.project_id WHERE b.place <= {CARRIERS} ORDER BY b.id, b.place", *params, shown)
+        at: dict[int, list] = defaultdict(list)
+        for x in places:
+            at[x["id"]].append({k: x[k] for k in ("instance", "path", "brick", "version", "trees")})
+        return {"read": read, "blind": blind, "projects": counts[0]["projects"] if counts else 0, "count": len(used),
+                "items": [{"name": (c := named[i])["name"], "version": c["version"] or None, "cves": flaws.get((c["name"], c["version"]), 0), "places": used[i], "projects": at[i]} for i in shown]}
+
     @r.get("/dt/exceptions")
     async def exceptions(me: Me, instance: str | None = None, namespace: str | None = None, environment: Env = None) -> dict:
         """Accepted exceptions with their end date (lapsed first), and the CVEs declared not concerned (VEX) with their justification."""
@@ -218,55 +342,62 @@ def router(state: dict[str, Any], current, scoped) -> APIRouter:
         return {"exceptions": [x for x in items if x["kind"] == "exception"], "not_concerned": [x for x in items if x["kind"] == "not_concerned"]}
 
     @r.get("/dt/quickwins")
-    async def quickwins(me: Me, instance: str | None = None, namespace: str | None = None, environment: Env = None) -> list[dict]:
-        """Quick wins: each component version that carries open CVEs in running versions, and the update that removes them: the first
-        version that fixes every one of them (OSV records from Vulnerability-Lookup), else the latest release DT knows. Exploited and
-        critical first. A transitive dependency moves with its parent."""
+    async def quickwins(me: Me, instance: str | None = None, namespace: str | None = None, environment: Env = None,
+                        project: Annotated[str | None, Query(max_length=500)] = None, key: Annotated[str | None, Query(max_length=64)] = None) -> list[dict]:
+        """The updates to make, the most urgent first: each component version that carries open CVEs in running versions, the version that
+        fixes them (`plan`, from the OSV records of DT's mirrors), how urgent it is where it runs, the issue already opened for it and the
+        commands that do it. `project` (with its instance) keeps one project's, `key` those that fix one CVE."""
         cond, params = visible(me, instance, namespace, environment)
-        exploited = "f.kev OR k.cve IS NOT NULL OR cf.cve IS NOT NULL"
+        if project:
+            params = [*params, project]
+            cond += f" AND p.path = ${len(params)}"
+        if key:
+            params = [*params, key]
+            cond += f" AND (f.component_name, coalesce(f.component_version, '')) IN (SELECT component_name, coalesce(component_version, '') FROM dt_findings WHERE key = ${len(params)})"
         db = state["db"]
+        # The open findings of the scope once, the hundred most urgent components, then the findings of these alone.
         rows = await db.fetch(
-            f"SELECT f.component_name AS component, f.component_version AS version, min(f.purl) AS purl, max(f.latest_version) AS latest,"
-            f" count(DISTINCT f.key) AS cves, count(DISTINCT f.key) FILTER (WHERE {exploited}) AS exploited,"
-            f" count(DISTINCT f.key) FILTER (WHERE f.severity = 'critical') AS critical, count(DISTINCT f.key) FILTER (WHERE f.severity = 'high') AS high,"
-            f" jsonb_agg(DISTINCT jsonb_build_object('key', f.key, 'severity', f.severity, 'exploited', {exploited}, 'ghsa', to_jsonb(f.ghsa))) AS keys,"
-            f" jsonb_agg(DISTINCT jsonb_build_object('instance', p.instance, 'path', p.path, 'brick', b.name)) AS projects"
+            f"WITH found AS MATERIALIZED (SELECT f.component_name AS component, coalesce(f.component_version, '') AS version, f.purl, f.latest_version AS latest, f.key, f.severity, f.ghsa,"
+            f" {EXPLOITED} AS exploited, b.name AS brick, p.instance, p.path, array_position(ARRAY{list(RESPONSES)}, l.response) AS rank, l.deadline_at, i.iid, i.url, i.state, i.assignees, i.mrs"
             f" FROM {IN_FORCE[0]} LEFT JOIN projects p ON p.id = b.project_id {JOIN_FEEDS}"
-            f" WHERE {IN_FORCE[1]} AND {STATUS} = 'open' AND f.component_name <> '' AND {cond}"
-            f" GROUP BY f.component_name, f.component_version ORDER BY exploited DESC, critical DESC, high DESC, cves DESC, min({SEV}), component LIMIT 100", *params)
-        osv = await osv_records(db, {g for x in rows for k in x["keys"] for g in k.get("ghsa") or []})
+            f" LEFT JOIN vuln_ledger l ON l.project_id = b.project_id AND l.key = f.key AND l.closed_at IS NULL"
+            f" LEFT JOIN cve_issues i ON i.project_id = b.project_id AND i.key = f.key"
+            f" WHERE {IN_FORCE[1]} AND {OPEN} AND f.component_name <> '' AND {cond}),"
+            f" first AS (SELECT component, version, row_number() OVER (ORDER BY min(rank) NULLS LAST, min(deadline_at) NULLS LAST, bool_or(exploited) DESC, min({SEV}), count(*) DESC,"
+            f" component, version) AS place FROM found f GROUP BY component, version ORDER BY place LIMIT 100)"
+            f" SELECT * FROM first JOIN found USING (component, version) ORDER BY place", *params)
+        osv = await osv_records(db, {g for x in rows for g in x["ghsa"] or []})
+        from periskope_api.fixit import enabled  # fixit reads this module's queries
+        writable = {slug for slug in instances() if enabled(slug)}
         out = []
-        for x in rows:
-            w = dict(x)
-            purl = w.pop("purl")
-            for k in w["keys"]:
-                k["fix"], k["fixed_in"] = fix(osv, purl, w["version"], k.pop("ghsa", None))
-            known = [k["fixed_in"] for k in w["keys"] if k["fix"] == "fixed"]
-            # The smallest version that fixes them all: the highest of their fixed versions.
-            w["target"] = max(known, key=cmp_to_key(lambda a, b: -1 if below(a, b) else 1 if below(b, a) else 0)) if known else None
-            w["fixed"], w["no_fix"] = len(known), sum(1 for k in w["keys"] if k["fix"] == "no_fix")
-            w["major"] = major(w["version"], w["target"])
-            out.append(w)
+        for _, group in groupby(rows, key=lambda x: x["place"]):
+            found = list(group)
+            # Asked about one CVE: its own urgency and the projects where it is open, not those of the others the update removes.
+            mine = [x for x in found if not key or x["key"] == key]
+            if not mine:
+                continue
+            component, version = found[0]["component"], found[0]["version"] or None
+            purl = min((x["purl"] for x in found if x["purl"]), default=None)
+            w = plan(osv, purl, version, found, key)
+            keys = w["keys"]
+            # An issue is about a CVE this update removes.
+            where = carriers(mine, {k["key"] for k in keys if k["gone"] or not w["target"]}, writable)
+            out.append({"component": component, "version": version, "latest": max((x["latest"] for x in found if x["latest"]), default=None), **w,
+                        "cves": len(keys), "exploited": sum(k["exploited"] for k in keys), **{s: sum(k["severity"] == s for k in keys) for s in ("critical", "high")},
+                        "response": response_of(min((x["rank"] for x in mine if x["rank"]), default=None)), "deadline_at": min((x["deadline_at"] for x in mine if x["deadline_at"]), default=None),
+                        # A list a person can go through; the count says how many more there are.
+                        "projects": where[:CARRIERS], "project_count": len(where),
+                        "recipe": recipe(purl, component, version, w["target"], [k["key"] for k in keys if k["gone"] or not w["target"]])})
         return out
 
     @r.get("/indicators")
     async def indicators(me: Me, instance: str | None = None, namespace: str | None = None, environment: Env = None,
                          months: int = Query(6, ge=1, le=24)) -> dict:
         """The five indicators for management (D11), month by month from the ledger: CVEs to fix « Immédiat » fixed on time, mean time to
-        fix by SSVC response, stock past its deadline at each month's end; SBOM coverage of what runs in prod and exceptions, today."""
+        fix by SSVC response, what came, what was corrected, what is open and past its deadline at each month's end; SBOM coverage of
+        what runs in prod and exceptions, today. No month before the first one followed: what was closed then is not known."""
         where, params = scoped(me, instance, namespace, environment)
         db = state["db"]
-        n = len(params) + 1
-        monthly = await db.fetch(
-            f"SELECT m.month, count(*) FILTER (WHERE l.response = 'immediate' AND l.closed_at >= m.month AND l.closed_at < m.month + interval '1 month' AND {HELD}) AS immediate_fixed,"
-            " count(*) FILTER (WHERE l.response = 'immediate' AND l.closed_at >= m.month AND l.closed_at < m.month + interval '1 month'"
-            f"   AND (l.deadline_at IS NULL OR l.closed_at <= l.deadline_at) AND {HELD}) AS immediate_on_time,"
-            + ", ".join(f" avg(extract(epoch FROM l.closed_at - l.opened_at) / 86400) FILTER (WHERE l.response = '{k}' AND l.closed_at >= m.month"
-                        f" AND l.closed_at < m.month + interval '1 month' AND {HELD}) AS days_{k}" for k in RESPONSES) +
-            f", count(*) FILTER (WHERE l.opened_at < least(m.month + interval '1 month', now()) AND (l.closed_at IS NULL OR l.closed_at >= least(m.month + interval '1 month', now()))"
-            f"   AND l.deadline_at < least(m.month + interval '1 month', now())) AS overdue_stock"
-            f" FROM generate_series(date_trunc('month', now()) - make_interval(months => ${n} - 1), date_trunc('month', now()), interval '1 month') AS m(month)"
-            f" LEFT JOIN (vuln_ledger l JOIN projects p ON p.id = l.project_id AND {where}) ON true GROUP BY m.month ORDER BY m.month", *params, months)
         cond, bparams = visible(me, instance, namespace, environment)
         sbom = await db.fetchrow(
             f"SELECT count(DISTINCT b.uuid) AS bricks, count(DISTINCT b.uuid) FILTER (WHERE b.bom_at IS NOT NULL) AS with_sbom FROM dt_bricks b JOIN dt_trees t ON t.uuid = b.root"
@@ -274,8 +405,7 @@ def router(state: dict[str, Any], current, scoped) -> APIRouter:
         exc = await db.fetchrow(
             f"SELECT count(*) FILTER (WHERE f.expires_on >= current_date) AS active, count(*) FILTER (WHERE f.expires_on < current_date) AS expired"
             f" FROM {IN_FORCE[0]} WHERE {IN_FORCE[1]} AND {STATUS} = 'exception' AND {cond}", *bparams)
-        return {"months": [{"month": x["month"].date().isoformat(), "immediate_fixed": x["immediate_fixed"], "immediate_on_time": x["immediate_on_time"],
-                            "days": {k: None if x[f"days_{k}"] is None else round(float(x[f"days_{k}"]), 1) for k in RESPONSES}, "overdue_stock": x["overdue_stock"]} for x in monthly],
+        return {"months": await by_month(db, where, params, months),
                 "sbom": dict(sbom) if configured() else None, "exceptions": dict(exc) if configured() else None}
 
     return r

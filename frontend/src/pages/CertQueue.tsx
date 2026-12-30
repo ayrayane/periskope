@@ -99,7 +99,7 @@ export default function CertQueue() {
           )}
           {act.isError && <p className="error" role="alert">{(act.error as Error).message}</p>}
           {expired > 0 && <p className="notice"><strong>{expired} exception{expired > 1 ? "s" : ""} Dependency-Track expirée{expired > 1 ? "s" : ""}</strong> : risques acceptés dont l'échéance est passée.{" "}
-            <Link to="/vulnerabilites?vue=exceptions">Les revoir dans Exceptions et VEX</Link></p>}
+            <Link to="/vulnerabilites?vue=exceptions">Les revoir dans Exceptions</Link></p>}
           <section className="card" aria-labelledby="queue-title">
             <h2 id="queue-title" className="sr-only">Sujets</h2>
             {shown.length === 0 ? <p className="muted">Rien à arbitrer{filter !== "all" ? " pour ce motif" : ""} : la politique s'applique.</p> : (
@@ -125,7 +125,7 @@ export default function CertQueue() {
                               <button type="button" className="secondary" disabled={act.isPending} aria-label={`Retirer la décision sur ${r.key}`}
                                 onClick={() => { if (window.confirm(`Retirer la décision sur ${r.key} ? La politique automatique s'appliquera de nouveau.`)) act.mutate([{ d: r.decision!, what: "revoke" }]); }}>Retirer</button>
                               <button type="button" className="primary" disabled={act.isPending} aria-label={`Prolonger de 90 jours la décision sur ${r.key}`} onClick={() => act.mutate([{ d: r.decision!, what: "extend" }])}>Prolonger de 90 jours</button></>}
-                            {(r.kind === "threats" || r.kind === "contested" || r.kind === "lapsed") && <Link className="button-link" to={sheet(r.key)}>Décider<span className="sr-only"> : {r.key}</span></Link>}
+                            {(r.kind === "threats" || r.kind === "contested" || r.kind === "lapsed") && <Link className="button-link" to={`${sheet(r.key)}#decider`}>Décider<span className="sr-only"> : {r.key}</span></Link>}
                           </div>
                         </td>}
                       </tr>

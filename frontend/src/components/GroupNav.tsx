@@ -116,14 +116,16 @@ export default function GroupNav({ instance, namespace }: { instance?: string; n
   );
 }
 
-/** Tableau de bord › instance › group › subgroup, each a link to that scope; the last item is the current page. */
-export function ScopeCrumbs({ instance, namespace, instances, tail }: { instance?: string; namespace?: string; instances: Instance[]; tail?: React.ReactNode }) {
+/** Tableau de bord › instance › group › subgroup, each a link to that scope; the last item is the current page. `url`, `root`: those of
+ *  another page than the dashboard. */
+export function ScopeCrumbs({ instance, namespace, instances, tail, url, root = "Tableau de bord" }: { instance?: string; namespace?: string; instances: Instance[]; tail?: React.ReactNode;
+  url?: (instance?: string, namespace?: string) => string; root?: string }) {
   const segs = namespace?.split("/") ?? [];
   const inst = instances.find((i) => i.slug === instance);
-  const scopeUrl = useScopeUrl();
+  const dashboard = useScopeUrl(), scopeUrl = url ?? dashboard;
   return (
     <nav className="crumbs" aria-label="Fil d'Ariane">
-      <Link to={scopeUrl()}>Tableau de bord</Link>
+      <Link to={scopeUrl()}>{root}</Link>
       {instance && <> <span aria-hidden="true">›</span> <Link to={scopeUrl(instance)}>{inst?.name ?? instance}</Link></>}
       {segs.map((s, i) => <span key={i}> <span aria-hidden="true">›</span> <Link to={scopeUrl(instance, segs.slice(0, i + 1).join("/"))}>{s}</Link></span>)}
       {tail && <> <span aria-hidden="true">›</span> {tail}</>}

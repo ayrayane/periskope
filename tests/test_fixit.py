@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -128,8 +129,8 @@ def test_disabled_instance_offers_nothing(client, db, tmp_path, monkeypatch):  #
 
 
 def test_cve_issue(client, db, fixit):  # noqa: F811
-    """A confidential issue to fix one CVE, opened with the person's own account, due at the deadline, naming the version that fixes it
-    (the OSV record Vulnerability-Lookup gave); one per project and CVE."""
+    """A confidential issue to fix one CVE, opened with the person's own account, due at the deadline, with the update the screens show and
+    its commands; that update removes the dependency's other CVEs, so it is their issue too. One per project and update."""
     async def seed():
         pool = await connect(os.environ["PERISKOPE_DATABASE_URL"])
         pid = await pool.fetchval("SELECT id FROM projects WHERE gitlab_id = 7")
@@ -139,10 +140,14 @@ def test_cve_issue(client, db, fixit):  # noqa: F811
         await pool.execute(
             "INSERT INTO dt_findings (project, component, vuln, key, cve, severity, title, component_name, component_version, purl, ghsa)"
             " VALUES ('i-app', 'c1', 'v1', 'CVE-2021-44228', true, 'critical', 'Log4Shell', 'org.apache.logging.log4j:log4j-core', '2.14.1',"
-            " 'pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1', ARRAY['GHSA-jfh8-c2jp-5v3q']) ON CONFLICT DO NOTHING")
-        await pool.execute("INSERT INTO vuln_osv (id, affected) VALUES ('GHSA-jfh8-c2jp-5v3q', $1) ON CONFLICT (id) DO UPDATE SET affected = $1",
-                           [{"package": {"ecosystem": "Maven", "name": "org.apache.logging.log4j:log4j-core"},
-                             "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "2.13.0"}, {"fixed": "2.15.0"}]}]}])
+            " 'pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1', ARRAY['GHSA-jfh8-c2jp-5v3q']),"
+            " ('i-app', 'c1', 'v2', 'CVE-2021-45046', true, 'critical', 'Log4j', 'org.apache.logging.log4j:log4j-core', '2.14.1',"
+            " 'pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1', ARRAY['GHSA-7rjr-3q55-vv33']) ON CONFLICT DO NOTHING")
+        # Log4Shell's own fix, 2.15.0, is hit by the next CVE: the issue asks for 2.16.0, once.
+        for ghsa, fixed in (("GHSA-jfh8-c2jp-5v3q", "2.15.0"), ("GHSA-7rjr-3q55-vv33", "2.16.0")):
+            await pool.execute("INSERT INTO vuln_osv (id, affected) VALUES ($2, $1) ON CONFLICT (id) DO UPDATE SET affected = $1",
+                               [{"package": {"ecosystem": "Maven", "name": "org.apache.logging.log4j:log4j-core"},
+                                 "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "2.13.0"}, {"fixed": fixed}]}]}], ghsa)
         await pool.execute("INSERT INTO vuln_ledger (project_id, key, opened_at, priority, response, deadline_at)"
                            " VALUES ($1, 'CVE-2021-44228', now() - interval '2 days', 'critical', 'immediate', '2027-01-15T12:00:00Z')", pid)
         await pool.close()
@@ -158,10 +163,54 @@ def test_cve_issue(client, db, fixit):  # noqa: F811
         made = gl.post(f"{GITLAB}/api/v4/projects/7/issues").mock(return_value=httpx.Response(201, json={"iid": 12, "web_url": f"{GITLAB}/team-a/app/-/issues/12"}))
         first = client.post(url).json()
         again = client.post(url).json()
+        sibling = client.post(url.replace("44228", "45046")).json()
     sent = json.loads(made.calls[0].request.content)
     assert made.call_count == 1 and made.calls[0].request.headers["authorization"] == "Bearer user-token"
-    assert sent["confidential"] and sent["due_date"] == "2027-01-15" and sent["title"] == "CVE-2021-44228 : mettre à jour log4j-core 2.14.1 → 2.15.0"
-    assert "**2.15.0**" in sent["description"] and "https://periskope.test/vulnerabilites/cve/CVE-2021-44228" in sent["description"]
-    assert first == {"iid": 12, "url": f"{GITLAB}/team-a/app/-/issues/12", "existing": False} and again["existing"]
+    assert sent["confidential"] and sent["due_date"] == "2027-01-15" and sent["title"] == "Mettre à jour log4j-core 2.14.1 → 2.16.0 : CVE-2021-44228 (et 1 autre CVE)"
+    assert "**2.16.0**" in sent["description"] and "-DdepVersion=2.16.0" in sent["description"] and "CVE-2021-45046" in sent["description"] and "https://periskope.test/vulnerabilites/cve/CVE-2021-44228" in sent["description"]
+    assert first == {"iid": 12, "url": f"{GITLAB}/team-a/app/-/issues/12", "existing": False} and again["existing"] and sibling == again
     sheet = client.get("/api/v1/dt/cve/CVE-2021-44228").json()
-    assert sheet["issues"] == [{"instance": "gl", "path": "team-a/app", "iid": 12, "url": f"{GITLAB}/team-a/app/-/issues/12"}] and sheet["issue_instances"] == ["gl"]
+    assert sheet["issues"] == [{"instance": "gl", "path": "team-a/app", "iid": 12, "url": f"{GITLAB}/team-a/app/-/issues/12", "state": "opened", "assignees": [], "mrs": 0}] and sheet["issue_instances"] == ["gl"]
+    # A third CVE only the next major version fixes: the issue of the first two is not its own, and its own asks for that version. Names
+    # come from SBOMs: what one of them holds never becomes a GitLab command.
+    async def third():
+        pool = await connect(os.environ["PERISKOPE_DATABASE_URL"])
+        await pool.execute("INSERT INTO dt_findings (project, component, vuln, key, cve, severity, title, component_name, component_version, purl, ghsa)"
+                           " VALUES ('i-app', 'c1', 'v3', 'CVE-2099-0333', true, 'high', E'Titre\\n/close', 'org.apache.logging.log4j:log4j-core', '2.14.1',"
+                           " 'pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1', ARRAY['GHSA-3333-3333-3333']) ON CONFLICT DO NOTHING")
+        await pool.execute("INSERT INTO vuln_osv (id, affected) VALUES ('GHSA-3333-3333-3333', $1) ON CONFLICT (id) DO UPDATE SET affected = $1",
+                           [{"package": {"ecosystem": "Maven", "name": "org.apache.logging.log4j:log4j-core"}, "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "3.0.0"}]}]}])
+        await pool.execute("UPDATE dt_projects SET name = E'team-a/app\\n/assign @chef' WHERE uuid = 'i-app'")
+        await pool.close()
+    asyncio.run(third())
+    win = client.get("/api/v1/dt/quickwins?instance=gl&project=team-a/app").json()
+    line = next(w for w in win if w["component"].endswith("log4j-core") and w["version"] == "2.14.1")
+    assert (line["target"], line["beyond"], line["fixed"]) == ("2.16.0", "3.0.0", 2)
+    with respx.mock(assert_all_called=False) as gl:
+        own = gl.post(f"{GITLAB}/api/v4/projects/7/issues").mock(return_value=httpx.Response(201, json={"iid": 13, "web_url": f"{GITLAB}/team-a/app/-/issues/13"}))
+        assert client.post(url.replace("CVE-2021-44228", "CVE-2099-0333")).json()["iid"] == 13
+    asked = json.loads(own.calls[0].request.content)
+    assert asked["title"].startswith("Mettre à jour log4j-core 2.14.1 → 3.0.0 : CVE-2099-0333") and "version majeure" in asked["description"]
+    assert not [x for x in asked["description"].splitlines() if x.startswith("/")]
+    # On a CVE's sheet, the version that removes it, with its own deadline (none here), not that of its neighbours.
+    sheet = client.get("/api/v1/dt/quickwins?key=CVE-2099-0333").json()[0]
+    assert (sheet["target"], sheet["deadline_at"], line["deadline_at"][:10]) == ("3.0.0", None, "2027-01-15")
+    # The list of updates says who is on it.
+    win = client.get("/api/v1/dt/quickwins?key=CVE-2021-45046").json()[0]
+    held = win["projects"][0]
+    assert (win["target"], held["issue"], held["can_issue"]) == ("2.16.0", {"iid": 12, "url": f"{GITLAB}/team-a/app/-/issues/12", "state": "opened", "assignees": [], "mrs": 0}, True)
+
+    # Two people click at the same moment: the second is asked to wait, and GitLab gets one issue.
+    async def forget():
+        pool = await connect(os.environ["PERISKOPE_DATABASE_URL"])
+        await pool.execute("DELETE FROM cve_issues")
+        await pool.close()
+    asyncio.run(forget())
+
+    async def slowly(_):
+        await asyncio.sleep(0.5)
+        return httpx.Response(201, json={"iid": 14, "web_url": "https://gitlab.test/i/14"})
+    with respx.mock(assert_all_called=False) as gl, ThreadPoolExecutor(2) as two:
+        one = gl.post(f"{GITLAB}/api/v4/projects/7/issues").mock(side_effect=slowly)
+        assert sorted(r.status_code for r in two.map(lambda _: client.post(url), range(2))) == [200, 409] and one.call_count == 1
+        assert client.post(url).json() == {"iid": 14, "url": "https://gitlab.test/i/14", "existing": True}

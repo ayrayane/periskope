@@ -37,6 +37,12 @@ async def facts(db: asyncpg.Pool | asyncpg.Connection, key: str) -> dict[str, An
     return row
 
 
+def recorded(action: str, update: str) -> str:
+    """The update, each decision it closes written to the audit log: nobody decided it, the auditor still reads when and why it ended."""
+    return (f"WITH done AS ({update} RETURNING id, key, closed_reason) INSERT INTO audit_log (actor, action, target, after)"
+            f" SELECT 'periskope', '{action}', 'cve:' || key, jsonb_build_object('id', id, 'reason', closed_reason) FROM done")
+
+
 def fr(number: str) -> str:
     """A number in SQL written the French way, one decimal: 60,0."""
     return f"replace(round({number}, 1)::text, '.', ',')"
@@ -48,9 +54,9 @@ async def lapse(db: asyncpg.Pool) -> dict[str, int]:
     threshold = (await hot.load(db)).epss_high_pct / 100
     now = FACTS.format(key="d.key")
     was_epss, was_cvss = fr("(d.snapshot->>'epss')::numeric * 100"), fr("(d.snapshot->>'cvss')::numeric")
-    lapsed = await db.execute(
-        "UPDATE cert_decisions d SET status = 'lapsed', closed_at = now(), closed_reason = w.reason FROM ("
-        "  SELECT d.id, coalesce(CASE"
+    lapsed = await db.execute(recorded("decision.lapse",
+        "UPDATE cert_decisions SET status = 'lapsed', closed_at = now(), closed_reason = w.reason FROM ("
+        "  SELECT d.id AS decision, coalesce(CASE"
         # A raise already says the threat is worse, a retained source is about the score: a worse threat lifts neither.
         "   WHEN d.direction IN ('raise', 'source') THEN NULL"
         "   WHEN n.kev AND NOT coalesce((d.snapshot->>'kev')::boolean, false) THEN 'entrée dans KEV'"
@@ -62,7 +68,7 @@ async def lapse(db: asyncpg.Pool) -> dict[str, int]:
         f"    THEN 'score CVSS revu de ' || {was_cvss} || ' à ' || {fr('n.cvss::numeric')}"
         "  END, CASE WHEN d.direction = 'source' AND n.vectors <> coalesce(d.snapshot->'vectors', n.vectors) THEN 'une source a revu son score' END) AS reason"
         f"  FROM cert_decisions d, LATERAL ({now}) n WHERE d.status = 'active') w"
-        " WHERE d.id = w.id AND w.reason IS NOT NULL")
-    expired = await db.execute(
-        "UPDATE cert_decisions SET status = 'expired', closed_at = now(), closed_reason = 'durée écoulée' WHERE status = 'active' AND expires_at <= now()")
+        " WHERE cert_decisions.id = w.decision AND w.reason IS NOT NULL"))
+    expired = await db.execute(recorded("decision.expire",
+        "UPDATE cert_decisions SET status = 'expired', closed_at = now(), closed_reason = 'durée écoulée' WHERE status = 'active' AND expires_at <= now()"))
     return {"lapsed": int(lapsed.split()[-1]), "expired": int(expired.split()[-1])}

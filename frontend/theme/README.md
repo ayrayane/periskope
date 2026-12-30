@@ -14,7 +14,7 @@ CSS variables only. A fork restyles Periskope by redefining them in its own file
 
 Write one file of variables, in this order:
 
-1. Surfaces and text: `--color-surface-*`, `--color-page-1…4` (the page gradient), `--color-ink*`.
+1. Surfaces and text: `--color-surface-*`, `--color-band-*` (the band behind the header and the page heads), `--color-ink*`.
 2. Borders: `--color-line`, `--color-line-strong`.
 3. Primary action: `--color-primary`, and `--color-on-primary` readable on it. Accent (links, selection): `--color-accent*`.
 4. Status: `--color-success|warning|danger` (fills), their `-ink` (text) and `-soft` (backgrounds); `--color-unknown*`.
@@ -27,7 +27,7 @@ Write one file of variables, in this order:
 :root[data-theme="acme"] {
   --color-primary: #7a1f5c;
   --color-accent: #9b2c74;
-  --color-page-1: #faf7f9; --color-page-2: #faf7f9; --color-page-3: #faf7f9; --color-page-4: #faf7f9;
+  --color-band-1: #2a0a1f; --color-band-2: #3f1030; --color-band-3: #571742;
   --radius-card: 8px;
 }
 :root[data-theme="acme"].dark {
@@ -51,8 +51,10 @@ No component takes a `variant` or a `style` prop for this: a different look is a
 | `--color-primary` / `--color-on-primary` | `#111114` / white | `#f5f5f7` / `#111114` | Ink pills: primary buttons, the current tab, filter and menu entry |
 | `--color-accent` (+ `-hover`, `-soft`, `on-accent`) | `#0066cc` | `#2997ff` | Links, selection, a figure's default tone |
 | `--color-focus` | `#0a84ff` | `#64b5ff` | Focus ring, a chart's comparison series |
-| `--color-surface-page` | `#f5f5f7` | `#000000` | Behind everything (under the gradient) |
-| `--color-page-1…4` | pastel stops | night stops | The page's gradient |
+| `--color-surface-page` | `#f4f6fa` | `#0b0e13` | Behind everything |
+| `--color-band-1…3` | deep blue stops | darker blue stops | The band behind the header and each page's head, top to bottom |
+| `--color-band-glow`, `--color-band-swell` | light blue, 14 and 44 % | 16 and 50 % | The light on its horizon and the swell drawn over it (`swell.svg`); `transparent` removes them |
+| `--color-band-ink-muted`, `-accent`, `-raised`, `-line` | same in both modes | | Hints, links, controls and lines on the band, whose text takes the dark roles in both modes |
 | `--color-surface-card` | white | `#16161e` | Cards, panels, tables |
 | `--color-surface-raised` | white | `#1c1c1e` | Fields, popovers |
 | `--color-surface-inset` | `#f0f0f3` | `#2c2c2e` | Wells, grey badges, hover rows |
@@ -62,6 +64,7 @@ No component takes a `variant` or a `style` prop for this: a different look is a
 | `--color-unknown`, `-soft` | `#8034a8` | `#d48cff` | Unknown is never a failure: its own hue |
 | `--color-neutral` | `#c7c7cc` | `#7c7c80` | A bar segment with no value |
 | `--color-chart` | `#8b7cf6` | `#a99bff` | The main series of a chart |
+| `--color-flow-in` / `--color-flow-out` | `#eb6834` / `#2a78d6` | `#d95926` / `#3987e5` | What comes in and what goes out (CVEs that arrive, CVEs corrected): two hues every reader tells apart, never a status |
 | `--color-sev-*` | GitLab's | GitLab's | Severities, as GitLab's vulnerability report draws them |
 | `--color-family-1…5` | validated palette | validated palette | The five DSOMM families |
 

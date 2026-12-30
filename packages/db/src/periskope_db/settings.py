@@ -34,6 +34,8 @@ async def load(db: asyncpg.Pool | asyncpg.Connection) -> Settings:
 
 async def save(db: asyncpg.Pool, changes: dict[str, Any], author: str) -> Settings:
     merged = Settings(**{**(await load(db)).model_dump(), **changes})  # validates the whole set
+    if not merged.sla_immediate_days <= merged.sla_out_of_cycle_days <= merged.sla_scheduled_days:
+        raise ValueError("les délais de correction restent dans l'ordre : Immédiat au plus égal à Hors cycle, lui-même au plus égal à Planifié")
     async with db.acquire() as conn, conn.transaction():
         for key in changes:
             await conn.execute(

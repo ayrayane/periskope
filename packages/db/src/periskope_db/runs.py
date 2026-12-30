@@ -1,6 +1,7 @@
 """Run lifecycle: one active run per project and branch, written once, project state updated in the same transaction."""
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, time, timedelta, tzinfo
 from typing import Any
 
@@ -70,7 +71,8 @@ async def succeed(
             return  # cancelled meanwhile: a run is never rewritten
         # A reused analysis keeps no raw evidence, only the pointer to the original.
         if not fingerprint_reused:
-            await conn.execute("INSERT INTO run_evidence (run_id, evidence) VALUES ($1, $2)", run_id, evidence)
+            # Some of it is copied from YAML files, where an unquoted « 2026-03-01 » is a date, not a text.
+            await conn.execute("INSERT INTO run_evidence (run_id, evidence) VALUES ($1, $2)", run_id, json.loads(json.dumps(evidence, default=str)))
             await conn.execute(
                 "INSERT INTO fingerprints (project_id, commit_sha, settings_hash, sonar_analysis_id, run_id, results) VALUES ($1, $2, $3, $4, $5, $6)"
                 " ON CONFLICT (project_id, commit_sha, settings_hash) DO UPDATE SET run_id = excluded.run_id, results = excluded.results,"

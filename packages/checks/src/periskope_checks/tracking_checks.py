@@ -68,7 +68,7 @@ async def sca(ctx: Context) -> Outcome:
     return Outcome.fail("aucune analyse des dépendances : ni SBOM dans Dependency-Track, ni rapport Dependency Scanning récent")
 
 
-@check("ledger.sla", Depends.LIVE, "Corriger, ou traiter dans Dependency-Track ou GitLab, les vulnérabilités dont le délai est dépassé.")
+@check("ledger.sla", Depends.LIVE, "Corriger les vulnérabilités dont le délai est dépassé, ou dire dans le fichier VEX du dépôt pourquoi elles ne vous touchent pas.")
 async def sla(ctx: Context) -> Outcome:
     rows, skip = ledger(ctx)
     if skip:

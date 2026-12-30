@@ -42,7 +42,8 @@ image:
 
 host: periskope.example.com
 podLabels: {}                     # extra labels on every pod (team, cost centre, the label a NetworkPolicy lets out to GitLab); "" drops one a shared file set
-# Score-drop alerts: name of a Secret holding the webhook in key `url` (Mattermost incoming webhook or any JSON endpoint). Empty: no alerts.
+# Alerts (a CVE to fix now or past its deadline, a score drop, a stale CVE source, a refused token, and where the tenant stands every Monday):
+# name of a Secret holding the webhook in key `url` (Mattermost incoming webhook or any JSON endpoint). Empty: no alerts.
 alerts:
   secret: ""
 # Exploitation feeds read each night: they set each CVE's priority. Empty: priority follows GitLab's severity alone.
@@ -165,7 +166,7 @@ scheduler:
   # A failed nightly analysis is queued again an hour later, up to this many attempts in all; then it stays failed and one alert
   # per instance and night names the projects. Raise it for an instance whose collector restarts often, lower it to alert sooner.
   nightlyTries: 3
-  resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 256Mi } }
+  resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 512Mi } }
 timezone: Europe/Paris
 
 networkPolicy:

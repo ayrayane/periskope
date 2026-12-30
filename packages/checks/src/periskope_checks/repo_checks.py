@@ -5,7 +5,7 @@ import re
 
 from periskope_core.models import Outcome
 
-from periskope_checks.context import DOCKERFILE, NOT_PRODUCT, Context
+from periskope_checks.context import DOCKERFILE, FROM, NOT_PRODUCT, Context
 from periskope_checks.registry import Depends, check
 
 # Manifest → lock files that pin it.
@@ -65,7 +65,7 @@ async def pinning_images(ctx: Context) -> Outcome:
     stages: set[str] = set()
     loose = []
     for path, text in texts.items():
-        for m in re.finditer(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", text, re.IGNORECASE | re.MULTILINE):
+        for m in FROM.finditer(text):
             image, alias = m.group(1), m.group(2)
             if image.lower() in stages or image == "scratch" or "$" in image:
                 pass

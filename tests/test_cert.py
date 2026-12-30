@@ -7,7 +7,7 @@ import sys
 from datetime import datetime, timedelta
 
 import pytest
-from periskope_db import Viewer, connect, decisions, environment
+from periskope_db import Viewer, connect, decisions, environment, vulns
 
 sys.path.insert(0, os.path.dirname(__file__))
 from test_dtrack import FINDINGS as DT_FINDINGS
@@ -165,6 +165,9 @@ def test_cert_decisions(ctx, database_url):
     asyncio.run(lapse(database_url))
     lapsed = api.get("/api/v1/cves/CVE-2099-1001/context").json()["decisions"][0]
     assert (lapsed["status"], lapsed["closed_reason"]) == ("lapsed", "entrée dans KEV")
+    # Nobody lifted it: the audit log still says when and why.
+    entry = api.get("/api/v1/admin/audit?action=decision.lapse").json()["items"][0]
+    assert (entry["actor"], entry["target"], entry["after"]["reason"]) == ("periskope", "cve:CVE-2099-1001", "entrée dans KEV")
     # Exploited by a ransomware campaign: immediate, whatever else.
     assert where(api, "CVE-2099-1001")["team-a/app"]["response"] == "immediate"
     assert [x["key"] for x in api.get("/api/v1/cert/queue").json()["lapsed"]] == ["CVE-2099-1001"]
@@ -292,8 +295,14 @@ def test_deadline_runs_from_kev_when_it_comes_after_the_detection(ctx, database_
     api.who["v"] = CERT
     key = "CVE-2099-1001"                 # detected 30 days ago
 
+    async def follow():
+        pool = await connect(database_url)
+        await vulns.ledger(pool)
+        await pool.close()
+
     def started():
-        """When the deadline of team-a/app runs from, and whether it is past."""
+        """When the deadline of team-a/app runs from, and whether it is past, once the scheduler has passed."""
+        asyncio.run(follow())
         app = where(api, key)["team-a/app"]
         listed = next(x for x in api.get("/api/v1/vulnerabilities").json()["items"] if x["key"] == key)
         assert listed["deadline_at"] == min(p["deadline_at"] for p in where(api, key).values())      # the list and the projects give one date

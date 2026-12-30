@@ -10,7 +10,7 @@ from typing import Any
 import yaml
 from periskope_core.models import Outcome
 
-from periskope_checks.context import ATTESTATION_PROJECT, REVIEW_FILE, Context
+from periskope_checks.context import ATTESTATION_PROJECT, REVIEW_FILE, Context, TeamYaml
 from periskope_checks.registry import Depends, check
 from periskope_checks.supply_checks import ts
 
@@ -45,7 +45,7 @@ async def role_attribution(ctx: Context) -> Outcome:
     if found is None:
         return Outcome.fail(f"{len(privileged)} compte(s) à privilèges, et aucune organisation approuvée qui leur attribue un rôle", privilegies=privileged)
     try:
-        doc = yaml.safe_load(found[1]) or {}
+        doc = yaml.load(found[1], TeamYaml) or {}
     except yaml.YAMLError:
         return Outcome.fail(f"organisation de {found[0]} illisible (YAML)")
     declared = accounts(doc) if isinstance(doc, dict) else set()
@@ -107,7 +107,7 @@ async def annual_review(ctx: Context) -> Outcome:
     if not text:
         return Outcome.fail(f"aucune revue annuelle {ATTESTATION_PROJECT}/{REVIEW_FILE} dans les groupes au-dessus du projet")
     try:
-        doc = yaml.safe_load(text) or {}
+        doc = yaml.load(text, TeamYaml) or {}
         signed = doc["date"] if isinstance(doc.get("date"), date) else date.fromisoformat(str(doc.get("date")))
     except (yaml.YAMLError, ValueError, AttributeError):
         return Outcome.fail(f"revue annuelle de {sec['group']} illisible (YAML, date)")

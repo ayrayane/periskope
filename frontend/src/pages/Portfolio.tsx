@@ -5,7 +5,7 @@ import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-qu
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, Check, DEMO, DtWork, Instance, meQuery, ProjectRow, Summary } from "../api";
+import { api, Check, copyText, DEMO, DtWork, Instance, meQuery, ProjectRow, Summary } from "../api";
 import GroupNav, { ScopeCrumbs, useScopeData } from "../components/GroupNav";
 import { Help } from "../components/Help";
 import { ENVS, EnvFilter, ExportBar, HeatmapCard, OverviewCards, scopeQuery, TrendCard } from "../components/Pilot";
@@ -14,6 +14,8 @@ import Radar from "../components/Radar";
 import { compareBy, SortTh, useSort, useUrlSearch } from "../components/TableTools";
 import { dimension, practice } from "../labels";
 import { FAMILIES, FamilyIcon, familySlot } from "../components/Dsomm";
+import { DtNotice } from "../components/Dtrack";
+import { UpdatesCard } from "../components/Updates";
 import { span } from "../components/Vulns";
 import Welcome, { useWelcome } from "../components/Welcome";
 
@@ -48,9 +50,8 @@ export default function Portfolio() {
     },
     initialPageParam: "",
     getNextPageParam: (last) => last.next_cursor ?? undefined,
-    // Coming back keeps the list for 30 s and refetches at most 10 pages, never the whole scroll history.
+    // Coming back keeps the list for 30 s. Every page stays: dropping the first ones made the top of a long list vanish.
     staleTime: 30_000,
-    maxPages: 10,
     placeholderData: keepPreviousData,
   });
   const rows = projects.data?.pages.flatMap((p) => p.items) ?? [];
@@ -93,7 +94,7 @@ export default function Portfolio() {
   const instance = params.get("instance") ?? undefined, namespace = params.get("namespace") ?? undefined, env = params.get("env") ?? undefined;
   const scopeQs = scopeQuery(instance, namespace, env);
   const summary = useQuery({ queryKey: ["projects-summary", scopeQs], queryFn: () => api<Summary>(`/projects/summary?${scopeQs}`), staleTime: 30_000, placeholderData: keepPreviousData });
-  const dt = useQuery({ queryKey: ["dt-work", scopeQs], queryFn: () => api<DtWork>(`/dt/work?${scopeQs}`), staleTime: 60_000 }).data;
+  const dtWork = useQuery({ queryKey: ["dt-work", scopeQs], queryFn: () => api<DtWork>(`/dt/work?${scopeQs}`), staleTime: 60_000 }), dt = dtWork.data;
   const { instances, groups, groupsRead } = useScopeData();
   const inst = instances.find((i) => i.slug === instance);
   const title = namespace ? namespace.split("/").at(-1)! : inst?.name ?? (instance && instances.length ? instance : instance ? "" : "Tableau de bord");
@@ -129,19 +130,20 @@ export default function Portfolio() {
   const overdue = Object.values(s?.vulns?.overdue ?? {}).reduce((a, b) => a + b, 0);
   // The work a lead has to hand out, most urgent first; a line appears only when there is something behind it, and never repeats a tile.
   const work = (!s ? [] : [
-    [s.vulns?.by_response.immediate ?? 0, "Vulnérabilités à traiter en Immédiat", `Exploitées ou très probablement exploitées, en prod : à corriger en ${s.vulns?.sla_hours.immediate ? span(s.vulns.sla_hours.immediate) : "7 j"}`, `/vulnerabilites?reponse=immediate&${scopeQs}`],
-    [overdue, "Vulnérabilités hors délai", "Ouvertes depuis plus longtemps que le délai de leur réponse SSVC", `/vulnerabilites?retard=1&${scopeQs}`],
-    [dt?.no_sbom?.length ?? 0, "Déployées sans SBOM", "Briques qui tournent sans SBOM dans Dependency-Track : leur zéro CVE ne prouve rien", `/vulnerabilites?vue=versions&${scopeQs}`],
-    [dt?.by_tag?.length ?? 0, "Déployées par tag", "Briques déployées par tag et non par digest : l'image peut changer sans que le SBOM suive", `/vulnerabilites?vue=versions&${scopeQs}`],
+    [s.vulns?.by_response.immediate ?? 0, "Vulnérabilités à corriger tout de suite", `Exploitées ou très probablement exploitées, en prod : ${s.vulns?.sla_hours.immediate ? span(s.vulns.sla_hours.immediate) : "7 j"} pour corriger${s.vulns?.overdue.immediate ? `, ${s.vulns.overdue.immediate} déjà hors délai` : ""}`, `/vulnerabilites?reponse=immediate&${scopeQs}`],
+    [overdue, "Vulnérabilités hors délai", "Leur délai de correction est passé", `/vulnerabilites?retard=1&${scopeQs}`],
+    [dt?.no_sbom?.length ?? 0, "Déployées sans SBOM", "Ce qui tourne sans SBOM dans Dependency-Track : son zéro CVE ne prouve rien", `/vulnerabilites?vue=versions&${scopeQs}`],
+    [dt?.by_tag?.length ?? 0, "Déployées par tag", "Déployées par tag et non par digest : l'image peut changer sans que le SBOM suive", `/vulnerabilites?vue=versions&${scopeQs}`],
     [dt?.expired_exceptions ?? 0, "Exceptions expirées", "Risques acceptés dont l'échéance est passée : à revoir avec le référent et le RSSI", `/vulnerabilites?vue=exceptions&${scopeQs}`],
     [dt?.stale_sources?.length ?? 0, "Sources de CVE pas à jour", `Plus de 2 jours sans mise à jour (${dt?.stale_sources?.map((x) => x.name).join(", ")}) : les nouvelles CVE ne sont plus signalées`, `/vulnerabilites?${scopeQs}`],
     [s.declining, "En recul sur 30 jours", "Projets dont le score a baissé depuis un mois", tabUrl("inventaire", { trend: "down" })],
-    [dt?.no_purl?.length ?? 0, "Composants sans purl", "Briques dont des composants n'ont pas de purl : Dependency-Track ne les rapproche d'aucune CVE (souvent internes, à vérifier)", `/vulnerabilites?vue=versions&${scopeQs}`],
+    [dt?.no_purl?.length ?? 0, "Composants sans identifiant de paquet", "Sans purl, Dependency-Track ne les rapproche d'aucune CVE. Souvent des composants internes, à vérifier", `/vulnerabilites?vue=versions&${scopeQs}`],
   ] as [number, string, string, string][]).filter(([n]) => n > 0);
   const workCard = (
     <section className="card work" aria-labelledby="work-title">
       <h2 id="work-title">Travail à faire</h2>
-      <p className="card-sub">Ce qui demande une action dans ce périmètre, le plus urgent d'abord. Chaque ligne ouvre la liste concernée.</p>
+      <p className="card-sub">Ce qui demande une action dans ce périmètre, le plus urgent d'abord. Une CVE compte une fois par projet touché. Chaque ligne ouvre la liste concernée.
+        {s?.vulns && <> <Link to={`/vulnerabilites?${new URLSearchParams([["vue", "suivi"], ...new URLSearchParams(scopeQs)])}`}>Voir qui est en retard, équipe par équipe</Link></>}</p>
       {work.length === 0 ? <p className="trend-ok">Rien à signaler.</p> : (
         <ul className="work-list">
           {work.map(([n, label, sub, to]) => (
@@ -171,7 +173,10 @@ export default function Portfolio() {
           s ? `${s.never} jamais analysé${s.never > 1 ? "s" : ""} · ${s.failed} en échec` : "– jamais analysés · – en échec")}
       </div>
       {nothing}
+      <DtNotice />
+      {dtWork.isError && <QueryError q={dtWork} />}
       {/* Where it stands, then what to do, then where to look: one card per workspace, group or subgroup, the most urgent first. */}
+      {dt?.configured && (!s || s.total > 0) && <UpdatesCard qs={new URLSearchParams(scopeQs)} />}
       {s && s.total > 0 && workCard}
       <OverviewCards instance={instance} namespace={namespace} env={env} instances={instances} />
       {s && s.total > 0 && (
@@ -272,7 +277,7 @@ export default function Portfolio() {
                   <div role="cell"><PracticeCell p={p.practices} /></div>
                   <div role="cell" className="urgent">{!p.vulns ? <span className="muted small">Non mesurées</span> : p.immediate + p.overdue === 0 ? <span className="muted small">Aucune</span> : <>
                     {p.immediate > 0 && <span className="badge tone-fail">{p.immediate} en Immédiat</span>}
-                    {p.overdue > 0 && <span className="badge tone-warn">{p.overdue} hors délai</span>}</>}</div>
+                    {p.overdue > 0 && <span className="badge tone-fail">{p.overdue} hors délai</span>}</>}</div>
                   <div role="cell">{p.last_success_at && <span className="num-cell">{when(p.last_success_at)}</span>}{p.last_error ? <><span className="badge tone-not_applicable" title="L'analyse n'a pas pu lire ses sources ; le score affiché est celui de la dernière analyse réussie.">En échec</span>
                     <span className="small muted cell-note" title={p.last_error}>{p.last_error}</span></> : p.last_status === "running" || p.last_status === "queued" ? <span className="badge tone-running">En cours</span> : p.score == null ? <span className="muted small">Jamais analysé</span> : <Freshness at={p.last_success_at} />}</div>
                 </div>
@@ -350,7 +355,7 @@ export function Gaps({ gaps: every }: { gaps: Summary["gaps"] }) {
   // The scope's plan as a GitLab checklist: pasted into a group issue, the lead hands it out there.
   const copy = async () => {
     const md = rows.map((g) => `- [ ] ${practice(g.activity)} (niveau ${g.level}) : ${g.missing} projet${g.missing > 1 ? "s" : ""} sur ${g.measured}`).join("\n");
-    try { await navigator.clipboard.writeText(md); setCopied("Liste copiée : collez-la dans une issue du groupe."); }
+    try { await copyText(md); setCopied("Liste copiée : collez-la dans une issue du groupe."); }
     catch { setCopied("Copie refusée par le navigateur."); }
   };
   return (

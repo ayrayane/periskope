@@ -3,18 +3,13 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import csv
-import io
 import json
-import math
-import re
 import time
 from collections import Counter
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
-from zoneinfo import ZoneInfo
 
 import asyncpg
 from arq import create_pool
@@ -35,7 +30,7 @@ from periskope_core.settings import env, queue
 from periskope_db import Viewer, connect, runs
 from periskope_db import scope as scope_db
 from periskope_db import settings as hot
-from periskope_db.vulns import EPSS, FINDINGS, KEV, RESPONSES, SEVERITY, Rules, overdue, rules
+from periskope_db.vulns import DETECTED, EPSS, HELD, KEV, OPEN_LINES, RESPONSES, SEVERITY, applies, rules
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -43,7 +38,9 @@ from periskope_api import admin as admin_routes
 from periskope_api import cert as cert_routes
 from periskope_api import dtrack as dt_routes
 from periskope_api import fixit as fixit_routes
+from periskope_api import tracking as tracking_routes
 from periskope_api.auth import Settings, Verifier, viewer
+from periskope_api.sheet import table, when, whole, zone
 
 BRANCH_WAIT_S = 3.0
 state: dict[str, Any] = {}
@@ -302,7 +299,7 @@ class ListFilters:
         if self.foundation_missing:
             conds.append(FOUNDATION_MISSING)
         if self.trend:
-            conds.append(f"s.score {'>' if self.trend == 'up' else '<'} {BEFORE} {'+' if self.trend == 'up' else '-'} 1")
+            conds.append(f"NOT {UNMEASURED} AND s.score {'>' if self.trend == 'up' else '<'} {BEFORE} {'+' if self.trend == 'up' else '-'} 1")
         if self.vuln_coverage:
             conds.append(f"{COVERAGE} = {arg(self.vuln_coverage)}")
         return conds
@@ -354,10 +351,8 @@ async def list_projects(
         f" FROM projects p LEFT JOIN project_status s ON s.project_id = p.id"
         f" WHERE {' AND '.join(conds)} ORDER BY {order} LIMIT {limit + 1}) page", *params, NAMES, LEVELS)
     # What is urgent, for this page's projects only; `vulns` null says it is not measured.
-    r = await rules(state["db"])
     urgent = {x["id"]: x for x in await state["db"].fetch(
-        f"SELECT p.id, {urgent_counts(r, '$2')} FROM projects p JOIN project_status s ON s.project_id = p.id, {FINDINGS}"
-        " WHERE p.id = ANY($1::bigint[]) GROUP BY p.id", [x["id"] for x in rows[:limit]], list(r.hours))}
+        f"SELECT p.id, {URGENT} FROM {OPEN_LINES} WHERE p.id = ANY($1::bigint[]) GROUP BY p.id", [x["id"] for x in rows[:limit]])}
     items = [{**dict(x), **{k: urgent[x["id"]][k] if x["id"] in urgent else 0 for k in ("immediate", "overdue")}} for x in rows[:limit]]
     nxt = None
     if len(rows) > limit:
@@ -370,10 +365,8 @@ async def list_projects(
 SEVERITIES = ("critical", "high", "medium", "low", "info", "unknown")
 
 
-def urgent_counts(r: Rules, timed: str) -> str:
-    """The two urgent figures of a scope: to fix now, and past the deadline. `timed`: the responses with one, « deferred » has none."""
-    return (f"count(*) FILTER (WHERE {r.response} = 'immediate') AS immediate,"
-            f" count(*) FILTER (WHERE {r.response} = ANY({timed}) AND {overdue(r)}) AS overdue")
+# The two urgent figures of a scope: to fix now, and past the deadline.
+URGENT = "count(*) FILTER (WHERE l.response = 'immediate') AS immediate, count(*) FILTER (WHERE l.deadline_at < now()) AS overdue"
 
 
 def vuln(severity: str) -> str:
@@ -438,9 +431,9 @@ async def projects_summary(me: Me, instance: str | None = None, namespace: str |
         # The foundation over the measured projects only, as the headline: a failed analysis is counted in unmeasured, not here.
         f" count(*) FILTER (WHERE s.foundation AND NOT {UNMEASURED}) AS foundation_ok, count(*) FILTER (WHERE s.statuses IS NOT NULL AND NOT {UNMEASURED} AND NOT s.foundation) AS foundation_missing,"
         f" count(*) FILTER (WHERE {UNMEASURED}) AS unmeasured,"
-        f" count(*) FILTER (WHERE s.score > s.before + 1) AS improving, count(*) FILTER (WHERE s.score < s.before - 1) AS declining,"
-        f" count(s.before) AS compared,"
-        f" count(s.vulns) AS vulns_measured, count(s.statuses) AS with_statuses, {', '.join(f'sum({vuln(k)}) AS vulns_{k}' for k in SEVERITIES)}"
+        f" count(*) FILTER (WHERE s.score > s.before + 1 AND NOT {UNMEASURED}) AS improving, count(*) FILTER (WHERE s.score < s.before - 1 AND NOT {UNMEASURED}) AS declining,"
+        f" count(s.before) FILTER (WHERE NOT {UNMEASURED}) AS compared,"
+        f" count(s.vulns) AS vulns_measured, count(s.statuses) FILTER (WHERE NOT {UNMEASURED}) AS with_statuses, {', '.join(f'sum({vuln(k)}) AS vulns_{k}' for k in SEVERITIES)}"
         f" FROM (SELECT s.*, {FOUNDATION} AS foundation, {BEFORE} AS before FROM projects p LEFT JOIN project_status s ON s.project_id = p.id"
         f" WHERE {where} OFFSET 0) s", *params)
     # The open vulnerabilities of the scope, and the projects most exposed (critical first, then high).
@@ -452,7 +445,7 @@ async def projects_summary(me: Me, instance: str | None = None, namespace: str |
     vulns = {k: row.pop(f"vulns_{k}") or 0 for k in SEVERITIES}
     dims = await state["db"].fetch(
         "SELECT d.key AS dimension, avg(d.value::text::float) AS score FROM projects p JOIN project_state s ON s.project_id = p.id,"
-        f" jsonb_each(s.by_dimension) d WHERE {where} AND jsonb_typeof(d.value) = 'number' GROUP BY d.key ORDER BY d.key", *params)
+        f" jsonb_each(s.by_dimension) d WHERE {where} AND NOT {UNMEASURED} AND jsonb_typeof(d.value) = 'number' GROUP BY d.key ORDER BY d.key", *params)
     # Each practice of the scope up to its project's target level, counted by status in one pass over the statuses: the practices missing
     # somewhere (most missing first), and the average practices per analysed project by status, what the mean score stands for.
     n = len(params) + 1
@@ -462,7 +455,7 @@ async def projects_summary(me: Me, instance: str | None = None, namespace: str |
         f" count(*) FILTER (WHERE {st} = 'partial') AS partial, count(*) FILTER (WHERE {st} = 'not_implemented') AS not_done,"
         f" count(*) FILTER (WHERE {st} = 'unknown') AS unknown, count(*) FILTER (WHERE {st} NOT IN ('not_applicable', 'out_of_scope')) AS counted"
         f" FROM projects p JOIN project_state s ON s.project_id = p.id, jsonb_each(s.statuses) d, unnest(${n}::text[], ${n + 1}::int[]) AS lv(name, level)"
-        f" WHERE {where} AND lv.name = d.key AND lv.level <= p.target_level GROUP BY d.key", *params, NAMES, LEVELS)
+        f" WHERE {where} AND NOT {UNMEASURED} AND lv.name = d.key AND lv.level <= p.target_level GROUP BY d.key", *params, NAMES, LEVELS)
     gaps = sorted(({"activity": g["activity"], "level": g["level"], "missing": g["partial"] + g["not_done"], "partial": g["partial"], "measured": g["done"] + g["partial"] + g["not_done"]}
                    for g in per if g["partial"] + g["not_done"]), key=lambda g: (-g["missing"], g["level"], g["activity"]))
     analysed = row.pop("with_statuses")
@@ -470,16 +463,15 @@ async def projects_summary(me: Me, instance: str | None = None, namespace: str |
         ("done", "done"), ("partial", "partial"), ("missing", "not_done"), ("unknown", "unknown"), ("counted", "counted"))}} if analysed else None
     r = await rules(state["db"])
     late = await state["db"].fetch(
-        f"SELECT {r.response} AS response, count(*) AS n, count(*) FILTER (WHERE {overdue(r)}) AS overdue,"
-        f" count(f->>'detected_at') AS dated, count(*) FILTER (WHERE {KEV}) AS kev"
-        f" FROM projects p JOIN project_status s ON s.project_id = p.id, {FINDINGS} WHERE {where} GROUP BY 1", *params)
+        "SELECT l.response, count(*) AS n, count(*) FILTER (WHERE l.deadline_at < now()) AS overdue, count(*) FILTER (WHERE l.kev) AS kev"
+        f" FROM {OPEN_LINES} WHERE {where} GROUP BY 1", *params)
     feeds = {r_["name"]: dict(r_) for r_ in await state["db"].fetch("SELECT name, fetched_at, rows, published, error FROM vuln_feeds")}
     sources = [dict(x) for x in await state["db"].fetch("SELECT name, completed_at, error, via FROM vuln_sources ORDER BY via DESC, name")]
     cover = await state["db"].fetch(
         f"SELECT {COVERAGE} AS bucket, count(*) AS n FROM projects p LEFT JOIN project_status s ON s.project_id = p.id WHERE {where} GROUP BY 1", *params)
     lowest = await state["db"].fetch(
         "SELECT p.instance, p.path, s.score, s.coverage, s.last_success_at FROM projects p JOIN project_state s ON s.project_id = p.id"
-        f" WHERE {where} AND s.score IS NOT NULL ORDER BY s.score, p.path LIMIT 3", *params)
+        f" WHERE {where} AND s.score IS NOT NULL AND NOT {UNMEASURED} ORDER BY s.score, p.path LIMIT 3", *params)
     return {**row, "envs": dict(envs), "dimensions": {d["dimension"]: d["score"] for d in dims},
             # Each absent practice with its DSOMM family (dimension), the grouping of the profile.
             "gaps": [{**g, "dimension": ACTIVITIES[g["activity"]].dimension} for g in gaps], "lowest": [dict(r) for r in lowest],
@@ -492,7 +484,7 @@ async def projects_summary(me: Me, instance: str | None = None, namespace: str |
                       # By SSVC response, which sets the deadline; « deferred » has none.
                       "sla_hours": r.hours, "overdue": {k: sum(x["overdue"] for x in late if x["response"] == k) for k in r.hours},
                       "by_response": {k: sum(x["n"] for x in late if x["response"] == k) for k in RESPONSES},
-                      "dated": sum(x["dated"] for x in late if x["response"] in r.hours), "kev": sum(x["kev"] for x in late)} if measured else None,
+                      "dated": sum(x["n"] for x in late if x["response"] in r.hours), "kev": sum(x["kev"] for x in late)} if measured else None,
             # KEV and EPSS: configured or not, and when last read from the mirror.
             "feeds": {n: {"configured": bool(env(v, "")), **feeds.get(n, {})} for n, v in (("kev", "KEV_URL"), ("epss", "EPSS_URL"), ("certfr", "CERTFR_URL"))},
             # Every CVE source with its last completed update (Periskope's feeds, DT's mirrors): older than 2 days, new CVEs go unseen.
@@ -525,41 +517,45 @@ async def list_vulnerabilities(me: Me, instance: str | None = None, namespace: s
     if project:
         params.append(project)
         where += f" AND p.path = ${len(params)}"
-    measured = await state["db"].fetchval(
-        f"SELECT count(s.vuln_findings) FROM projects p JOIN project_status s ON s.project_id = p.id WHERE {where}", *params)
+    db = state["db"]
+    measured = await db.fetchval(f"SELECT count(s.vulns) FROM projects p JOIN project_status s ON s.project_id = p.id WHERE {where}", *params)
+    scope, scope_params = where, [*params]
     if q:
         params.append(q)
-        where += f" AND (strpos(lower(f->>'key'), lower(${len(params)})) > 0 OR strpos(lower(f->>'title'), lower(${len(params)})) > 0)"
+        where += f" AND (strpos(lower(l.key), lower(${len(params)})) > 0 OR strpos(lower(l.title), lower(${len(params)})) > 0)"
     # Filtered here, not in the page: past the 1 000 first, a severity the page filtered itself would come back incomplete.
     keep = []
     if severity:
         params.append(SEVERITIES.index(severity) + 1)
-        keep.append(f"min({RANK}) = ${len(params)}")
+        keep.append(f"min({rank("coalesce(l.severity, 'unknown')")}) = ${len(params)}")
     if contested:
         # The sources disagree on its CVSS score: the CERT arbitrates.
-        where += " AND coalesce((f->>'contested')::boolean, false)"
-    # shortcut: the 1 000 most severe and widespread; a search or a severity narrows the rest.
-    r = await rules(state["db"])
+        where += " AND l.contested"
     if response:
         params.append(RESPONSES.index(response) + 1)
-        keep.append(f"min({respond_rank(r.response)}) = ${len(params)}")
+        keep.append(f"min({respond_rank('l.response')}) = ${len(params)}")
     if late:
-        keep.append(f"bool_or({overdue(r)})")
+        keep.append("bool_or(l.deadline_at < now())")
     if kev:
-        keep.append(f"bool_or({KEV})")
+        keep.append("bool_or(l.kev)")
     having = f" HAVING {' AND '.join(keep)}" if keep else ""
-    rows = await state["db"].fetch(
-        f"SELECT f->>'key' AS key, bool_or((f->>'cve')::boolean) AS cve, min(f->>'title') AS title, min({RANK}) AS rank, count(*) AS projects,"
-        f" min({respond_rank(r.response)}) AS rrank, bool_or({KEV}) AS kev, max({EPSS}) AS epss, max(e.percentile) AS percentile,"
-        f" bool_or(cf.cve IS NOT NULL) AS certfr, bool_or(coalesce((f->>'contested')::boolean, false)) AS contested, bool_or(cd.id IS NOT NULL) AS decided,"
-        f" min((f->>'detected_at')::timestamptz) AS detected_at, count(*) FILTER (WHERE {overdue(r)}) AS overdue,"
+    # shortcut: the 1 000 most severe and widespread; a search or a severity narrows the rest.
+    rows = await db.fetch(
+        f"SELECT g.*, cf.cve IS NOT NULL AS certfr, e.percentile, coalesce(ep.score, e.score, (SELECT max(x.epss) FROM dt_findings x WHERE x.key = g.key)) AS epss FROM ("
+        f" SELECT l.key, min(l.title) AS title, min({rank("coalesce(l.severity, 'unknown')")}) AS rank, count(*) AS projects, min({respond_rank('l.response')}) AS rrank, bool_or(l.kev) AS kev,"
+        " bool_or(l.contested) AS contested, min(l.opened_at) AS detected_at, count(*) FILTER (WHERE l.deadline_at < now()) AS overdue,"
         # The earliest one: the date the CVE is worked towards, as on its sheet.
-        f" min({r.start} + make_interval(hours => {r.deadline})) AS deadline_at"
-        f" FROM projects p JOIN project_status s ON s.project_id = p.id, {FINDINGS} WHERE {where}"
-        f" GROUP BY 1{having} ORDER BY rrank, rank, overdue DESC, projects DESC, key LIMIT 1000", *params)
-    return {"measured": measured, "sla_hours": r.hours,
-            "items": [{**{k: x[k] for k in ("key", "cve", "title", "projects", "detected_at", "deadline_at", "overdue", "kev", "certfr", "contested", "decided", "epss", "percentile")},
-                       "severity": SEVERITIES[x["rank"] - 1], "response": RESPONSES[x["rrank"] - 1]} for x in rows]}
+        " min(l.deadline_at) AS deadline_at"
+        f" FROM {OPEN_LINES} WHERE {where} GROUP BY 1{having} ORDER BY rrank, rank, overdue DESC, projects DESC, key LIMIT 1000) g"
+        " LEFT JOIN vuln_certfr cf ON cf.cve = g.key LEFT JOIN vuln_epss e ON e.cve = g.key LEFT JOIN vuln_epss_peak ep ON ep.cve = g.key"
+        " ORDER BY rrank, rank, overdue DESC, projects DESC, key", *params)
+    # Those a decision of the cyber cell applies to in this scope.
+    decided = {x["key"] for x in await db.fetch(
+        f"SELECT DISTINCT d.key FROM cert_decisions d JOIN vuln_ledger l ON l.key = d.key AND l.closed_at IS NULL JOIN projects p ON p.id = l.project_id"
+        f" WHERE d.status = 'active' AND d.expires_at > now() AND d.direction <> 'source' AND {applies('d')} AND {scope}", *scope_params)}
+    return {"measured": measured, "sla_hours": (await rules(db)).hours,
+            "items": [{**{k: x[k] for k in ("key", "title", "projects", "detected_at", "deadline_at", "overdue", "kev", "certfr", "contested", "epss", "percentile")},
+                       "cve": x["key"].startswith("CVE-"), "decided": x["key"] in decided, "severity": SEVERITIES[x["rank"] - 1], "response": RESPONSES[x["rrank"] - 1]} for x in rows]}
 
 
 @api.get("/vulnerabilities/projects")
@@ -569,11 +565,11 @@ async def vulnerability_projects(me: Me, key: str = Query(..., max_length=300), 
     params.append(key)
     r = await rules(state["db"])
     rows = await state["db"].fetch(
-        f"SELECT p.instance, p.path, s.score, s.coverage, f->>'severity' AS severity, f->>'type' AS type, (f->>'detected_at')::timestamptz AS detected_at,"
-        f" {r.response} AS response, {KEV} AS kev, cf.cve IS NOT NULL AS certfr, {EPSS} AS epss, f->'envs' AS envs, f->'trees' AS trees, f->'components' AS components,"
+        f"SELECT p.instance, p.path, s.score, s.coverage, f->>'severity' AS severity, f->>'type' AS type, {DETECTED} AS detected_at,"
+        f" j.response AS response, {KEV} AS kev, cf.cve IS NOT NULL AS certfr, {EPSS} AS epss, f->'envs' AS envs, f->'trees' AS trees, f->'components' AS components,"
         f" {SEVERITY} AS env_severity, ve.base_score, ve.env_score, ve.vector AS env_vector, cd.id AS decision, coalesce((f->>'dev_only')::boolean, false) AS dev_only,"
-        f" {r.start} + make_interval(hours => {r.deadline}) AS deadline_at, coalesce({overdue(r)}, false) AS overdue FROM projects p JOIN project_status s ON s.project_id = p.id,"
-        f" {FINDINGS} WHERE {where} AND f->>'key' = ${len(params)} ORDER BY {RANK}, detected_at, p.instance, p.path LIMIT 1000", *params)
+        f" j.deadline_at, j.late AS overdue FROM projects p JOIN project_status s ON s.project_id = p.id,"
+        f" {r.found} WHERE {where} AND f->>'key' = ${len(params)} ORDER BY {RANK}, detected_at, p.instance, p.path LIMIT 1000", *params)
     return [dict(r) for r in rows]
 
 
@@ -585,12 +581,10 @@ async def vulnerabilities_by_project(me: Me, instance: str | None = None, namesp
     if q:
         params.append(q)
         where += f" AND strpos(lower(p.path), lower(${len(params)})) > 0"
-    r = await rules(state["db"])
-    by = lambda k: f"count(*) FILTER (WHERE {r.response} = '{k}')"
     rows = await state["db"].fetch(
-        f"SELECT p.instance, p.path, s.score, s.coverage, count(*) AS total, {', '.join(f'{by(k)} AS {k}' for k in RESPONSES)},"
-        f" count(*) FILTER (WHERE {overdue(r)}) AS overdue, count(*) FILTER (WHERE {KEV}) AS kev"
-        f" FROM projects p JOIN project_status s ON s.project_id = p.id, {FINDINGS} WHERE {where} GROUP BY p.id, s.score, s.coverage"
+        f"SELECT p.instance, p.path, s.score, s.coverage, count(*) AS total, {', '.join(f"count(*) FILTER (WHERE l.response = '{k}') AS {k}" for k in RESPONSES)},"
+        " count(*) FILTER (WHERE l.deadline_at < now()) AS overdue, count(*) FILTER (WHERE l.kev) AS kev"
+        f" FROM {OPEN_LINES} WHERE {where} GROUP BY p.id, s.score, s.coverage"
         f" ORDER BY {', '.join(f'{k} DESC' for k in RESPONSES)}, overdue DESC, total DESC, p.instance, p.path OFFSET {offset} LIMIT {limit + 1}", *params)
     items = [{"instance": r["instance"], "path": r["path"], "score": r["score"], "coverage": r["coverage"], "total": r["total"],
               "overdue": r["overdue"], "kev": r["kev"], "by_response": {k: r[k] for k in RESPONSES}} for r in rows[:limit]]
@@ -621,7 +615,7 @@ async def projects_trend(me: Me, instance: str | None = None, namespace: str | N
         " JOIN LATERAL (SELECT r.score, r.created_at FROM runs r WHERE r.project_id = p.id AND r.branch = p.default_branch"
         f" AND r.status = 'succeeded' AND r.score IS NOT NULL AND r.created_at < now() - make_interval(days => ${n + 1}::int)"
         " AND r.catalog_version = (SELECT l.catalog_version FROM runs l WHERE l.id = s.last_run_id) ORDER BY r.created_at DESC LIMIT 1) b ON true"
-        f" WHERE {where} AND s.score < b.score - ${n + 2}::real ORDER BY s.score - b.score, p.path LIMIT 10", *params, days, drop)
+        f" WHERE {where} AND NOT {UNMEASURED} AND s.score < b.score - ${n + 2}::real ORDER BY s.score - b.score, p.path LIMIT 10", *params, days, drop)
     return {"months": [dict(m) for m in months], "change": dict(change) if change else None, "declining": [dict(d) for d in declining]}
 
 
@@ -647,10 +641,7 @@ async def groups_overview(me: Me, instance: str | None = None, namespace: str | 
         f" avg(s.score) FILTER (WHERE NOT {UNMEASURED}) AS score, count(*) FILTER (WHERE {UNMEASURED}) AS unmeasured,"
         f" count(*) FILTER (WHERE {FOUNDATION_MISSING}) AS foundation_missing, count(s.vulns) AS vulns_measured"
         f" FROM projects p LEFT JOIN project_status s ON s.project_id = p.id WHERE {where} GROUP BY 1", *params)
-    r = await rules(db)
-    vulns = {x["key"]: x for x in await db.fetch(
-        f"SELECT {key} AS key, {urgent_counts(r, f'${len(params) + 1}')}"
-        f" FROM projects p JOIN project_status s ON s.project_id = p.id, {FINDINGS} WHERE {where} GROUP BY 1", *params, list(r.hours))}
+    vulns = {x["key"]: x for x in await db.fetch(f"SELECT {key} AS key, {URGENT} FROM {OPEN_LINES} WHERE {where} GROUP BY 1", *params)}
     return [{**dict(x), "immediate": (vulns.get(x["key"]) or {}).get("immediate", 0), "overdue": (vulns.get(x["key"]) or {}).get("overdue", 0)}
             for x in rows]
 
@@ -663,7 +654,7 @@ async def groups_heatmap(me: Me, instance: str | None = None, namespace: str | N
     rows = await state["db"].fetch(
         f"SELECT {key} AS key, d.key AS dimension, avg(d.value::text::float) AS score, count(DISTINCT p.id) AS projects"
         " FROM projects p JOIN project_state s ON s.project_id = p.id, jsonb_each(s.by_dimension) d"
-        f" WHERE {where} AND jsonb_typeof(d.value) = 'number' GROUP BY 1, 2 ORDER BY 1, 2", *params)
+        f" WHERE {where} AND NOT {UNMEASURED} AND jsonb_typeof(d.value) = 'number' GROUP BY 1, 2 ORDER BY 1, 2", *params)
     out: dict[str, dict] = {}
     for r in rows:
         row = out.setdefault(r["key"], {"key": r["key"], "projects": 0, "cells": {}})
@@ -674,12 +665,6 @@ async def groups_heatmap(me: Me, instance: str | None = None, namespace: str | N
 
 STATUS_FR = {"implemented": "en place", "partial": "partielle", "not_implemented": "absente", "unknown": "indéterminée",
              "not_applicable": "sans objet", "out_of_scope": "écartée"}
-
-
-def cell(value: Any) -> str:
-    """CSV cell safe to open in a spreadsheet: no formula injection from GitLab-controlled text."""
-    text = "" if value is None else str(value)
-    return "'" + text if text.lstrip(" ")[:1] in ("=", "+", "-", "@", "\t", "\r") else text
 
 
 @api.get("/projects/export.csv")
@@ -695,64 +680,29 @@ async def export_csv(me: Me, filters: Annotated[ListFilters, Depends()], instanc
     for c in CHECKS:
         by_activity.setdefault(c.activity, []).append(c)
 
-    async def lines():
-        buf = io.StringIO()
-        w = csv.writer(buf, delimiter=";")
-        # Dates a spreadsheet reads as dates, in the time zone the screens use, named in the header; whole numbers rounded as the
-        # screens do (Python rounds 12.5 to 12).
-        tz = env("TIMEZONE", "Europe/Paris")
+    def flat(r: asyncpg.Record) -> list[list]:
+        counts = Counter(v.get("status") for name, v in (r["statuses"] or {}).items() if name in ACTIVITIES and ACTIVITIES[name].level <= r["target_level"])
+        return [[r["instance"], r["namespace_path"], r["path"], " ".join(e for e in ENVS if e in r["topics"]), r["target_level"], whole(r["score"]), whole(r["coverage"]),
+                 when(r["last_success_at"]), r["last_error"], counts["implemented"], counts["partial"], counts["not_implemented"], counts["unknown"]]]
 
-        def when(at: datetime | None) -> str | None:
-            return at.astimezone(ZoneInfo(tz)).strftime("%Y-%m-%d %H:%M") if at else None
+    def each_practice(r: asyncpg.Record) -> list[list]:
+        # Practices the current referential no longer has (until re-analysis after an upgrade) are left out.
+        statuses = {name: v for name, v in (r["statuses"] or {}).items() if name in ACTIVITIES}
+        results = r["results"] or {}
+        run = (r["run_id"], (r["commit_sha"] or "")[:12], when(r["finished_at"]), r["catalog_version"])
+        # A project never analysed still has its line: its absence from the file would go unnoticed.
+        return [[r["instance"], r["namespace_path"], r["path"], None, None, None, None, "jamais analysé", None, None, None, None, None]] if not statuses else [
+            [r["instance"], r["namespace_path"], r["path"], labels.dimension(ACTIVITIES[name].dimension), labels.practice(name), ACTIVITIES[name].level,
+             "oui" if ACTIVITIES[name].level <= r["target_level"] else "non", STATUS_FR.get(v.get("status"), v.get("status")),
+             " | ".join(f"{c.title} : {results[c.id].get('message', '')}" for c in by_activity.get(name, []) if c.id in results), *run] for name, v in sorted(statuses.items())]
 
-        def whole(x: float | None) -> int | None:
-            return None if x is None else math.floor(x + 0.5)
-
-        buf.write("\ufeff")  # Excel reads UTF-8 only with a BOM
-        if detail:
-            # Each line says which analysis it comes from: an evidence without its date, commit and catalogue proves nothing to an auditor.
-            w.writerow(["instance", "groupe", "projet", "dimension", "pratique", "niveau", "dans la cible", "statut", "preuves",
-                        "analyse", "commit", f"date analyse ({tz})", "catalogue"])
-        else:
-            w.writerow(["instance", "groupe", "projet", "environnement", "niveau cible", "score", "couverture", f"derniere reussite ({tz})", "en echec",
-                        "en place", "partielles", "absentes", "indeterminees"])
-        yield buf.getvalue()
-        buf.seek(0)
-        buf.truncate()
-        # A server-side cursor: the whole scope never sits in memory at once.
-        async with state["db"].acquire() as conn, conn.transaction():
-            n = 0
-            async for r in conn.cursor(sql, *params, prefetch=200):
-                n += 1
-                # Practices the current referential no longer has (until re-analysis after an upgrade) are left out.
-                statuses = {name: v for name, v in (r["statuses"] or {}).items() if name in ACTIVITIES}
-                if not detail:
-                    counts = Counter(v.get("status") for name, v in statuses.items() if ACTIVITIES[name].level <= r["target_level"])
-                    w.writerow([cell(x) for x in (r["instance"], r["namespace_path"], r["path"], " ".join(e for e in ENVS if e in r["topics"]), r["target_level"],
-                                # Whole numbers, as the screens show them: « 56.3 » reads as text, or a date, in a French spreadsheet.
-                                whole(r["score"]), whole(r["coverage"]), when(r["last_success_at"]), r["last_error"],
-                                counts["implemented"], counts["partial"], counts["not_implemented"], counts["unknown"])])
-                else:
-                    results = r["results"] or {}
-                    run = (r["run_id"], (r["commit_sha"] or "")[:12], when(r["finished_at"]), r["catalog_version"])
-                    # A project never analysed still has its line: its absence from the file would go unnoticed.
-                    if not statuses:
-                        w.writerow([cell(x) for x in (r["instance"], r["namespace_path"], r["path"], None, None, None, None, "jamais analysé", None, None, None, None, None)])
-                    for name, v in sorted(statuses.items()):
-                        a = ACTIVITIES[name]
-                        proof = " | ".join(f"{c.title} : {results[c.id].get('message', '')}" for c in by_activity.get(name, []) if c.id in results)
-                        w.writerow([cell(x) for x in (r["instance"], r["namespace_path"], r["path"], labels.dimension(a.dimension), labels.practice(name), a.level,
-                                    "oui" if a.level <= r["target_level"] else "non", STATUS_FR.get(v.get("status"), v.get("status")), proof, *run)])
-                # A chunk per 200 projects, not one per row: the response is then several times faster.
-                if n % 200 == 0:
-                    yield buf.getvalue()
-                    buf.seek(0)
-                    buf.truncate()
-        yield buf.getvalue()
-
-    name = "periskope-" + "-".join(x for x in (instance, namespace, environment, "detail" if detail else "projets") if x) + ".csv"
-    name = re.sub(r"[^A-Za-z0-9._-]", "_", name)  # query text never reaches the header as is
-    return StreamingResponse(lines(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+    name = "periskope-" + "-".join(x for x in (instance, namespace, environment, "detail" if detail else "projets") if x)
+    # Each line of the detail says which analysis it comes from: an evidence without its date, commit and catalogue proves nothing to an auditor.
+    if detail:
+        return table(state["db"], sql, params, name, ["instance", "groupe", "projet", "dimension", "pratique", "niveau", "dans la cible", "statut", "preuves",
+                                                      "analyse", "commit", f"date analyse ({zone()})", "catalogue"], each_practice)
+    return table(state["db"], sql, params, name, ["instance", "groupe", "projet", "environnement", "niveau cible", "score", "couverture",
+                                                  f"derniere reussite ({zone()})", "en echec", "en place", "partielles", "absentes", "indeterminees"], flat)
 
 
 class RunRequest(BaseModel):
@@ -805,7 +755,8 @@ async def project_branches(instance: str, path: str, me: Me, q: str | None = Que
     if found is None:
         raise HTTPException(503, "liste des branches indisponible pour le moment, réessayez")
     found = [b for b in found if not q or q.lower() in b["name"].lower()]
-    return sorted(found, key=lambda b: (not b["default"], b["name"]))[:100]
+    return sorted(found, key=lambda b: (not b["default"], b["name"]))
+
 
 @api.post("/projects/{instance}/{path:path}/runs", status_code=202)
 async def launch(instance: str, path: str, body: RunRequest, me: Me, idempotency_key: Annotated[str | None, Header()] = None) -> dict:
@@ -875,6 +826,10 @@ async def project(instance: str, path: str, me: Me) -> dict:
     p["active_run"] = await state["db"].fetchval(
         "SELECT id FROM runs WHERE project_id = $1 AND branch = $2 AND status IN ('queued', 'running') ORDER BY id DESC LIMIT 1",
         p["id"], p["default_branch"])
+    # The proof that a correction reached what runs: what closed in the last 30 days, and stayed closed.
+    p["closed"] = [dict(r) for r in await state["db"].fetch(
+        f"SELECT l.key, l.closed_at, l.closed_at <= l.deadline_at AS on_time FROM vuln_ledger l WHERE l.project_id = $1 AND l.closed_at > now() - interval '30 days' AND {HELD}"
+        " ORDER BY l.closed_at DESC LIMIT 50", p["id"])]
     return p
 
 
@@ -1099,3 +1054,4 @@ app.include_router(api)
 app.include_router(dt_routes.router(state, current, scoped))
 app.include_router(admin_routes.router(state, current, audit))
 app.include_router(cert_routes.router(state, current, audit, scoped))
+app.include_router(tracking_routes.router(state, current, scoped, child_key))

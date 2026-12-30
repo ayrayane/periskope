@@ -194,7 +194,7 @@ export function Freshness({ at }: { at: string | null }) {
 
 /** A page that does not exist, or not in the reader's scope: a heading (the tab title follows it) and the way back. */
 export function NotFound({ why = "Cette adresse ne mène à aucune page." }: { why?: string }) {
-  return <article><h1 tabIndex={-1}>Page introuvable</h1><p className="empty">{why} <Link to="/">Revenir au tableau de bord</Link></p></article>;
+  return <article><header className="page-head banner"><h1 tabIndex={-1}>Page introuvable</h1><p>{why} <Link to="/">Revenir au tableau de bord</Link></p></header></article>;
 }
 
 /** A read that failed: what happened and, when trying again can help (server or network, not a refusal), the button to do so. */

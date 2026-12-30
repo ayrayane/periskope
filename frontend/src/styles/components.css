@@ -58,8 +58,8 @@ button.sort { background: none; border: 0; padding: 0; color: inherit; font-weig
 .tone-running { color: var(--color-accent); background: var(--color-surface-raised); border: var(--border-width-hair) solid var(--color-accent); }
 .to-confirm { font-weight: var(--font-weight-normal); }
 
-.crumbs { font-size: var(--text-small); color: var(--color-ink-muted); margin-bottom: --spacing(4); }
-.project-head { display: flex; justify-content: space-between; align-items: flex-start; gap: --spacing(8); flex-wrap: wrap; background: var(--color-surface-raised); border: var(--border-width-hair) solid var(--color-line); border-radius: var(--radius-md); padding: --spacing(8); }
+.crumbs { font-size: var(--text-small); margin-bottom: --spacing(4); }
+.project-head { display: flex; justify-content: space-between; align-items: flex-start; gap: --spacing(8); flex-wrap: wrap; }
 .run-bar { display: flex; gap: --spacing(6); align-items: center; flex-wrap: wrap; margin: --spacing(8) 0; min-height: --spacing(19); }
 .tabs { display: flex; gap: --spacing(2); border-bottom: var(--border-width-hair) solid var(--color-line); overflow-x: auto; scrollbar-width: none; }
 .tabs button { background: none; border: 0; border-bottom: var(--border-width-thick) solid transparent; padding: --spacing(4) --spacing(6); color: var(--color-ink-muted); font-weight: var(--font-weight-semibold); }
@@ -166,12 +166,12 @@ button.link { padding: --spacing(1) 0; }
 .top a:not(.brand):hover { background: var(--color-surface-inset); }
 .top a[aria-current="page"] { background: var(--color-ink); color: var(--color-surface-page); }
 
-.table, table, .project-head, .chart, .settings, .kpi, .dim-card { border: var(--border-width-hair) solid var(--color-line); border-radius: var(--radius-xl); box-shadow: var(--shadow-card); overflow: hidden; }
+.table, table, .chart, .settings, .kpi, .dim-card { border: var(--border-width-hair) solid var(--color-line); border-radius: var(--radius-xl); box-shadow: var(--shadow-card); overflow: hidden; }
 .row.head, th { background: var(--color-surface-raised); color: var(--color-ink-muted); text-transform: uppercase; font-size: var(--text-micro); letter-spacing: var(--tracking-wide); }
 .row:not(.head):hover, tbody tr:hover { background: color-mix(in srgb, var(--color-accent-soft) 55%, transparent); }
 
 /* Portfolio hero and KPI tiles */
-.hero { display: grid; gap: --spacing(9); margin-bottom: --spacing(10); }
+.hero { display: grid; gap: --spacing(9); }
 .hero h1 { font-size: clamp(2rem, 4vw, 2.9rem); letter-spacing: var(--tracking-tighter); }
 .hero-sub { margin: 0; color: var(--color-ink-muted); }
 .kpis { display: grid; grid-template-columns: 1.3fr repeat(4, 1fr); gap: --spacing(7); margin-bottom: --spacing(9); }
@@ -218,7 +218,6 @@ button.kpi[aria-pressed="true"], button.kpi[aria-checked="true"] { background: v
 .score-ring .coverage { font-size: var(--text-label); color: var(--color-ink-muted); }
 
 /* Project page */
-.project-head { background: var(--color-surface-raised); border-top: 0; padding: --spacing(11) --spacing(12); align-items: flex-start; }
 .project-head h1 { font-size: clamp(1.4rem, 2.6vw, 1.9rem); }
 button.primary { background: var(--color-accent); border-radius: var(--radius-full); padding: --spacing(5) --spacing(10); box-shadow: none; transition: transform var(--transition-duration-slow) ease, box-shadow var(--transition-duration-slow) ease; }
 button.primary:hover:not(:disabled) { background: var(--color-accent-hover); }
@@ -235,7 +234,7 @@ button.primary:hover:not(:disabled) { background: var(--color-accent-hover); }
 .radar .ring:last-child { stroke: var(--color-line-strong); }
 .radar .spoke { stroke: var(--color-line); }
 /* 12 px at least once drawn: the dashboard's card draws it at 0.55. */
-.radar .axis-label { fill: var(--color-ink-muted); font-size: 22px; font-weight: var(--font-weight-semibold); }
+.radar .axis-label { fill: var(--color-ink-muted); font-size: 20px; font-weight: var(--font-weight-semibold); } .radar .axis-value { fill: var(--color-ink); font-weight: var(--font-weight-bold); }
 .radar .series-main .area { fill: color-mix(in srgb, var(--color-chart) 26%, transparent); stroke-width: 2.5; stroke-linejoin: round; stroke: var(--color-chart); }
 .radar .series-main .dot { fill: var(--color-chart); stroke: var(--color-surface-raised); stroke-width: 2; }
 .radar .series-ref .area { fill: none; stroke: var(--color-ink-muted); stroke-width: 1.5; stroke-dasharray: 5 4; }
@@ -296,10 +295,11 @@ button.primary:hover:not(:disabled) { background: var(--color-accent-hover); }
 
 /* How to fix */
 .fix { margin-top: --spacing(4); }
-.fix summary { display: inline-flex; align-items: center; gap: --spacing(3); cursor: pointer; color: var(--color-accent); font-weight: var(--font-weight-strong); font-size: var(--text-small); list-style: none; padding: --spacing(2) --spacing(6); border-radius: var(--radius-full); background: var(--color-accent-soft); }
+.fix summary, .fix-toggle { display: inline-flex; align-items: center; gap: --spacing(3); cursor: pointer; color: var(--color-accent); font-weight: var(--font-weight-strong); font-size: var(--text-small); list-style: none; padding: --spacing(2) --spacing(6); border-radius: var(--radius-full); background: var(--color-accent-soft); }
 .fix summary::-webkit-details-marker { display: none; }
-.fix summary::before { content: "›"; content: "›" / ""; display: inline-block; transition: transform var(--transition-duration-slow); font-size: 1.1em; }
-.fix[open] summary::before { transform: rotate(90deg); }
+.fix summary::before, .fix-toggle::before { content: "›"; content: "›" / ""; display: inline-block; transition: transform var(--transition-duration-slow); font-size: 1.1em; }
+.fix[open] summary::before, .fix-toggle[aria-expanded="true"]::before { transform: rotate(90deg); }
+.fix-toggle { border: 0; white-space: nowrap; } .fix-toggle:hover, .fix summary:hover { box-shadow: inset 0 0 0 1px var(--color-accent); }
 .fix[open] { padding: --spacing(6) --spacing(7); border: var(--border-width-hair) solid var(--color-line); border-radius: var(--radius-lg); background: var(--color-surface-page); }
 .fix[open] summary { margin-bottom: --spacing(4); }
 .fix-tier { display: inline-block; margin: 0 0 --spacing(3); padding: --spacing(0.5) --spacing(5); border-radius: var(--radius-full); font-size: var(--text-caption); font-weight: var(--font-weight-strong); color: var(--color-unknown); background: var(--color-unknown-soft); }
@@ -307,6 +307,7 @@ button.primary:hover:not(:disabled) { background: var(--color-accent-hover); }
 .fix-steps li { margin-bottom: --spacing(2); }
 .snippet { border: var(--border-width-hair) solid var(--color-line); border-radius: var(--radius-md); overflow: hidden; margin-bottom: --spacing(5); background: var(--color-surface-raised); }
 .snippet-head { display: flex; justify-content: space-between; align-items: center; gap: --spacing(4); padding: --spacing(3) --spacing(4) --spacing(3) --spacing(6); border-bottom: var(--border-width-hair) solid var(--color-line); font-size: var(--text-caption); color: var(--color-ink-muted); }
+.snippet-copy { display: inline-flex; align-items: center; gap: --spacing(4); }
 .snippet-head button.secondary { padding: --spacing(1.5) --spacing(6); border-radius: var(--radius-full); font-size: var(--text-caption); }
 .snippet pre { margin: 0; padding: --spacing(6); overflow-x: auto; font-size: var(--text-label); line-height: var(--leading-relaxed); background: color-mix(in srgb, var(--color-surface-inset) 60%, var(--color-surface-raised)); }
 .fixit { margin-top: --spacing(4); }
@@ -333,10 +334,12 @@ button.primary:hover:not(:disabled) { background: var(--color-accent-hover); }
 .t-pass { color: var(--color-success-ink); } .t-amber { color: var(--color-warning-ink); } .t-fail { color: var(--color-danger-ink); }
 
 /* The scrollbar's room is kept: a page short while it loads no longer slides sideways when the bar comes back. */
-html { overflow-y: auto; scrollbar-gutter: stable; }
+html { overflow-y: scroll; }
+/* The band is wider than the window: cut at its edge, never something to scroll to. */
+body { overflow-x: clip; }
 
-/* Look v3: pastel dashboard (reference "Dashboard V15"): soft gradient page, floating pill nav, white 24 px cards, pastel tiles, ink accents. */
-.top { position: static; background: transparent; border: 0; box-shadow: none; padding: --spacing(9) --spacing(14) 0; display: grid; grid-template-columns: auto auto 1fr auto; grid-template-areas: "brand find nav user"; align-items: center; column-gap: --spacing(8); row-gap: --spacing(5); }
+/* Look v3 (reference "Dashboard V15"): quiet slate page, floating pill nav, white 24 px cards, pastel tiles, ink accents. */
+.top { position: relative; background: transparent; border: 0; box-shadow: none; padding: --spacing(9) --spacing(14); display: grid; grid-template-columns: auto auto 1fr auto; grid-template-areas: "brand find nav user"; align-items: center; column-gap: --spacing(8); row-gap: --spacing(5); }
 /* One row: brand, search, the menu centred in what is left, the account icons. When the menu does not fit (main.tsx measures it), it takes the row below and the search stays beside the brand. */
 .top .top-start { display: contents; }
 .top .brand { grid-area: brand; }
@@ -391,11 +394,11 @@ button.avatar:hover, button.avatar[aria-expanded="true"] { box-shadow: 0 0 0 2px
 /* The theme change is drawn by the circle that grows from the switch, not by the default cross-fade. */
 ::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
 @media (prefers-reduced-motion: reduce) { .theme-switch, .theme-switch::before, .theme-knob, .theme-body, .theme-bite, .theme-rays { transition: none; } }
-main { max-width: --spacing(640); padding-top: --spacing(14); }
+main { max-width: --spacing(640); padding-top: --spacing(8); }
 /* One title size on every page: the dashboard's, a project's and the lists' own. The printed report keeps its own. */
 main h1, .hero h1, .project-head h1 { font-size: clamp(1.6rem, 2.4vw, 2rem); font-weight: var(--font-weight-strong); letter-spacing: var(--tracking-tight); }
 
-.table, table, .project-head, .chart, .settings, .kpi, .dim-card, .card, .next { background: var(--color-surface-card); border: 0; border-radius: var(--radius-card); box-shadow: var(--shadow-card); }
+.table, table, .chart, .settings, .kpi, .dim-card, .card, .next { background: var(--color-surface-card); border: 0; border-radius: var(--radius-card); box-shadow: var(--shadow-card); }
 .row.head, th { background: var(--color-surface-card); }
 .card { padding: --spacing(10) --spacing(11); }
 .card h2 { font-size: var(--text-subtitle); font-weight: var(--font-weight-strong); margin: 0; padding: 0; border: 0; }
@@ -518,7 +521,7 @@ button.nav-toggle[aria-expanded="true"] { transform: rotate(90deg); }
 .report-actions { display: flex; gap: --spacing(7); align-items: center; flex-wrap: wrap; }
 .report-eyebrow { margin: 0 0 --spacing(3); font-size: var(--text-caption); font-weight: var(--font-weight-bold); letter-spacing: var(--tracking-wide); text-transform: uppercase; color: var(--color-ink-muted); }
 .report-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: --spacing(6); }
-.report-kpis div { background: var(--color-surface-card); border-radius: var(--radius-xl); padding: --spacing(7) --spacing(8); display: grid; gap: --spacing(1); box-shadow: var(--shadow-panel); }
+.report-kpis div { background: var(--color-surface-card); border-radius: var(--radius-xl); padding: --spacing(7) --spacing(8); display: grid; align-content: start; gap: --spacing(1); box-shadow: var(--shadow-panel); }
 .report-kpis b { font-size: var(--text-figure-lg); font-weight: var(--font-weight-extrabold); font-variant-numeric: tabular-nums; line-height: var(--leading-tight); }
 .report-kpis span { font-size: var(--text-caption); color: var(--color-ink-muted); }
 .report-block { display: grid; gap: --spacing(4); }
@@ -537,7 +540,9 @@ button.nav-toggle[aria-expanded="true"] { transform: rotate(90deg); }
   .stack, .seg, .gauge, .gap-bar, .swatch, .heat-table td { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .card { break-inside: avoid; }
   /* A grid cut between two pages prints its next block over the previous one. */
-  .banner { border: 0; padding: 0; background: none; box-shadow: none; } .banner::before { display: none; }
+  /* Browsers drop the dark ground of a selected tab: its text goes back to the page's colour. */
+  .tabs button, .status-filter button, .sf-count { background: none !important; color: inherit !important; }
+  .banner { margin: 0; padding: 0; } .banner::before, .banner::after { display: none; } .banner, .banner * { color: var(--color-paper-ink) !important; }
   .report, .report-block { display: block; } .report > *, .report-block > * { margin-bottom: 4mm; }
   @page { margin: 14mm; }
 }
@@ -581,8 +586,8 @@ table.t-fixed td { overflow-wrap: anywhere; }
 .kpi-neutral { --tone: var(--color-ink-muted); --tone-bg: var(--color-surface-inset); }
 /* Told apart by lightness, not only hue: to a red-green blind reader, low and high are otherwise the same olive. */
 .heat-low { background: color-mix(in srgb, var(--color-danger) 35%, var(--color-surface-card)); color: var(--color-ink); }
-.heat-mid { background: color-mix(in srgb, var(--color-warning) 18%, var(--color-surface-card)); color: color-mix(in srgb, var(--color-warning-ink) 80%, var(--color-ink)); }
-.heat-high { background: color-mix(in srgb, var(--color-success) 10%, var(--color-surface-card)); color: var(--color-success-ink); }
+.heat-mid { background: color-mix(in srgb, var(--color-warning) 22%, var(--color-surface-card)); color: color-mix(in srgb, var(--color-warning-ink) 60%, var(--color-ink)); }
+.heat-high { background: color-mix(in srgb, var(--color-success) 34%, var(--color-surface-card)); color: var(--color-ink); }
 .gap-name { white-space: normal; overflow: visible; }
 .trend-chart .axis { fill: var(--color-ink-muted); font-size: 10px; }
 .report-summary { margin: 0; padding: --spacing(7) --spacing(9); border-radius: var(--radius-lg); background: var(--color-surface-card); font-size: var(--text-body); line-height: var(--leading-loose); box-shadow: var(--shadow-panel); }
@@ -630,10 +635,11 @@ table.t-fixed td { overflow-wrap: anywhere; }
 @media (max-width: 1200px) { .vulns-split { grid-template-columns: 1fr; } .vuln-detail { position: static; } }
 /* The CVE list fits its card: fixed columns, a description cut at two lines (whole in its tooltip), long tokens broken anywhere. */
 .cve-list { table-layout: fixed; }
-.cve-list col.w-sev { width: 7rem; } .cve-list col.w-prio { width: 10.5rem; } .cve-list col.w-age { width: 8.5rem; } .cve-list col.w-num { width: 5rem; }
+.cve-list col.w-sev { width: 7rem; } .cve-list col.w-prio { width: 10.5rem; } .cve-list col.w-due { width: 9rem; } .cve-list col.w-age { width: 7rem; } .cve-list col.w-num { width: 5rem; }
 .cve-list td { overflow-wrap: anywhere; }
 .cve-list .vuln-title { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .cve-list td:nth-child(4) .vuln-title { display: block; }
+.cve-list .badge { white-space: normal; }
 /* A delivered version: its CVE table is the point, so it gets the larger column, and the whole width below 1600px */
 .version-split { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); }
 @media (max-width: 1600px) { .version-split { grid-template-columns: minmax(0, 1fr); } }
@@ -661,10 +667,10 @@ button.sort { text-transform: inherit; letter-spacing: inherit; font-size: inher
 .head-score .practices { width: --spacing(135); }
 
 /* Vulnerability coverage: can a zero be trusted? */
-.card.coverage > summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: --spacing(2) --spacing(6); cursor: pointer; }
-.card.coverage > summary::before { content: "›"; color: var(--color-ink-muted); transition: transform var(--transition-duration-base); }
-.card.coverage[open] > summary::before { transform: rotate(90deg); }
-.card.coverage > summary h2 { margin: 0; }
+.card.fold > summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: --spacing(2) --spacing(6); cursor: pointer; }
+.card.fold > summary::before { content: "›"; color: var(--color-ink-muted); transition: transform var(--transition-duration-base); }
+.card.fold[open] > summary::before { transform: rotate(90deg); }
+.card.fold > summary h2 { margin: 0; }
 .seg-reporting { background: var(--color-warning); } .seg-clean { background: var(--color-success); } .seg-blind { background: var(--color-danger); } .seg-unmeasured { background: var(--color-neutral); }
 .cov-bands { grid-template-columns: repeat(auto-fit, minmax(--spacing(110), 1fr)); margin-top: --spacing(7); }
 .cov-bands button { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: --spacing(4); width: 100%; padding: --spacing(4) --spacing(5); border-radius: var(--radius-md); border: var(--border-width-hair) solid var(--color-line); min-height: var(--min-height-touch); }
@@ -675,7 +681,9 @@ button.sort { text-transform: inherit; letter-spacing: inherit; font-size: inher
 .cov-list { margin-top: --spacing(8); }
 .cov-list ul { list-style: none; margin: --spacing(4) 0 0; padding: 0; display: grid; gap: --spacing(3); }
 .cov-list li { display: flex; gap: --spacing(5); align-items: baseline; flex-wrap: wrap; }
-.vulns-overview, .card.coverage { margin-bottom: --spacing(9); }
+.card.fold > summary { list-style: none; } .card.fold > summary::-webkit-details-marker { display: none; }
+.card.fold[open] > summary { margin-bottom: --spacing(7); }
+.vulns-overview, .card.coverage { margin-bottom: --spacing(7); }
 .cvss-range { display: block; font-weight: var(--font-weight-normal); white-space: nowrap; }
 .age-late { font-variant-numeric: tabular-nums; }
 .age-late .badge { white-space: nowrap; }
@@ -754,19 +762,16 @@ table:has(.select [role="listbox"]), .table-scroll:has(.select [role="listbox"])
 
 /* The CERT: a CVE in context, decisions, the queue, environment profiles. */
 .menu-count { display: inline-block; min-width: --spacing(10); margin-left: --spacing(3); padding: 0 --spacing(3); border-radius: var(--radius-full); background: var(--color-danger-ink); color: var(--color-surface-page); font-size: var(--text-tiny); font-weight: var(--font-weight-bold); text-align: center; }
-.cert-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(--spacing(160), --spacing(210)); gap: --spacing(10); align-items: start; margin-bottom: --spacing(10); }
 /* Dark: shadows do not show on the dark page, a hairline sets the cards apart. */
-.qw-keys { display: grid; gap: --spacing(2); margin-top: --spacing(3); }
-.qw-keys > span { display: flex; align-items: center; gap: --spacing(4); }
-.cve-sheet > .card + .card, .cve-sheet > .card + .vulns-split { margin-top: --spacing(9); }
+.cert-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(--spacing(160), --spacing(210)); gap: --spacing(10); align-items: start; margin-bottom: --spacing(10); }
+@media (max-width: 1100px) { .cert-split { grid-template-columns: minmax(0, 1fr); } }
+.cert-col { display: flex; flex-direction: column; gap: --spacing(10); min-width: 0; }
+.cve-sheet > * + :is(.card, .vulns-split) { margin-top: --spacing(9); } .cve-sheet > .banner + * { margin-top: 0; }
 /* The history carries five columns: it gets the wider side. */
-@media (min-width: 1201px) { .cve-sheet > .vulns-split:not(.cert-split) { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.4fr); } }
 .nvd-card { margin-bottom: --spacing(10); }
 .nvd-text { max-width: 80ch; margin: 0 0 --spacing(4); }
 .nvd-refs summary { cursor: pointer; font-size: var(--text-small); }
 .nvd-refs ul { margin: --spacing(3) 0 0; padding-left: --spacing(9); font-size: var(--text-small); overflow-wrap: anywhere; }
-.cert-col { display: flex; flex-direction: column; gap: --spacing(10); min-width: 0; }
-@media (max-width: 1100px) { .cert-split { grid-template-columns: minmax(0, 1fr); } }
 .cert-facts { display: flex; flex-wrap: wrap; gap: --spacing(4); list-style: none; padding: 0; margin: 0 0 --spacing(4); }
 .cert-facts li { display: flex; flex-wrap: wrap; gap: --spacing(3); }
 .cert-facts a.badge { text-decoration: none; }
@@ -813,6 +818,9 @@ a.button-link { display: inline-flex; align-items: center; min-height: var(--min
 
 /* Sign-in page: the badge, one sentence, one button; an error says what happened and what to do, the raw message folded away. */
 .login { min-height: 100vh; max-width: none; display: grid; place-items: center; padding: --spacing(12) --spacing(8); box-sizing: border-box; }
+/* The sign-in page stands in the same water, from top to bottom. */
+.login { position: relative; isolation: isolate; background: linear-gradient(180deg, var(--color-band-1), var(--color-band-2) 45%, var(--color-band-3)); }
+.login::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--color-band-swell); mask: url("../../theme/swell.svg") right bottom / cover no-repeat; }
 .login-card { width: min(--spacing(220), 100%); box-sizing: border-box; padding: --spacing(20) --spacing(18) --spacing(16); border-radius: var(--radius-dialog); background: var(--color-surface-card); text-align: center;
   box-shadow: var(--shadow-float); display: grid; gap: --spacing(7); justify-items: center; }
 .login-logo { width: --spacing(48); height: --spacing(48); animation: var(--animate-float); }
@@ -857,7 +865,7 @@ a.button-link { display: inline-flex; align-items: center; min-height: var(--min
 .vuln-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: --spacing(6); }
 .vuln-detail-head h2 { margin: 0; }
 .vuln-detail-head button { flex: none; border-radius: var(--radius-full); }
-.cve-list-wide col.w-sev { width: 12%; } .cve-list-wide col.w-prio { width: 22%; } .cve-list-wide col.w-age { width: 14%; } .cve-list-wide col.w-num { width: 8%; }
+.cve-list-wide col.w-sev { width: 12%; } .cve-list-wide col.w-prio { width: 22%; } .cve-list-wide col.w-due { width: 15%; } .cve-list-wide col.w-age { width: 10%; } .cve-list-wide col.w-num { width: 8%; }
 
 /* À faire: filter by level, copy the plan as a GitLab checklist. */
 .todo-tools { display: flex; flex-wrap: wrap; align-items: center; gap: --spacing(6) --spacing(8); margin: 0 0 --spacing(9); }
@@ -905,9 +913,9 @@ button.acts-all { margin-left: auto; border-radius: var(--radius-full); padding:
   .segmented label:has(input:disabled) { opacity: 0.45; cursor: not-allowed; }
   .segmented label:has(input:focus-visible) { outline: var(--border-width-thick) solid var(--color-focus); outline-offset: 2px; }
   .tier { margin-left: --spacing(3); }
-  .due { white-space: nowrap; }
+  .due { white-space: nowrap; } .updates .due { white-space: normal; }
   .false-positive { margin: --spacing(5) 0 0; }
-  .project-wins { margin-bottom: --spacing(6); }
+  .project-wins { margin-bottom: --spacing(10); }
   .qw-project { display: block; }
   .lever-list { list-style: none; margin: 0; padding: 0; display: grid; gap: --spacing(4); }
   .lever-list > li { padding: --spacing(5) --spacing(6); border: var(--border-width-hair) solid var(--color-line); border-radius: var(--radius-md); }
@@ -944,19 +952,16 @@ button.acts-all { margin-left: auto; border-radius: var(--radius-full); padding:
 
 /* Administration: a workspace's services, one badge per line. */
 .services { list-style: none; margin: 0 0 --spacing(2); padding: 0; display: grid; gap: --spacing(2); justify-items: start; }
-/* CVE follow-up hero: the flaw, its urgency here, and the four facts the sheet works towards; a band in the response's colour. */
-.cve-hero { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: --spacing(12); align-items: center; padding: --spacing(14) --spacing(16); margin-bottom: --spacing(10); border-top: --spacing(2.5) solid var(--color-line-strong); }
-.cve-hero.band-fail { border-top-color: var(--color-danger); background: linear-gradient(160deg, color-mix(in srgb, var(--color-danger-soft) 70%, var(--color-surface-raised)) 0%, var(--color-surface-raised) 55%); }
-.cve-hero.band-warn { border-top-color: var(--color-warning); background: linear-gradient(160deg, color-mix(in srgb, var(--color-warning-soft) 70%, var(--color-surface-raised)) 0%, var(--color-surface-raised) 55%); }
-.cve-hero.band-info { border-top-color: var(--color-accent); background: linear-gradient(160deg, var(--color-accent-soft) 0%, var(--color-surface-raised) 55%); }
+/* CVE follow-up hero: the flaw, its urgency here, and the facts the sheet works towards. */
+.cve-hero { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: --spacing(12); align-items: center; }
 .cve-hero h1 { margin: 0 0 --spacing(3); font-size: clamp(2rem, 3.4vw, 2.75rem); letter-spacing: var(--tracking-tighter); }
 .cve-hero-title { margin: 0 0 --spacing(6); font-size: var(--text-lead); max-width: var(--container-measure); }
 .cve-hero .vuln-meta { margin: 0; }
 .cve-hero-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: --spacing(4); margin: 0; }
-.cve-hero-facts > div { padding: --spacing(6) --spacing(7); border-radius: var(--radius-card); background: color-mix(in srgb, var(--color-surface-raised) 75%, transparent); border: var(--border-width-hair) solid var(--color-line); }
+.cve-hero-facts > div { padding: --spacing(6) --spacing(7); border-radius: var(--radius-card); background: color-mix(in srgb, var(--color-band-1) 60%, transparent); border: var(--border-width-hair) solid var(--color-line); }
 .cve-hero-facts dt { font-size: var(--text-small); color: var(--color-ink-muted); }
 .cve-hero-facts dd { margin: --spacing(1) 0 0; font-size: var(--text-subtitle); font-weight: var(--font-weight-strong); }
-@media (max-width: 1000px) { .cve-hero { grid-template-columns: 1fr; padding: 24px; } }
+@media (max-width: 1000px) { .cve-hero { grid-template-columns: 1fr; } }
 /* Dashboard overview: one card per child of the scope, a click goes down one level. */
 .overview-area { margin-bottom: --spacing(12); }
 .overview-title { margin: 0 0 --spacing(6); font-size: var(--text-subtitle); }
@@ -967,26 +972,28 @@ a.ov-card:focus-visible { outline: var(--border-width-thick) solid var(--color-a
 .ov-name { font-size: var(--text-subtitle); }
 .ov-facts { display: flex; flex-wrap: wrap; gap: --spacing(2); margin-top: auto; }
 @media (prefers-reduced-motion: reduce) { .ov-card { transition: none; } a.ov-card:hover { transform: none; } }
-/* Page banners: the head of every page is one block, textured with the sonar of the background (a grid of points, rings from the right)
-   and faded towards the text, so the words never sit on the texture. The CVE hero keeps its urgency band over it. */
-.banner { position: relative; isolation: isolate; overflow: hidden; margin-bottom: --spacing(10); padding: --spacing(12) --spacing(14); border-radius: var(--radius-card);
-  border: var(--border-width-hair) solid var(--color-line); box-shadow: var(--shadow-card);
-  background: linear-gradient(115deg, var(--color-surface-raised) 0%, var(--color-surface-raised) 45%, color-mix(in srgb, var(--color-page-1) 60%, var(--color-surface-raised)) 100%); }
-.banner::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
-  background:
-    repeating-radial-gradient(circle at 100% 0%, transparent 0 46px, var(--color-banner-ring) 46px 47.5px, transparent 47.5px 60px),
-    radial-gradient(circle, var(--color-banner-dot) 1.2px, transparent 1.7px) 6px 6px / 18px 18px;
-  mask-image: linear-gradient(100deg, transparent 0%, transparent 32%, black 72%); }
+/* The band: deep water behind the header and the head of every page, from one edge of the window to the other, a long swell lit from
+   its horizon. The head has no box of its own; tabs or a card that follow rest across the band's lower edge, plain text stays below it. */
+.top::before, .banner::before, .banner::after { content: ""; position: absolute; inset-inline: 50% auto; z-index: -1; pointer-events: none; }
+.top::before, .banner::before { width: 200vw; margin-left: -100vw; }
+.top::before { inset-block: 0; background: var(--color-band-1); }
+.banner { color: var(--color-ink); }
+.banner { position: relative; margin-bottom: --spacing(12); padding: --spacing(3) --spacing(2) --spacing(14); }
+.banner:has(+ :is(.tab-bar, .tabs, .status-filter, .card, .glossary-tools, .report-summary)) { margin-bottom: calc(--spacing(12) * -1); padding-bottom: --spacing(29); }
+.banner::before { inset-block: --spacing(-80) 0;
+  background: radial-gradient(38vw --spacing(150) at calc(50% + 26vw) 42%, var(--color-band-glow), transparent), linear-gradient(180deg, var(--color-band-1) --spacing(40), var(--color-band-2) 60%, var(--color-band-3)); }
+/* One drawing used as a mask, coloured by the theme: it fades out towards the left, under the title and its text, and towards the
+   band's lower edge. */
+.banner::after { inset-block: --spacing(-65) 0; width: 130vw; margin-left: -65vw; background: var(--color-band-swell); mask: linear-gradient(black 60%, transparent), url("../../theme/swell.svg") right bottom / cover no-repeat; mask-composite: intersect; }
+/* Its lower edge lies under what follows: clicks there belong to the tabs or the card, not to the band. */
+.banner { pointer-events: none; } .banner > * { pointer-events: auto; }
 .banner h1 { margin-top: 0; }
+.banner .help-btn { color: var(--color-ink); }
 .banner > p:last-child, .banner .hero-sub { margin-bottom: 0; }
-.hero.banner { margin-bottom: --spacing(10); }
-.cve-hero.banner { padding: --spacing(14) --spacing(16); }
-@media (max-width: 760px) { .banner { padding: 20px; } }
-.cve-hero.banner { border-top-width: --spacing(2.5); }
 .page-head.banner { display: block; } .page-head.banner > p { max-width: var(--container-measure); margin: --spacing(4) 0 0; }
 .audit-changes { list-style: none; margin: 0; padding: 0; }
 /* A table inside a card: the card is the frame, not a second box with its own border and shadow. */
-.card table:not(.heat-table) { border: 0; box-shadow: none; border-radius: 0; }
+:is(.card, .next) table:not(.heat-table) { border: 0; box-shadow: none; border-radius: 0; }
 /* The bad end hatched, legend swatches included: red and green alone merge for a red-green blind reader. */
 .seg-low, .seg-blind { background-image: repeating-linear-gradient(45deg, transparent 0 4px, color-mix(in srgb, var(--color-surface-card) 50%, transparent) 4px 6px); }
 /* Help in a title: its words keep their own spacing, the title's tightening glued them together at this size. */
@@ -1008,3 +1015,96 @@ h2 .small { font-weight: var(--font-weight-medium); }
 .tabs [role="tab"] { scroll-margin-top: --spacing(8); }
 .status-filter + .notice, .status-filter + .table-scroll, .status-filter + .card, .status-filter + .cert-bulk, .filters + .table-scroll { margin-top: --spacing(8); }
 .card-sub, .panel-intro, .report-summary, .report-block > p { max-width: var(--container-measure); }
+/* The updates to make: one line each, unfolded into its commands. */
+.updates { table-layout: fixed; }
+.updates col.w-urgency { width: 15%; } .updates col.w-keys { width: 27%; } .updates col.w-projects { width: 16%; } .updates col.w-act { width: 11rem; }
+.updates .update-to { display: inline-block; font-variant-numeric: tabular-nums; }
+.updates .update-act { text-align: right; }
+.update-keys, .howto-issues ul { list-style: none; margin: 0; padding: 0; }
+.update-keys { display: grid; gap: --spacing(2); }
+.update-keys li { display: flex; flex-wrap: wrap; align-items: center; gap: --spacing(1) --spacing(4); }
+.now { margin-bottom: --spacing(10); } .now-all { margin: --spacing(6) 0 0; }
+.howto { display: grid; gap: --spacing(7); }
+.howto p { margin: 0; }
+.howto ol { margin: 0; padding-left: --spacing(9); display: grid; gap: --spacing(8); }
+.howto ol > li > strong { display: block; margin-bottom: --spacing(3); }
+.howto li .snippet { margin-bottom: --spacing(3); } .howto .snippet pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.howto .segmented { justify-self: start; }
+.howto-cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(--spacing(180), 100%), 1fr)); gap: --spacing(4) --spacing(9); }
+.howto-cases > div > p:first-child { margin-bottom: --spacing(2); color: var(--color-ink-muted); }
+.howto-issues h4 { margin: 0 0 --spacing(3); font-size: var(--text-small); }
+.howto-issues ul { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(--spacing(70), auto); gap: --spacing(4) --spacing(8); margin: --spacing(5) 0; }
+/* One grid for the whole list: the deadlines and the issues line up from one project to the next. */
+.howto-issues li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
+.howto-issues li:has(> :only-child) { grid-template-columns: auto; justify-content: start; }
+/* Why a practice matters, before how. */
+.why { margin: 0 0 --spacing(3); color: var(--color-ink-muted); max-width: var(--container-measure); }
+.more { margin-top: --spacing(6); } .more > summary { cursor: pointer; color: var(--color-ink-muted); font-size: var(--text-small); }
+/* On the band, an analysis' branch and button sit under the project's name. */
+.banner .run-bar { margin: --spacing(7) 0 0; min-height: 0; }
+/* Text links in lists: 24 px to hit, whatever the line height. */
+.vuln-id, .qw-project a, .exposed a { display: inline-block; min-height: var(--min-height-target); line-height: var(--min-height-target); }
+.fix-line { display: flex; flex-wrap: wrap; align-items: center; gap: --spacing(4) --spacing(8); margin: --spacing(6) 0; padding: --spacing(5) --spacing(7); border-radius: var(--radius-lg); background: var(--color-accent-soft); }
+.fix-line .btn-ink { margin-left: auto; }
+.closed { margin-top: --spacing(9); }
+.closed-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(--spacing(170), 100%), 1fr)); gap: --spacing(3) --spacing(8); }
+.sev-bands ~ .vulns-sub { margin-top: --spacing(10); }
+/* Suivi: where the scope stands, whether it catches up, who to call. */
+.tracking { display: grid; gap: --spacing(9); } .tracking > * { margin: 0; min-width: 0; max-width: none; }
+.kpis-four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+/* Seven views and five environments on one row at 1440 px. */
+.vulns-page .tab-bar button { padding-inline: --spacing(6); }
+button.kpi { border: 0; cursor: pointer; }
+.flow-charts { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: --spacing(14); }
+.flow figure { margin: 0; min-width: 0; }
+.flow figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: --spacing(2) --spacing(7); margin-bottom: --spacing(6); font-size: var(--text-small); font-weight: var(--font-weight-strong); }
+.flow-key { display: inline-flex; align-items: center; gap: --spacing(3); font-weight: var(--font-weight-medium); color: var(--color-ink-muted); }
+.flow-key i { width: --spacing(5); height: --spacing(5); border-radius: 2px; }
+.tone-in { background: var(--color-flow-in); } .tone-out { background: var(--color-flow-out); } .tone-late { background: var(--color-chart); }
+/* Columns from one baseline: 24 px at most, a rounded top, 2 px of surface between two that touch; a hairline at the top, the middle and zero. */
+.columns { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: --spacing(5); }
+.columns-axis { display: flex; flex-direction: column; justify-content: space-between; height: --spacing(75); margin-top: calc(-0.5em); text-align: right; font-size: var(--text-micro); line-height: 1; color: var(--color-ink-muted); font-variant-numeric: tabular-nums; }
+.columns-plot { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin: 0; padding: 0; list-style: none;
+  background: linear-gradient(var(--color-line), var(--color-line)) 0 0 / 100% 1px no-repeat, linear-gradient(var(--color-line), var(--color-line)) 0 calc(--spacing(75) / 2) / 100% 1px no-repeat, linear-gradient(var(--color-line-strong), var(--color-line-strong)) 0 --spacing(75) / 100% 1px no-repeat; }
+.columns-plot li { position: relative; display: grid; justify-items: center; gap: --spacing(3); }
+.columns-bars { display: flex; align-items: flex-end; justify-content: center; gap: 2px; width: 100%; height: --spacing(75); }
+.column { position: relative; width: min(24px, 32%); border-radius: 4px 4px 0 0; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+.column b { position: absolute; bottom: calc(100% + 2px); left: 50%; translate: -50% 0; font-size: var(--text-micro); font-weight: var(--font-weight-strong); color: var(--color-ink); }
+.columns-month { font-size: var(--text-micro); color: var(--color-ink-muted); }
+.columns-tip { position: absolute; z-index: 2; bottom: calc(100% - --spacing(75) + --spacing(20)); left: 50%; translate: -50% 0; display: grid; gap: --spacing(1); padding: --spacing(4) --spacing(6); border-radius: var(--radius-md); background: var(--color-surface-raised); box-shadow: var(--shadow-menu); font-size: var(--text-caption); white-space: nowrap; opacity: 0; pointer-events: none; }
+.columns-tip > span { display: flex; align-items: center; gap: --spacing(3); color: var(--color-ink-muted); } .columns-tip b { color: var(--color-ink); }
+.columns-tip i { width: --spacing(5); height: 2px; border-radius: 1px; }
+.columns-plot li:hover .columns-tip { opacity: 1; } .columns-plot li:hover .column { filter: brightness(1.08); }
+.columns-plot li:first-child .columns-tip { left: 0; translate: 0 0; } .columns-plot li:last-child .columns-tip { left: auto; right: 0; translate: 0 0; }
+.teams-table { table-layout: fixed; } .teams-table th:first-child { width: 22%; } .teams-table th.num { width: auto; text-align: right; } .teams-table th.num .th-sort { justify-content: flex-end; text-align: right; }
+.chase-table { table-layout: fixed; } .chase-table th:nth-child(1) { width: 26%; } .chase-table th:nth-child(2) { width: 22%; } .chase-table th:nth-child(5) { width: 17%; }
+.chase .todo-tools { gap: --spacing(5); }
+.tracking-out { display: flex; flex-wrap: wrap; align-items: center; gap: --spacing(5) --spacing(7); }
+.blind a { white-space: nowrap; }
+/* Composants: the answer first, then where. */
+.parts-answer { margin: 0 0 --spacing(6); font-size: var(--text-lead); } .parts-answer .badge { margin-right: --spacing(3); vertical-align: 0.1em; }
+.parts-table { table-layout: fixed; } .parts-table th:nth-child(1) { width: 27%; } .parts-table th:nth-child(2) { width: 16%; } .parts-table th:nth-child(3) { width: 15%; }
+.parts-table .num-cell { overflow-wrap: anywhere; white-space: normal; }
+.parts-where, .verdict { list-style: none; margin: 0; padding: 0; display: grid; gap: --spacing(3); } .verdict { gap: 0; margin-top: --spacing(2); color: var(--color-ink-muted); }
+/* How many of a CVE's projects are done, under their number. */
+.cve-progress { margin-top: --spacing(4); height: --spacing(3); background: var(--color-line); } .cve-progress span { background: var(--color-success); }
+.banner .crumbs { margin-bottom: --spacing(3); }
+@media (max-width: 1100px) { .kpis-four { grid-template-columns: repeat(2, minmax(0, 1fr)); } .flow-charts { grid-template-columns: minmax(0, 1fr); } }
+/* The follow-up on paper: its date, its figures, its curves and its teams, without the page's controls. */
+.on-paper { display: none; }
+@media print {
+  .on-paper { display: block; }
+  .tab-bar, .th-arrow { display: none !important; }
+  .tracking { display: block; } .tracking > * { margin-bottom: 4mm; }
+  .tracking .kpi { padding: 3mm; box-shadow: none; border: var(--border-width-hair) solid var(--color-paper-line); }
+  .kpis-four { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3mm; }
+  .flow-charts { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 6mm; }
+  .teams-table th, .teams-table th .th-sort { letter-spacing: 0; text-transform: none; } .teams-table th, .teams-table td { padding-inline: 1.5mm; }
+  .flow .more { display: none; }
+}
+/* Forced colours (Windows contrast themes) erase grounds: what is selected keeps the system's highlight, a severity its colour. */
+@media (forced-colors: active) {
+  .tabs button[aria-selected="true"], .status-filter button[aria-pressed="true"], .segmented label:has(:checked), .top .pill-nav a[aria-current="page"], .nav-row.current, .nav-all.current {
+    forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .swatch, .seg, .gauge { forced-color-adjust: none; }
+}

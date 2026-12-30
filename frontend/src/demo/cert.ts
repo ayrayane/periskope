@@ -16,7 +16,12 @@ const RESP = ["immediate", "out_of_cycle", "scheduled", "deferred"];
 // What NVD and GitHub score each demo CVE (GitHub's reading of CVE-2024-28849 is far lower: a contested score).
 const SOURCES: Record<string, Record<string, string>> = {
   "CVE-2021-44228": { NVD: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H", GITHUB: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H" },
+  "CVE-2021-45046": { NVD: "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:H/I:H/A:H" },
+  "CVE-2021-45105": { NVD: "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H" },
+  "CVE-2021-44832": { NVD: "CVSS:3.1/AV:N/AC:H/PR:H/UI:N/S:U/C:H/I:H/A:H" },
   "CVE-2022-22965": { NVD: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H" },
+  "CVE-2016-1000027": { NVD: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H" },
+  "CVE-2024-22243": { NVD: "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N" },
   "CVE-2022-42889": { NVD: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", GITHUB: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H" },
   "CVE-2024-3094": { NVD: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H" },
   "CVE-2023-44487": { NVD: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H", GITHUB: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H" },
@@ -66,7 +71,7 @@ const severity = (x: number) => (x >= 9 ? "critical" : x >= 7 ? "high" : x >= 4 
 export function certDemo({ projects, kev, epssOf, responseOf, now }: Deps) {
   const iso = (t: number) => new Date(t).toISOString();
   const day = (t: number) => iso(t).slice(0, 10);
-  const KEV_ADDED: Record<string, string> = { "CVE-2021-44228": "2021-12-10", "CVE-2022-42889": "2023-01-12", "CVE-2024-3094": "2024-04-01", "CVE-2023-44487": day(now - 3 * DAY) };
+  const KEV_ADDED: Record<string, string> = { "CVE-2021-44228": "2021-12-10", "CVE-2021-45046": "2023-05-01", "CVE-2022-42889": "2023-01-12", "CVE-2024-3094": "2024-04-01", "CVE-2023-44487": day(now - 3 * DAY) };
   const CERTFR: Record<string, [string, string, string]> = { "CVE-2024-21626": ["CERTFR-2026-ALE-014", "Vulnérabilité dans runc", day(now - 5 * DAY)] };
   const profiles: Profile[] = [
     { id: 1, name: "Prudent", exposure: "internet", sso: false, data: "sensitive", criticality: "high", is_default: true, reviewed_at: iso(now - 60 * DAY), reviewed_by: "a.leroy" },

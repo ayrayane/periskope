@@ -1,4 +1,4 @@
-from periskope_api.app import cell
+from periskope_api.sheet import cell
 
 
 def test_spreadsheet_formulas_from_gitlab_text_are_neutralised():

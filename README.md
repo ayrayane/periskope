@@ -177,14 +177,21 @@ VIEW_VULNERABILITY and SYSTEM_CONFIGURATION_READ, the last one to read when the 
 - **Sources**: the last completed mirror run of each DT vulnerability source (`dependencyTrack.sources`, default `nvd,github,osv`;
   one DT does not run is skipped). A source, or KEV/EPSS, older than 2 days is flagged and alerted.
 
-Every open finding is also kept in a ledger (opened, deadline, closed), refreshed every 5 minutes: it gives the follow-up sheet
-of a CVE and the five indicators of the report. A CVE is closed when it is in no running version any more (D15).
+Every open finding is also kept in a ledger (first detection in the project, urgency, deadline, closed and why), refreshed after each analysis
+and synchronisation and every 5 minutes: every count and list reads it, and so do « Suivi », the register (CSV) and the report. A CVE is closed when it
+is in no running version any more (D15); one that comes back within a week had not left.
 
-Alerts (`alerts.secret`, Mattermost incoming webhook): a score drop, a new vulnerability to fix « Immédiat » (once per CVE and
-project, naming the security referents of CODEOWNERS), a stale CVE source (once a day).
+The GitLab issues opened from Periskope are read every hour with each workspace's `gitlab-token-<slug>`: opened or closed, assignees, merge
+requests. They are confidential: the token's account must be Reporter at least on the projects, otherwise the screens show the issue
+without its holder.
 
-Pages: Vulnérabilités › « Par version livrée » (each tree, two side by side), « Exceptions et VEX », the « Fiche de suivi »
-of a CVE (every version, DT's decision, versions already updated, history); the project's deployed versions; the report's indicators.
+Alerts (`alerts.secret`, Mattermost incoming webhook): a score drop, a CVE that becomes « Immédiat » (new, or known for long and exploited
+since; naming the security referents of CODEOWNERS), one past its deadline (naming who holds its issue), a stale CVE source (once a day), and
+on Monday at 8 where the tenant stands. One message per CVE whatever the number of projects, a single one past ten CVEs at once.
+
+Pages: Vulnérabilités › « Suivi » (figures, months, teams, who is on what), « Versions » (may each be shipped, two side by side), « Composants »
+(where a component is used), « Exceptions », the « Fiche de suivi » of a CVE (every version, DT's decision, versions already updated,
+history); the project's deployed versions; the report's indicators.
 
 ## Without Internet (air-gap)
 

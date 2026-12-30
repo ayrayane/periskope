@@ -1,7 +1,7 @@
 // Steering cards for a scope: environment filter, score trend and declining projects, heat map of children × DSOMM dimensions, exports.
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { QueryError } from "./status";
+import { QueryError, Skeleton } from "./status";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, download, Env, Heatmap, Instance, OverviewRow, Summary, Trend } from "../api";
 import { useScopeUrl, Where } from "./GroupNav";
@@ -68,7 +68,8 @@ export function TrendCard({ instance, namespace, env }: Scope) {
             <circle cx={x(i)} cy={y(m.score)} r={12} fill="transparent"><title>{`${MONTH.format(new Date(m.month))} : ${Math.round(m.score)}/100 sur ${m.projects} projet${m.projects > 1 ? "s" : ""}`}</title></circle></g>)}
         </svg>
       ) : t && <p className="muted small">{pts.length === 1 ? `Un seul mois d'historique (${Math.round(pts[0].score)}/100) : la courbe apparaît au deuxième mois.` : "Pas encore d'historique mensuel."}</p>}
-      {t && (t.declining.length === 0 ? <p className="trend-ok">Aucune baisse mesurée sur 30 jours.</p> : (
+      {/* Green only when there was something to compare: a new catalogue, or a first month, proves no stability. */}
+      {t && (t.declining.length === 0 ? (t.change ? <p className="trend-ok">Aucune baisse mesurée sur 30 jours.</p> : <p className="muted small">Rien de comparable il y a 30 jours.</p>) : (
         <ul className="decl-list">
           {t.declining.map((d) => (
             <li key={`${d.instance}/${d.path}`}>
@@ -91,6 +92,8 @@ export function OverviewCards({ instance, namespace, env, instances }: Scope & {
   const q = useQuery({ queryKey: ["overview", qs], queryFn: () => api<OverviewRow[]>(`/groups/overview?${qs}`), staleTime: 60_000 });
   const rows = q.data ?? [];
   if (q.isError && !q.data) return <QueryError q={q} />;
+  // Its place is kept while it loads: the page does not move under the reader.
+  if (q.isLoading) return <section className="overview-area"><Skeleton lines={9} label="Chargement de la vue d'ensemble…" /></section>;
   if (rows.length === 0) return null;
   const level = !instance ? "Workspaces" : rows.every((r) => !r.key) ? "Projets" : namespace ? "Sous-groupes" : "Groupes";
   const label = (k: string) => (!instance ? instances.find((i) => i.slug === k)?.name ?? k : k || "Projets du groupe");
@@ -112,7 +115,7 @@ export function OverviewCards({ instance, namespace, env, instances }: Scope & {
               <span className="muted small">{r.measured} mesuré{r.measured > 1 ? "s" : ""} sur {r.total} projet{r.total > 1 ? "s" : ""}</span>
               <span className="ov-facts">
                 {r.immediate > 0 && <span className="badge tone-fail">{r.immediate} CVE en Immédiat</span>}
-                {r.overdue > 0 && <span className="badge tone-warn">{r.overdue} CVE hors délai</span>}
+                {r.overdue > 0 && <span className="badge tone-fail">{r.overdue} CVE hors délai</span>}
                 {r.immediate + r.overdue === 0 && (r.vulns_measured > 0 ? <span className="badge tone-pass">aucune CVE urgente</span>
                   : <span className="badge tone-not_applicable" title="Aucun projet n'a de vulnérabilités connues ni de SBOM : on ne sait pas">CVE non mesurées</span>)}
               </span>

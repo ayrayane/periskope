@@ -5,6 +5,9 @@ import { api, type ProjectRow } from "../api";
 import { useScopeData } from "./GroupNav";
 
 type Seen = Pick<ProjectRow, "instance" | "path"> & { score?: number | null };
+/** A line of the list that is no project: a CVE's sheet, a component's use. */
+interface Way { to: string; name: string; hint: string }
+const isWay = (x: Seen | Way): x is Way => "to" in x;
 const RECENT = "periskope-recent";
 // Browser storage may be off (private window) or hold anything: only well-formed entries are kept, nothing breaks.
 const recall = (): Seen[] => {
@@ -16,8 +19,8 @@ const recall = (): Seen[] => {
 // A lone « % » in the address is not an error worth breaking the header for.
 const decode = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
 
-/** Go to a project from any page: type part of its path, pick it with the arrows. « / » focuses the field (WAI-ARIA combobox).
- * Empty, it offers the last five projects opened in this browser. */
+/** Go anywhere from any page: type part of a project's path, a CVE, or the name of a component to see where it is used, then pick with the
+ * arrows. « / » focuses the field (WAI-ARIA combobox). Empty, it offers the last five projects opened in this browser. */
 export default function QuickFind() {
   const [text, setText] = useState("");
   const [q, setQ] = useState("");
@@ -45,7 +48,12 @@ export default function QuickFind() {
     enabled: q.length >= 2, staleTime: 60_000,
   });
   const searching = q.length >= 2 && text.trim() !== "";
-  const items: Seen[] = !text.trim() ? (open ? recall().filter(other) : []) : searching ? found.data?.items ?? [] : [];
+  // After the projects: the CVE typed, else the component of that name. The question of the day a flaw is announced, from any page.
+  const cve = /^(cve-\d{4}-\d{4,}|ghsa(-[a-z0-9]{4}){3})$/i.exec(q)?.[0];
+  const ways: Way[] = !searching || !found.isSuccess ? [] : cve
+    ? [{ to: `/vulnerabilites/cve/${/^cve/i.test(cve) ? cve.toUpperCase() : `GHSA${cve.slice(4).toLowerCase()}`}`, name: /^cve/i.test(cve) ? cve.toUpperCase() : cve, hint: "Ouvrir la fiche de cette CVE" }]
+    : [{ to: `/vulnerabilites?${new URLSearchParams({ vue: "composants", q })}`, name: `Où est utilisé « ${q} » ?`, hint: "Chercher ce composant dans les versions en service" }];
+  const items: (Seen | Way)[] = !text.trim() ? (open ? recall().filter(other) : []) : searching ? [...(found.data?.items ?? []), ...ways] : [];
   useEffect(() => setActive(0), [q]);
   // The list can shrink under the highlight (a refetch, the project just opened left out): back to the first then.
   const at = active < items.length ? active : 0;
@@ -59,10 +67,10 @@ export default function QuickFind() {
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
   }, []);
-  const go = (p: Seen) => {
+  const go = (p: Seen | Way) => {
     setText(""); setQ(""); setOpen(false); setActive(0);
     input.current?.blur();
-    navigate(`/p/${p.instance}/${p.path}`);
+    navigate(isWay(p) ? p.to : `/p/${p.instance}/${p.path}`);
   };
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -80,28 +88,28 @@ export default function QuickFind() {
       if (open) { e.preventDefault(); setOpen(false); } else { setText(""); input.current?.blur(); }
     }
   };
-  const shown = open && (searching || items.length > 0);
+  const shown = open && (searching || items.length > 0), projects = items.filter((x) => !isWay(x)).length;
   return (
     <div className="quickfind" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}>
-      <label className="sr-only" htmlFor={`${list}-input`}>Aller à un projet</label>
-      <input id={`${list}-input`} ref={input} type="search" placeholder="Aller à un projet…" autoComplete="off" spellCheck={false}
+      <label className="sr-only" htmlFor={`${list}-input`}>Aller à un projet, une CVE ou un composant</label>
+      <input id={`${list}-input`} ref={input} type="search" placeholder="Rechercher…" title="Un projet, une CVE ou un composant" autoComplete="off" spellCheck={false}
         role="combobox" aria-expanded={shown} aria-controls={list} aria-autocomplete="list"
         aria-activedescendant={shown && items[at] ? `${list}-${at}` : undefined}
         value={text} onChange={(e) => { setText(e.target.value); setOpen(true); dismissed.current = false; }}
         onFocus={() => { setOpen(true); dismissed.current = false; }} onKeyDown={onKeyDown} />
       <kbd className="quickfind-key" aria-hidden="true">/</kbd>
       {/* How many projects the search found, said once the answer is in. */}
-      <span className="sr-only" role="status">{searching && found.isSuccess && !found.isFetching ? `${items.length} projet${items.length > 1 ? "s" : ""} trouvé${items.length > 1 ? "s" : ""}` : ""}</span>
-      <ul id={list} role="listbox" aria-label={searching ? "Projets trouvés" : "Projets ouverts récemment"} data-caption={searching ? undefined : "Ouverts récemment"} className="quickfind-list" hidden={!shown}>
+      <span className="sr-only" role="status">{searching && found.isSuccess && !found.isFetching ? `${projects} projet${projects > 1 ? "s" : ""} trouvé${projects > 1 ? "s" : ""}` : ""}</span>
+      <ul id={list} role="listbox" aria-label={searching ? "Résultats" : "Projets ouverts récemment"} data-caption={searching ? undefined : "Ouverts récemment"} className="quickfind-list" hidden={!shown}>
+        {searching && !found.isFetching && found.isSuccess && !projects && <li role="option" aria-selected={false} aria-disabled="true" className="quickfind-none">Aucun projet ne contient « {q} » dans son nom ou son chemin</li>}
         {items.map((p, i) => (
-          <li key={`${p.instance}/${p.path}`} id={`${list}-${i}`} role="option" aria-selected={i === at}
+          <li key={isWay(p) ? p.to : `${p.instance}/${p.path}`} id={`${list}-${i}`} role="option" aria-selected={i === at}
             onMouseDown={(e) => e.preventDefault()} onClick={() => go(p)} onMouseEnter={() => setActive(i)}>
-            <span className="quickfind-name">{p.path.split("/").at(-1)}</span>
-            <span className="quickfind-path">{instances.find((i) => i.slug === p.instance)?.name ?? p.instance} · {p.path.split("/").slice(0, -1).join("/")}</span>
-            {p.score !== undefined && <span className="quickfind-score">{p.score == null ? "non mesuré" : `${Math.round(p.score)}/100`}</span>}
+            <span className="quickfind-name">{isWay(p) ? p.name : p.path.split("/").at(-1)}</span>
+            <span className="quickfind-path">{isWay(p) ? p.hint : `${instances.find((i) => i.slug === p.instance)?.name ?? p.instance} · ${p.path.split("/").slice(0, -1).join("/")}`}</span>
+            {!isWay(p) && p.score !== undefined && <span className="quickfind-score">{p.score == null ? "non mesuré" : `${Math.round(p.score)}/100`}</span>}
           </li>
         ))}
-        {searching && !found.isFetching && found.isSuccess && !items.length && <li role="option" aria-selected={false} aria-disabled="true" className="quickfind-none">Aucun projet ne contient « {q} » dans son nom ou son chemin</li>}
         {searching && found.isError && <li role="option" aria-selected={false} aria-disabled="true" className="quickfind-none">Recherche indisponible pour le moment</li>}
       </ul>
     </div>

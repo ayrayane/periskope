@@ -41,6 +41,19 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
+/** Copies a text; on a page served without HTTPS, where the clipboard API does not exist, through a selection. */
+export async function copyText(text: string): Promise<void> {
+  if (navigator.clipboard) return navigator.clipboard.writeText(text);
+  const area = Object.assign(document.createElement("textarea"), { value: text }), back = document.activeElement as HTMLElement | null;
+  area.style.position = "fixed"; // no scroll to it
+  document.body.append(area);
+  area.select();
+  const done = document.execCommand("copy");
+  area.remove();
+  back?.focus();
+  if (!done) throw new Error("copie refusée");
+}
+
 /** Saves an API file (CSV) through the authenticated fetch: a plain link would not carry the token. */
 export async function download(path: string): Promise<void> {
   if (DEMO) throw new ApiError(403, "Les exports sont désactivés dans la démo.");
@@ -115,10 +128,13 @@ export interface Summary { total: number; analysed: number; measured: number; fo
 export interface Source { name: string; completed_at: string | null; error: string | null; via: "periskope" | "dependency-track" }
 /** A Dependency-Track brick of a project: the version running in a tree (environment or delivered version). */
 export interface DtBrick { tree: string; env: string | null; uuid: string; version: string | null; sbom: boolean; by_tag: boolean; components: number | null; no_purl: number | null }
-export interface DtTree { uuid: string; name: string; env: string | null; active: boolean; synced_at: string; bricks: number; no_sbom: number; open: number; immediate: number }
+export interface DtTree { uuid: string; name: string; env: string | null; active: boolean; synced_at: string; bricks: number; open: number;
+  // What stands in the way of shipping it: CVEs to fix now, past their deadline, exceptions run out, bricks without an SBOM. partial: it holds
+  // bricks out of the scope or of the reader's sight.
+  immediate: number; overdue: number; expired: number; no_sbom: number; partial: boolean }
 export interface DtTreeBrick { uuid: string; name: string; version: string | null; active: boolean; sbom: boolean; by_tag: boolean; components: number | null; no_purl: number | null; instance: string | null; path: string | null }
-export interface DtFinding { key: string; cve: boolean; title: string | null; severity: keyof Vulns; response: Response; kev: boolean; epss: number | null; where: string[] }
-export interface DtVersion { tree: Omit<DtTree, "bricks" | "no_sbom" | "open" | "immediate">; bricks: DtTreeBrick[]; findings: DtFinding[] }
+export interface DtFinding { key: string; cve: boolean; title: string | null; severity: keyof Vulns; response: Response; kev: boolean; epss: number | null; deadline_at?: string | null; where: string[] }
+export interface DtVersion { tree: Pick<DtTree, "uuid" | "name" | "env" | "active" | "synced_at">; bricks: DtTreeBrick[]; findings: DtFinding[] }
 export interface DtCompare { a: DtVersion["tree"]; b: DtVersion["tree"]; bricks: { name: string; a: string | null; b: string | null }[]; only_a: DtFinding[]; only_b: DtFinding[]; both: DtFinding[] }
 /** Where a CVE stands, version by version, for its follow-up sheet. Status: open, not concerned (VEX), exception, resolved. */
 export interface DtPlace { tree_uuid: string; tree: string; env: string | null; tree_active: boolean; brick: string; version: string | null; active: boolean; instance: string | null; path: string | null;
@@ -134,21 +150,49 @@ export interface OverviewRow { key: string; total: number; measured: number; sco
   // Projects whose vulnerabilities are known: at 0, no urgent CVE proves nothing.
   vulns_measured: number; immediate: number; overdue: number }
 export interface CveSheet { key: string; nvd?: NvdRecord | null; places: DtPlace[]; fixed_in: { tree: string; env: string | null; tree_active: boolean; brick: string; version: string | null; active: boolean }[];
-  ledger: { instance: string; path: string; opened_at: string; closed_at: string | null; response: Response | null; deadline_at: string | null }[];
+  // fixed: false when it closed as an accepted risk or not concerned, still in what runs.
+  ledger: { instance: string; path: string; opened_at: string; closed_at: string | null; fixed?: boolean; response: Response | null; deadline_at: string | null }[];
   // GitLab issues opened from Periskope to fix it, and the instances where one can be opened with one's own GitLab account.
-  issues?: { instance: string; path: string; iid: number; url: string }[]; issue_instances?: string[] }
+  issues?: ({ instance: string; path: string } & CveIssue)[]; issue_instances?: string[] }
+/** The GitLab issue opened from Periskope for a CVE, as last read (every hour): opened or closed, its assignees, the merge requests tied to it.
+ *  Without a state, GitLab did not show it. */
+export interface CveIssue { iid: number; url: string; state?: "opened" | "closed" | null; assignees?: string[] | null; mrs?: number | null }
+/** Who is on a CVE: no issue, one nobody holds, one somebody holds, a merge request tied to it, an issue closed while the CVE still runs, or
+ *  one GitLab does not show. */
+export type Stage = "none" | "open" | "taken" | "mr" | "closed" | "unread";
+/** Where a scope stands on its CVEs: today, a month ago, what came and was corrected in the month, the last three months' on time over due,
+ *  and who is on what cannot wait. A CVE counts once per project. */
+export interface TrackingFigures { open: number; immediate: number; overdue: number; oldest: string | null; open_before: number; overdue_before: number; opened: number; fixed: number;
+  due: number; on_time: number; immediate_fixed: number; immediate_days: number; stages: Record<Stage, number> }
+/** `level`: what the rows are, workspaces, then groups (« » : the group's own projects), then projects. Before a month of follow-up, no move is known. */
+export interface Tracking { level: "instance" | "group" | "project"; since: string | null; followed_a_month: boolean; total: TrackingFigures; rows: (TrackingFigures & { key: string })[]; row_count: number }
+/** A CVE to fix now or past its deadline in one project. */
+export interface UrgentCve { instance: string; path: string; key: string; title: string | null; response: Response | null; opened_at: string; deadline_at: string | null; stage: Stage; issue: CveIssue | null; can_issue?: boolean }
+/** Where a component is used in what runs. read: the versions whose components are known; blind: the projects without one. */
+export interface ComponentUse { read: number; blind: number; projects: number; count: number;
+  items: { name: string; version: string | null; cves: number; places: number; projects: { instance: string | null; path: string | null; brick: string; version: string | null; trees: string }[] }[] }
 export interface DtException { key: string; title: string | null; severity: keyof Vulns; kind: "exception" | "not_concerned"; state: string | null; justification: string | null; response: string | null;
   detail: string | null; analysed_at: string | null; expires_on: string | null; expired: boolean | null; brick: string; version: string | null; tree: string; instance: string | null; path: string | null }
+/** How an update is made, for each tool that may hold the dependency (`hint`: the file that tells which): what brings it, the change for
+ *  each case; then the merge request. */
+export interface Recipe { tools: { tool: string; hint: string; who: string | null; cases: { when: string; file: string; code: string; then?: string }[] }[]; merge_request: string }
 /** One update with its gain: a component version carrying open CVEs in what runs, the version that fixes them, the latest release DT knows. */
 export interface DtQuickWin { component: string; version: string | null; latest: string | null; cves: number; exploited: number; critical: number; high: number;
-  // The first version that fixes every CVE whose fix is known (GitHub advisories in Dependency-Track), how many it fixes, and how many have no fix yet.
-  target: string | null; fixed: number; no_fix: number; major?: boolean;
-  keys: { key: string; severity: keyof Vulns; exploited: boolean; fix: "fixed" | "no_fix" | "unknown"; fixed_in: string | null }[]; projects: { instance: string | null; path: string | null; brick: string }[] }
+  // The version to move to now (GitHub advisories in Dependency-Track), the major one that fixes the rest, how many CVEs the target removes, and how many have no fix yet.
+  target: string | null; beyond: string | null; fixed: number; no_fix: number; major?: boolean;
+  // How urgent where it runs: the most urgent response of its CVEs and the earliest deadline, in all its projects, then in each.
+  response: Response | null; deadline_at: string | null; recipe: Recipe | null;
+  keys: { key: string; severity: keyof Vulns; exploited: boolean; fix: "fixed" | "no_fix" | "unknown"; fixed_in: string | null; gone: boolean }[];
+  // The most urgent projects, and how many carry it in all. `key`: the CVE an issue is opened from there; `issue`: the one already opened.
+  project_count: number;
+  projects: { instance: string | null; path: string | null; brick: string; key: string; response: Response | null; deadline_at: string | null; issue: CveIssue | null; can_issue: boolean }[] }
 type DtBrickRef = { uuid: string; name: string; version: string | null; components: number | null; no_purl: number | null; tree: string; instance: string | null; path: string | null };
 /** What Dependency-Track says needs doing in the scope (null fields when DT is not configured). */
-export interface DtWork { configured: boolean; synced_at?: string | null; no_sbom?: DtBrickRef[]; by_tag?: DtBrickRef[]; no_purl?: DtBrickRef[]; expired_exceptions?: number; stale_sources?: { name: string; completed_at: string | null; via: string }[] }
+export interface DtWork { configured: boolean; synced_at?: string | null;
+  // The reader's workspaces whose own Dependency-Track said nothing, or nothing for two days.
+  silent?: { instance: string; synced_at: string | null }[]; no_sbom?: DtBrickRef[]; by_tag?: DtBrickRef[]; no_purl?: DtBrickRef[]; expired_exceptions?: number; stale_sources?: { name: string; completed_at: string | null; via: string }[] }
 /** The five indicators for management (D11), month by month from the ledger, and today's SBOM coverage and exceptions. */
-export interface Indicators { months: { month: string; immediate_fixed: number; immediate_on_time: number; days: Partial<Record<Response, number | null>>; overdue_stock: number }[];
+export interface Indicators { months: { month: string; opened: number; fixed: number; open_stock: number; immediate_fixed: number; immediate_on_time: number; days: Partial<Record<Response, number | null>>; overdue_stock: number }[];
   sbom: { bricks: number; with_sbom: number } | null; exceptions: { active: number; expired: number } | null }
 /** An exploitation feed read from the internal mirror: configured or not, last good read, last error. */
 export interface Feed { configured: boolean; fetched_at?: string | null; rows?: number | null; published?: string | null; error?: string | null }
@@ -191,6 +235,8 @@ export interface Project extends ProjectRow {
   dt?: DtBrick[] | null;
   can_launch: boolean;
   active_run: number | null;
+  // Vulnerabilities closed in the last 30 days; on_time is null without a deadline. An older API does not send them.
+  closed?: { key: string; closed_at: string; on_time: boolean | null }[];
   statuses: Record<string, { status: ActivityStatus; to_confirm: boolean }> | null;
   last_run?: { id: number; commit_sha: string; finished_at: string; results: Record<string, CheckResult>; reused_from: number | null };
 }

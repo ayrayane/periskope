@@ -36,25 +36,23 @@
   --color-focus: #0a84ff;
 
   /* Surfaces: the page behind everything, cards on it, raised controls (fields, popovers), insets (wells, grey badges). */
-  --color-surface-page: #f5f5f7;
+  --color-surface-page: #f4f6fa;
   --color-surface-card: #ffffff;
   --color-surface-raised: #ffffff;
   --color-surface-inset: #f0f0f3;
 
-  /* The page's soft gradient, four stops. */
-  --color-page-1: #eceefe;
-  --color-page-2: #f5f0fb;
-  --color-page-3: #fbeff4;
-  --color-page-4: #ebf3ff;
-  /* The sonar behind the page (theme/base.css): rings and sweep from the periscope's corner, the waterline, the projects below it. */
-  --color-sonar-ring: rgb(139 124 246 / 0.16);
-  --color-sonar-sweep: rgb(139 124 246 / 0.13);
-  --color-sonar-dot: rgb(139 124 246 / 0.22);
-  --color-sonar-sea: rgb(41 151 255 / 0.07);
-  --color-sonar-line: rgb(122 167 255 / 0.45);
-  /* The same sonar on the page banners, kept light enough that text crossing a ring stays at 4.5:1. */
-  --color-banner-ring: rgb(139 124 246 / 0.20);
-  --color-banner-dot: rgb(139 124 246 / 0.24);
+  /* The band behind the header and each page's banner: deep water from top to bottom, the light on its horizon, the swell drawn
+     over it (theme/swell.svg). What sits on it reads with the dark roles in both modes (theme.dark.css), its hints, links, controls
+     and lines with these. */
+  --color-band-1: #0a1930;
+  --color-band-2: #0c2442;
+  --color-band-3: #123f64;
+  --color-band-glow: rgb(126 200 240 / 0.14);
+  --color-band-swell: rgb(150 210 245 / 0.44);
+  --color-band-ink-muted: #c3d1e1;
+  --color-band-accent: #9bd0ff;
+  --color-band-raised: rgb(255 255 255 / 0.1);
+  --color-band-line: rgb(255 255 255 / 0.24);
 
   /* Borders: lines inside and around cards; strong where a field must show (3:1). */
   --color-line: #e3e3e8;
@@ -75,8 +73,11 @@
   --color-unknown-soft: #f4e9fa;
   --color-neutral: #c7c7cc;
 
-  /* Data: the main series of a chart (profile, trend). */
+  /* Data: the main series of a chart (profile, trend), then what comes in and what goes out (CVEs that arrive, CVEs corrected): two hues
+     told apart by every reader, never a status colour. */
   --color-chart: #8b7cf6;
+  --color-flow-in: #eb6834;
+  --color-flow-out: #2a78d6;
 
   /* Severities, as GitLab's vulnerability report draws them (GitLab UI red-800, red-600, orange-400, orange-300, blue-400,
      neutral-400): a severity reads the same in Periskope and in GitLab. */
@@ -95,17 +96,17 @@
   --color-family-5: #e87ba4;
 
   /* The theme switch: a day sky with its sun, a night sky with its moon and stars. */
-  --color-sky-day-1: #cfd9ff;
-  --color-sky-day-2: #ead8fb;
-  --color-sky-day-3: #fbdbe8;
-  --color-sky-night-1: #14112e;
-  --color-sky-night-2: #2a2060;
-  --color-sky-night-3: #3b2a78;
+  --color-sky-day-1: #c9d8ea;
+  --color-sky-day-2: #d8e3ef;
+  --color-sky-day-3: #e6ecf3;
+  --color-sky-night-1: #0f1a2b;
+  --color-sky-night-2: #1b2d47;
+  --color-sky-night-3: #27405f;
   --color-star: #ffffff;
   --color-sun: #f59e0b;
   --color-knob: #ffffff;
-  --color-moon: #d9d2ff;
-  --color-knob-night: #2b2640;
+  --color-moon: #d5e0ee;
+  --color-knob-night: #22324a;
 
   /* Paper: a printed report, always black on white. */
   --color-paper: #ffffff;

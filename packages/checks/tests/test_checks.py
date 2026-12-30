@@ -529,6 +529,33 @@ async def test_a_silent_dependency_track_is_not_the_projects_failure(tmp_path):
     assert await status() == {CheckStatus.FAIL}
 
 
+async def test_a_branch_that_only_names_the_bot_is_no_update(tmp_path):
+    """The merge request that installs Renovate, Periskope's own included, does not prove that Renovate works."""
+    data = good()
+    for m in data["project"]["mergeRequests"]["nodes"]:
+        m["sourceBranch"] = m["sourceBranch"].replace("renovate/lodash-4.x", "periskope/gitlab-renovate")
+        m["author"] = {"username": "alice", "bot": False}
+    assert (await REGISTRY["gitlab.renovate"].fn(context(data, tmp_path))).status == CheckStatus.FAIL
+
+
+async def test_a_file_of_a_team_never_stalls_the_analysis(tmp_path):
+    """A Dockerfile of empty lines, an attestation whose aliases expand to gigabytes: judged at once, never expanded."""
+    import json
+    import time
+    data = good()
+    blob("Dockerfile", "\n" * 500_000 + "FROM python:latest\n")(data)
+    data["security"]["files"]["organisation.yaml"] = "a: &a [x, x, x, x, x, x, x, x, x]\n" + "".join(
+        f"{b}: &{b} [{', '.join([f'*{a}'] * 9)}]\n" for a, b in zip("abcdefgh", "bcdefghi", strict=True)) + "perimetre: *i\nresponsable: x\nroles: [x]\napprouve_par: x\ndate: 2026-09-01\nreference: x\n"
+    ids = ["repo.pinning_images", "org.security_attestation", "gitlab.role_attribution"]
+    start = time.perf_counter()
+    out = await run_all(context(data, tmp_path), [*ids, "repo.allowed_sources"])
+    assert time.perf_counter() - start < 5 and {out[i].status for i in ids} == {CheckStatus.FAIL}
+    # An unquoted « 2026-03-01 » in a reference is a date: the evidence that copies it can still be stored (runs.succeed).
+    data["security"]["files"]["organisation.yaml"] = "responsable: { fonction: RSSI }\nperimetre: p\nroles: [{ fonction: x }]\napprouve_par: { fonction: y }\ndate: 2026-09-01\nreference: 2026-03-01\n"
+    kept = (await run_all(context(data, tmp_path), ["org.security_attestation"]))["org.security_attestation"]
+    assert kept.status == CheckStatus.PASS and "2026-03-01" in json.dumps(kept.evidence, default=str)
+
+
 async def test_no_image_to_scan_without_a_dockerfile(tmp_path):
     data = good()
     ci({"test": {"script": ["pytest"]}})(data)

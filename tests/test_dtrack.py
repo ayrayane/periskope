@@ -210,12 +210,21 @@ def test_trees_merge_and_access(dt_env, database_url):
     assert [(w["component"], w["version"], w["latest"], w["target"], w["cves"], w["fixed"], w["exploited"]) for w in wins] == [
         ("org.example:log4j-core", "1.0", "2.0", "1.5", 1, 1, 1), ("org.example:jackson", "1.0", "2.0", None, 1, 0, 0),
         ("org.example:xstream", "1.0", "2.0", None, 1, 0, 0), ("org.example:commons-text", "1.0", "2.0", None, 1, 0, 0)]
-    assert wins[0]["keys"] == [{"key": "CVE-2021-44228", "severity": "critical", "exploited": True, "fix": "fixed", "fixed_in": "1.5"}]
-    assert wins[0]["projects"] == [{"instance": "gl", "path": "team-a/app", "brick": "team-a/app"}] and wins[0]["major"] is False
+    assert wins[0]["keys"] == [{"key": "CVE-2021-44228", "severity": "critical", "exploited": True, "fix": "fixed", "fixed_in": "1.5", "gone": True}]
+    # How urgent it is where it runs comes from the ledger; no issue yet, and no « Corriger dans GitLab » on this workspace to open one.
+    where = wins[0]["projects"]
+    assert [(p["path"], p["key"], p["response"], p["issue"], p["can_issue"]) for p in where] == [("team-a/app", "CVE-2021-44228", "immediate", None, False)]
+    assert wins[0]["response"] == "immediate" and wins[0]["deadline_at"] and where[0]["deadline_at"] and wins[0]["major"] is False and wins[0]["beyond"] is None
+    assert [w["response"] for w in wins] == ["immediate", "scheduled", "scheduled", "scheduled"]
+    # The commands of the update, for each tool of its registry; none while the fix is not known.
+    assert [t["tool"] for t in wins[0]["recipe"]["tools"]] == ["Maven", "Gradle"] and "-DdepVersion=1.5" in wins[0]["recipe"]["tools"][0]["cases"][0]["code"]
+    assert wins[1]["recipe"] is None
+    # One project's, one CVE's; another project's CVE gives nothing, and a misspelt filter is refused.
+    of = lambda qs: [w["component"] for w in api.get(f"/api/v1/dt/quickwins?{qs}").json()]
+    assert of("instance=gl&project=team-a/app") == [w["component"] for w in wins] and of("instance=gl&project=team-a/sub/lib") == []
+    assert of("key=CVE-2099-0005") == ["org.example:xstream"] and of("key=CVE-2099-0009") == [] and api.get("/api/v1/dt/quickwins?cve=x").status_code == 422
     # The CVE sheet names the same update for each place: 1.0 → 1.5, within the major version.
     assert {(p["component_version"], p["fix"], p["fixed_in"], p["major"]) for p in api.get("/api/v1/dt/cve/CVE-2021-44228").json()["places"]} == {("1.0", "fixed", "1.5", False)}
-    from periskope_api.dtrack import major
-    assert major("1.9.2", "2.0.1") and not major("2.14.1", "2.17.1") and not major("1.0", None) and not major("v1", "2")
 
     # Another team: nothing of team-a, not even that a version holds a CVE; its own project, in no aggregate, counts its latest SBOM.
     api.who["v"] = Viewer(f"s-{uuid.uuid4().hex}", "bob", namespaces=frozenset({("gl", "team-ab")}))
@@ -268,6 +277,52 @@ def test_a_retired_version_counts_the_same_everywhere(dt_env, database_url, monk
 
 
 
+def test_an_update_counts_a_project_once():
+    """Two images of one project carry the dependency: one line, its most urgent CVE, one issue to open."""
+    from periskope_api.dtrack import carriers
+
+    january, february = datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 2, 1, tzinfo=UTC)
+    row = {"instance": "gl", "path": "team-a/app", "brick": "app-back", "rank": 2, "deadline_at": february, "key": "CVE-2", "iid": None, "url": None}
+    issue = {"iid": 3, "url": "u", "state": "opened", "assignees": ["carol"], "mrs": 0}
+    alone = {**row, "instance": None, "path": None, "rank": None, "deadline_at": None}
+    rows = [{**alone, "brick": "outil"}, row, {**row, "brick": "app-front", "rank": 1, "deadline_at": january, "key": "CVE-1", **issue}, {**alone, "brick": "autre"}]
+    lines = carriers(rows, {"CVE-1", "CVE-2"}, {"gl"})
+    assert [(p["path"], p["key"], p["response"], p["deadline_at"], p["issue"], p["can_issue"]) for p in lines] == [
+        ("team-a/app", "CVE-1", "immediate", january, issue, True), (None, "CVE-2", None, None, None, False), (None, "CVE-2", None, None, None, False)]
+    # The update leaves CVE-1: the issue to open is about the other one, and CVE-1's own is not this update's.
+    left = carriers(rows, {"CVE-2"}, set())[0]
+    assert (left["key"], left["response"], left["issue"], left["can_issue"]) == ("CVE-2", "immediate", None, False)
+
+
+def test_the_update_and_what_it_removes():
+    from periskope_api.dtrack import plan
+    from periskope_core.recipes import recipe
+
+    purl = "pkg:maven/org.springframework/spring-web@5.3.30"
+
+    def advisory(*ranges):
+        """(introduced, fixed), (introduced, None) without a fix, (introduced, "<=x") when it only says where the flaw ends."""
+        end = lambda v: [] if v is None else [{"last_affected": v[2:]}] if v.startswith("<=") else [{"fixed": v}]
+        return [{"package": {"ecosystem": "Maven", "name": "org.springframework:spring-web"}, "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": a}, *end(b)]} for a, b in ranges]}]
+
+    def of(osv, key=None, **found):
+        w = plan(osv, purl, "5.3.30", [{"key": k, "severity": "high", "exploited": False, "ghsa": g} for k, g in found.items()], key)
+        return (w["target"], w["beyond"], w["fixed"]), {k["key"]: (k["fix"], k["gone"]) for k in w["keys"]}
+    near, far = advisory(("5.3.0", "5.3.32"), ("6.0.0", "6.0.17")), advisory(("0", "6.0.0"))
+    # Today's update leaves A, which asks for the major one; asked about A, the answer is the version that removes it, and B with it.
+    assert of({"n": near, "f": far}, A=["f"], B=["n"]) == (("5.3.32", "6.0.17", 1), {"A": ("fixed", False), "B": ("fixed", True)})
+    assert of({"n": near, "f": far}, "A", A=["f"], B=["n"]) == (("6.0.17", None, 2), {"A": ("fixed", True), "B": ("fixed", True)})
+    # An advisory that only says where the flaw ends: removed once past it, still there before.
+    assert of({"n": near, "e": advisory(("0", "<=5.3.31"))}, A=["e"], B=["n"])[1] == {"A": ("fixed", True), "B": ("fixed", True)}
+    assert of({"n": near, "e": advisory(("0", "<=5.3.40"))}, A=["e"], B=["n"])[1] == {"A": ("unknown", False), "B": ("fixed", True)}
+    # Two advisories on one CVE, one without a fix: no version removes it, so there is no update and no command, never an error.
+    assert of({"n": near, "x": advisory(("0", None))}, A=["n", "x"]) == ((None, None, 0), {"A": ("no_fix", False)})
+    assert recipe(purl, "org.springframework:spring-web", "5.3.30", "5.3.32", []) is None
+    # The NVD and GitHub both have it: one CVE, the worst of both severities.
+    twice = [{"key": "A", "severity": s, "exploited": e, "ghsa": g} for s, e, g in (("medium", False, None), ("critical", True, ["n"]))]
+    assert [(k["key"], k["severity"], k["exploited"], k["gone"]) for k in plan({"n": near}, purl, "5.3.30", twice)["keys"]] == [("A", "critical", True, True)]
+
+
 def test_a_brick_in_several_delivered_versions(dt_env, database_url, monkeypatch):
     """team-a/app 1.2 delivered in CMS 5.2.0 and in Portail 1.0: one DT project, two delivered versions, its findings read once and
     counted once, shown in each version and on the CVE sheet once per version."""
@@ -314,6 +369,9 @@ def test_ledger_indicators_and_alerts(dt_env, database_url, monkeypatch, tmp_pat
     # Detected 400 days ago, fixed today: a CVE to fix « Immédiat » (Log4Shell, exploited, in prod) fixed late, open 400 days.
     assert [(r["key"], r["response"]) for r in rows if r["key"] == "CVE-2021-44228"] == [("CVE-2021-44228", "immediate")]
     assert (this["immediate_fixed"], this["immediate_on_time"]) == (1, 0) and this["days"]["immediate"] == pytest.approx(400, abs=1)
+    # The project shows it as corrected, and says it was late; it leaves the updates to make.
+    closed = lambda: [(c["key"], c["on_time"]) for c in api.get("/api/v1/projects/gl/team-a/app").json()["closed"]]
+    assert closed() == [("CVE-2021-44228", False)] and "org.example:log4j-core" not in [w["component"] for w in api.get("/api/v1/dt/quickwins").json()]
 
     # Back an hour later: nothing was fixed, whatever the ledger closed meanwhile.
     async def ledger(sql):
@@ -323,8 +381,20 @@ def test_ledger_indicators_and_alerts(dt_env, database_url, monkeypatch, tmp_pat
     asyncio.run(ledger("INSERT INTO vuln_ledger (project_id, key, opened_at, priority, response, deadline_at)"
                        " SELECT project_id, key, closed_at + interval '1 hour', priority, response, deadline_at FROM vuln_ledger WHERE key = 'CVE-2021-44228'"))
     this = api.get("/api/v1/indicators?months=3").json()["months"][-1]
-    assert (this["immediate_fixed"], this["days"]["immediate"]) == (0, None)
+    assert (this["immediate_fixed"], this["days"]["immediate"]) == (0, None) and closed() == []
     asyncio.run(ledger("DELETE FROM vuln_ledger WHERE key = 'CVE-2021-44228' AND closed_at IS NULL"))
+    # Closed because the risk was accepted, while the version that runs still carries it: not a fix either.
+    assert closed() != []
+    asyncio.run(ledger("UPDATE vuln_ledger SET closed_at = NULL WHERE key = 'CVE-2021-44228'; INSERT INTO dt_findings (project, component, vuln, key, cve, severity, suppressed)"
+                       " VALUES ('b-app-12', 'c', 'v', 'CVE-2021-44228', true, 'critical', true)"))
+
+    async def close():
+        pool = await connect(database_url)
+        await vulns.ledger(pool)
+        await pool.close()
+    asyncio.run(close())
+    assert api.get("/api/v1/indicators?months=3").json()["months"][-1]["immediate_fixed"] == 0 and closed() == []
+    asyncio.run(ledger("DELETE FROM dt_findings WHERE vuln = 'v' AND component = 'c'"))
     assert ind["sbom"] == {"bricks": 5, "with_sbom": 4} and ind["exceptions"] == {"active": 0, "expired": 1}   # every delivered brick; lib has none
 
     # Alerts: each new critical (here the DT critical of « mystery » has no project) once, the stale NVD mirror once a day.

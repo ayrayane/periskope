@@ -4,10 +4,11 @@ from __future__ import annotations
 import json
 from typing import Any
 
+import httpx
 import structlog
 from arq.connections import RedisSettings
 from arq.worker import func
-from periskope_clients.gitlab import GitLab
+from periskope_clients.gitlab import GitLab, SourceDown
 from periskope_clients.sonar import SonarQube
 from periskope_core.settings import env, instances, queue, secret, stores
 from periskope_db import connect, runs
@@ -106,15 +107,41 @@ async def resolve_memberships(ctx: dict[str, Any], sub: str, username: str, emai
 async def list_branches(ctx: dict[str, Any], project_id: int) -> None:
     """The repository's real branches, for the branch picker and the 422 on an unknown branch."""
     gitlab_id = await ctx["db"].fetchval("SELECT gitlab_id FROM projects WHERE id = $1", project_id)
-    found = await ctx["gl"].pages(f"/projects/{gitlab_id}/repository/branches", max_pages=5) if gitlab_id else None
+    found = await ctx["gl"].pages(f"/projects/{gitlab_id}/repository/branches", max_pages=20) if gitlab_id else None
     branches = [{"name": b["name"], "default": b["default"], "protected": b["protected"], "committed_at": b["commit"]["committed_date"]}
                 for b in (found[0] if found else [])]
     await ctx["redis"].set(f"branches:{project_id}", json.dumps(branches), ex=BRANCHES_TTL_S)
 
 
+async def track_issues(ctx: dict[str, Any]) -> int:
+    """Where the issues opened from Periskope stand, while their CVE is open: opened or closed, who holds them, how many merge requests are
+    tied to them. An issue the service token does not see (confidential, below Reporter) keeps no state: unknown, not « nobody »."""
+    db, rows = ctx["db"], await ctx["db"].fetch(
+        "SELECT p.id, p.gitlab_id, array_agg(DISTINCT i.iid) AS iids FROM cve_issues i JOIN projects p ON p.id = i.project_id WHERE p.instance = $1 AND p.enabled"
+        " AND EXISTS (SELECT 1 FROM vuln_ledger l WHERE l.project_id = i.project_id AND l.key = i.key AND l.closed_at IS NULL) GROUP BY p.id ORDER BY p.id", ctx["instance"].slug)
+    unread = 0
+    for r in rows:
+        found: dict[int, dict] = {}
+        try:
+            for start in range(0, len(r["iids"]), 100):
+                page = await ctx["gl"].get(f"/projects/{r['gitlab_id']}/issues", per_page=100, **{"iids[]": r["iids"][start:start + 100]})
+                found |= {i["iid"]: i for i in page or []}
+        except (SourceDown, httpx.HTTPStatusError) as e:
+            # A project GitLab cannot serve does not hide those after it, and keeps what was last read; three in a row, GitLab itself is down.
+            log.warning("issues_unread", project=r["id"], error=str(e))
+            if (unread := unread + 1) == 3:
+                raise
+            continue
+        unread = 0
+        await db.executemany(
+            "UPDATE cve_issues SET state = $3, assignees = $4, mrs = $5, read_at = now() WHERE project_id = $1 AND iid = $2",
+            [(r["id"], iid, (i := found.get(iid, {})).get("state"), [a["username"] for a in i.get("assignees") or []], i.get("merge_requests_count") or 0) for iid in r["iids"]])
+    return len(rows)
+
+
 class WorkerSettings:
     # Sync, memberships and branches are queued under fixed job ids; a kept result would block the next refresh once the cache expires.
-    functions = (run_analysis, analyse_project, func(run_sync, keep_result=0), func(resolve_memberships, keep_result=0), func(list_branches, keep_result=0), func(check_tokens, keep_result=0))
+    functions = (run_analysis, analyse_project, func(run_sync, keep_result=0), func(resolve_memberships, keep_result=0), func(list_branches, keep_result=0), func(check_tokens, keep_result=0), func(track_issues, keep_result=0))
     on_startup = startup
     on_shutdown = shutdown
     queue_name = queue(INSTANCE)

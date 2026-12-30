@@ -5,10 +5,14 @@ import asyncio
 import hmac
 import os
 import re
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import datetime, time, timedelta
+from typing import Any
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
+import asyncpg
 import httpx
 import structlog
 from arq import create_pool
@@ -16,7 +20,7 @@ from arq.connections import ArqRedis, RedisSettings
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 from periskope_core.settings import env, instances, queue, secret
-from periskope_db import connect, decisions, environment, runs, vulns
+from periskope_db import connect, decisions, environment, runs, tracking, vulns
 from periskope_db import settings as hot
 from periskope_db.bootstrap import bootstrap
 
@@ -38,6 +42,10 @@ NIGHTLY_RETRY_AFTER = timedelta(hours=1)
 DT_EVERY_S = 3600
 # A vulnerability source older than this no longer reports new CVEs (P6).
 STALE = timedelta(days=2)
+# Past this many CVEs at once (a setting changed, a feed back after a week), one message for all of them; how many projects one names.
+MANY, NAMED = 10, 5
+# The weekly message leaves on Monday morning.
+DIGEST_HOUR = 8
 
 state: dict = {}
 
@@ -48,9 +56,10 @@ async def lifespan(app: FastAPI):
     state["db"] = await connect(min_size=1, max_size=5)
     await bootstrap(state["db"], state["instances"])
     state["arq"] = await create_pool(RedisSettings.from_dsn(env("VALKEY_URL", "redis://localhost:6379")))
-    loop = asyncio.create_task(cron_loop())
+    loops = asyncio.create_task(cron_loop()), asyncio.create_task(hold_lock())
     yield
-    loop.cancel()
+    for loop in loops:
+        loop.cancel()
     await state["arq"].aclose()
     await state["db"].close()
 
@@ -123,9 +132,26 @@ def relevant(name: str | None, event: dict) -> bool:
     return name in ("project_update", "repository_update")
 
 
+def replica() -> str:
+    return os.environ.get("HOSTNAME", "scheduler")
+
+
+async def hold_lock() -> None:
+    """Keeps the lock of the replica that holds it while a long task runs: the administration takes its absence for a stopped scheduler,
+    and a second replica would start the same tasks."""
+    redis = state["arq"]
+    while True:
+        await asyncio.sleep(LOCK_TTL_S / 3)
+        try:
+            if await redis.get(LOCK_KEY) == replica().encode():
+                await redis.expire(LOCK_KEY, LOCK_TTL_S)
+        except Exception:
+            log.exception("lock_not_renewed")
+
+
 async def cron_loop() -> None:
     """Fires each task at its local time on the replica that holds the lock."""
-    me = os.environ.get("HOSTNAME", "scheduler")
+    me = replica()
     redis = state["arq"]
     while True:
         try:
@@ -140,6 +166,10 @@ async def cron_loop() -> None:
                 # Hourly, or within 20 s of an admin's « Vérifier »: the keys of Dependency-Track.
                 if await redis.getdel(tokens.ASKED) or await redis.set(f"scheduler:tokens:{int(now.timestamp() // DT_EVERY_S)}", 1, nx=True, ex=2 * DT_EVERY_S):
                     log.info("tokens", **{f"{x['source']}:{x['host']}": x["state"] for x in await tokens.refresh(redis)})
+                # Where the issues opened from Periskope stand, read by each workspace's collector: the scheduler holds no GitLab token.
+                if await redis.set(f"scheduler:issues:{int(now.timestamp() // DT_EVERY_S)}", 1, nx=True, ex=2 * DT_EVERY_S):
+                    for slug in state["instances"]:
+                        await redis.enqueue_job("track_issues", _queue_name=queue(slug), _job_id=f"issues:{slug}")
                 if await redis.set(f"scheduler:alerts:{int(now.timestamp() // ALERTS_EVERY_S)}", 1, nx=True, ex=2 * ALERTS_EVERY_S):
                     await retry_nightly()
                     log.info("decisions", **await decisions.lapse(state["db"]))
@@ -152,9 +182,10 @@ async def cron_loop() -> None:
                         try:
                             await globals()[task]()
                         except Exception:
-                            # Not done after all: the next loop, 20 s later, tries again.
+                            # Not done after all: the next loop, 20 s later, tries again. The tasks after it do not wait for it: a feed that
+                            # cannot be read must not stop the synchronisation and the nightly review.
+                            log.exception("task_failed", task=task)
                             await redis.delete(key)
-                            raise
         except Exception:
             log.exception("cron_error")
         await asyncio.sleep(20)
@@ -162,6 +193,8 @@ async def cron_loop() -> None:
 
 async def vuln_feeds() -> None:
     await feeds.refresh(state["db"])
+    # A CVE that entered KEV tonight changes its urgency everywhere at once.
+    log.info("ledger", **await vulns.ledger(state["db"]))
 
 
 async def dt_sync() -> None:
@@ -171,8 +204,9 @@ async def dt_sync() -> None:
         # DT down: yesterday's trees stay, and the sources age until the stale alert says so.
         log.exception("dt_sync_failed")
         return
-    # New findings and vectors: scored again in their project's environment.
+    # New findings and vectors: scored again in their project's environment, then written in the ledger the screens count from.
     log.info("environment", **await environment.refresh(state["db"]))
+    log.info("ledger", **await vulns.ledger(state["db"]))
 
 
 async def sync_projects() -> None:
@@ -227,6 +261,8 @@ async def rollup_history() -> None:
         "DELETE FROM runs r USING projects p WHERE p.id = r.project_id AND r.branch <> p.default_branch"
         " AND r.created_at < now() - make_interval(days => $1) AND NOT EXISTS (SELECT 1 FROM runs x WHERE x.reused_from = r.id)"
         " AND NOT EXISTS (SELECT 1 FROM fingerprints f WHERE f.run_id = r.id)", conf.branch_run_days)
+    # The names of components no version that runs holds any more.
+    await db.execute("DELETE FROM dt_components WHERE NOT EXISTS (SELECT 1 FROM (SELECT DISTINCT unnest(components) AS id FROM dt_parts) u WHERE u.id = dt_components.id)")
     report = await db.fetch(
         "SELECT status, count(*) AS n, count(reused_from) AS reused, coalesce(sum(gitlab_calls), 0) AS calls FROM runs"
         " WHERE created_at > now() - interval '1 day' GROUP BY status")
@@ -249,17 +285,48 @@ async def health() -> dict:
     return {"status": "ok"}
 
 
-async def post(client: httpx.AsyncClient, url: str, kind: str, key: str, text: str, props: dict) -> None:
-    """One alert, once: recorded before it is sent, forgotten again if the webhook refuses it so the next pass retries."""
-    if await state["db"].fetchval("INSERT INTO alerts_sent (kind, key) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING 1", kind, key) is None:
+async def post(client: httpx.AsyncClient, url: str, kind: str, key: str | list[str], text: str, props: dict) -> None:
+    """One alert, once (`key`: what it is about, one or several): recorded before it is sent, forgotten again if the webhook refuses it so the
+    next pass retries."""
+    keys = [key] if isinstance(key, str) else key
+    if not await state["db"].fetch("INSERT INTO alerts_sent (kind, key) SELECT $1, unnest($2::text[]) ON CONFLICT DO NOTHING RETURNING 1", kind, keys):
         return
     try:
         resp = await client.post(url, json={"username": "Periskope", "text": text, "props": {"kind": kind, **props}})
         resp.raise_for_status()
-        log.info("alert_sent", kind=kind, key=key)
+        log.info("alert_sent", kind=kind, key=keys[0], count=len(keys))
     except httpx.HTTPError as e:
-        await state["db"].execute("DELETE FROM alerts_sent WHERE kind = $1 AND key = $2", kind, key)
-        log.warning("alert_failed", kind=kind, key=key, error=type(e).__name__)
+        await state["db"].execute("DELETE FROM alerts_sent WHERE kind = $1 AND key = ANY($2::text[])", kind, keys)
+        log.warning("alert_failed", kind=kind, key=keys[0], count=len(keys), error=type(e).__name__)
+
+
+async def post_cves(client: httpx.AsyncClient, url: str, kind: str, rows: list, say: Callable[[str, list], str], many: str, link: str) -> None:
+    """One message per CVE, whatever the number of projects it touches: `say` gives its text for the projects not told yet. Past MANY CVEs
+    at once, a single one: `many`, their number before it."""
+    key = lambda r: f"{r['id']}:{r['key']}"
+    told = {r["key"] for r in await state["db"].fetch("SELECT key FROM alerts_sent WHERE kind = $1 AND key = ANY($2::text[])", kind, [key(r) for r in rows])}
+    by_cve: dict[str, list] = {}
+    for r in rows:
+        if key(r) not in told:
+            by_cve.setdefault(r["key"], []).append(r)
+    where = lambda rs: {"projects": [f"{r['instance']}:{r['path']}" for r in rs], **({"instance": rs[0]["instance"], "project": rs[0]["path"]} if len(rs) == 1 else {})}
+    if len(by_cve) > MANY:
+        every = [r for rs in by_cve.values() for r in rs]
+        await post(client, url, kind, [key(r) for r in every], f"Periskope : {len(by_cve)} {many}{link and f' {link}'}", {"cves": list(by_cve), "response": "immediate"})
+        return
+    for cve, rs in by_cve.items():
+        await post(client, url, kind, [key(r) for r in rs], say(cve, rs), {"cve": cve, "response": "immediate", **where(rs)})
+
+
+def names(rows: list, say: Callable[[Any], str] = lambda r: r["path"]) -> str:
+    """« a, b, c et 4 autres »."""
+    return ", ".join(say(r) for r in rows[:NAMED]) + (f" et {len(rows) - NAMED} autre{'s' if len(rows) > NAMED + 1 else ''}" if len(rows) > NAMED else "")
+
+
+def holder(r: Any) -> str:
+    """Who is on a CVE, as its GitLab issue says."""
+    return {"taken": f"pris par {' '.join('@' + a for a in r['assignees'] or [])}", "mr": "merge request en cours", "closed": "issue fermée, CVE toujours là",
+            "unread": "issue ouverte"}.get(r["stage"], "personne dessus")
 
 
 # The security referents CODEOWNERS names, as the last analysis of the project read them (repo.security_champion).
@@ -269,9 +336,10 @@ REFERENTS = ("(SELECT r.results->'repo.security_champion'->>'message' FROM runs 
 
 async def alerts() -> None:
     """Posted once each to the alert webhook (Mattermost reads `text`, other tools `props`): a score drop on a default branch,
-    a new vulnerability to fix « Immédiat » (once per CVE and project, naming its referent), a CVE source older than 2 days, and
-    tonight's analyses still failed after every retry (once per instance and night, not once per run), and an instance token the
-    source refuses (once, said again only after the token was accepted in between)."""
+    a CVE to fix « Immédiat » (new, or known for long and exploited since) and one past its deadline (each once per CVE and project, one
+    message per CVE), a CVE source older than 2 days, tonight's analyses still failed after every retry (once per instance and night, not
+    once per run), an instance token the source refuses (once, said again only after the token was accepted in between), and on Monday
+    morning where the tenant stands."""
     url_file = secret("periskope-alerts") / "url"
     if not url_file.exists():
         return
@@ -286,10 +354,12 @@ async def alerts() -> None:
         " AND x.score IS NOT NULL AND x.created_at < r.created_at AND x.catalog_version = r.catalog_version ORDER BY x.created_at DESC LIMIT 1) prev ON true"
         " WHERE r.branch = p.default_branch AND r.status = 'succeeded' AND r.finished_at > now() - interval '1 day'"
         " AND r.score <= prev.score - $1 ORDER BY r.id", conf.alert_drop)
-    # Opened in the last week only: switching alerts on never floods the channel with the old stock.
-    critical = await db.fetch(
-        f"SELECT p.id, p.instance, p.path, l.key, l.response, l.deadline_at, {REFERENTS} AS owners FROM vuln_ledger l JOIN projects p ON p.id = l.project_id"
-        " WHERE l.closed_at IS NULL AND l.response = 'immediate' AND l.opened_at > now() - interval '7 days' ORDER BY l.opened_at")
+    # « Immédiat » for less than a week, detected since or known for long; past its deadline since less than a week: switching alerts on never
+    # floods the channel with the old stock.
+    urgent = (f"SELECT p.id, p.instance, p.path, l.key, l.deadline_at, {REFERENTS} AS owners, {tracking.STAGE} AS stage, i.assignees FROM {tracking.LINES}"
+              " WHERE p.enabled AND l.closed_at IS NULL AND l.response = 'immediate' AND")
+    critical = await db.fetch(f"{urgent} coalesce(l.response_at, l.opened_at) > now() - interval '7 days' ORDER BY l.deadline_at, p.path")
+    late = await db.fetch(f"{urgent} l.deadline_at BETWEEN now() - interval '7 days' AND now() ORDER BY l.deadline_at, p.path")
     stale = [r for r in await db.fetch("SELECT name, completed_at FROM vuln_sources") if r["completed_at"] is None or r["completed_at"] < datetime.now(TZ) - STALE] \
         if dtrack.configured() or env("KEV_URL", "") or env("EPSS_URL", "") or env("CERTFR_URL", "") else []
     tries = int(env("NIGHTLY_TRIES", "3"))
@@ -319,19 +389,48 @@ async def alerts() -> None:
             await post(client, url, "score_drop", str(r["id"]),
                        f"Periskope : le score de {r['path']} ({r['instance']}) est passé de {round(r['before'])} à {round(r['score'])}/100.{link}",
                        {"instance": r["instance"], "project": r["path"], "before": r["before"], "score": r["score"], "run": r["id"]})
-        for r in critical:
-            owners = " ".join(sorted(set(re.findall(r"@[\w.-]+", r["owners"] or "")))) or "aucun référent dans CODEOWNERS"
-            link = f" {base}/vulnerabilites?cve={r['key']}" if base else ""
-            due = f", à corriger avant le {r['deadline_at'].astimezone(TZ):%d/%m/%Y}" if r["deadline_at"] else ""
-            await post(client, url, "critical", f"{r['id']}:{r['key']}",
-                       f"Periskope : {r['key']} (réponse Immédiat) est ouverte sur {r['path']} ({r['instance']}){due}. Référent : {owners}.{link}",
-                       {"instance": r["instance"], "project": r["path"], "cve": r["key"], "response": r["response"]})
+        sheet = lambda cve: f" {base}/vulnerabilites/cve/{quote(cve, safe='')}" if base else ""
+        on = lambda rs: f"sur {rs[0]['path']} ({rs[0]['instance']})" if len(rs) == 1 else f"dans {len(rs)} projets"
+
+        def opened(cve: str, rs: list) -> str:
+            owners = " ".join(sorted({o for r in rs for o in re.findall(r"@[\w.-]+", r["owners"] or "")})) or "aucun référent dans CODEOWNERS"
+            due = f", à corriger avant le {rs[0]['deadline_at'].astimezone(TZ):%d/%m/%Y}" if rs[0]["deadline_at"] else ""
+            return f"Periskope : {cve} (réponse Immédiat) est ouverte {on(rs)}{due}{f' : {names(rs)}' if len(rs) > 1 else ''}. Référent : {owners}.{sheet(cve)}"
+
+        def overdue(cve: str, rs: list) -> str:
+            who = f" : {names(rs, lambda r: f'{r['path']} ({holder(r)})')}" if len(rs) > 1 else f" depuis le {rs[0]['deadline_at'].astimezone(TZ):%d/%m/%Y}, {holder(rs[0])}"
+            return f"Periskope : {cve} (réponse Immédiat) a dépassé son délai {on(rs)}{who}.{sheet(cve)}"
+        board = f"{base}/vulnerabilites?vue=suivi" if base else ""
+        await post_cves(client, url, "critical", critical, opened, "CVE passent en réponse Immédiat.", board)
+        await post_cves(client, url, "late", late, overdue, "CVE en réponse Immédiat ont dépassé leur délai.", board)
+        if (now := datetime.now(TZ)).weekday() == 0 and now.hour >= DIGEST_HOUR and (text := await digest(db)):
+            await post(client, url, "digest", f"{now.isocalendar().year}-{now.isocalendar().week}", text + (f"\n{board}" if board else ""), {})
         for r in stale:
             # Once a day per source while it stays stale.
             since = f"depuis le {r['completed_at'].astimezone(TZ):%d/%m/%Y}" if r["completed_at"] else "jamais mise à jour"
             await post(client, url, "stale_source", f"{r['name']}:{datetime.now(TZ).date()}",
                        f"Periskope : la source de vulnérabilités {r['name']} n'est plus à jour ({since}) : les nouvelles CVE ne sont plus signalées.",
                        {"source": r["name"]})
+
+
+async def digest(db: asyncpg.Pool) -> str | None:
+    """Where the tenant stands on Monday morning, for who does not open Periskope every day; nothing while no CVE is followed."""
+    teams = await tracking.figures(db, "p.enabled", [], "p.instance || ' · ' || split_part(p.namespace_path, '/', 1)")
+    t = tracking.total(teams)
+    if not t["open"] and not t["fixed"]:
+        return None
+    # A month of follow-up behind them, or the moves would be those of its beginning.
+    begun = await tracking.since(db, "p.enabled", [])
+    since = lambda now, before: f" ({now - before:+d} en 30 jours)" if begun and begun < datetime.now(TZ) - timedelta(days=30) else ""
+    nobody = sum(t["stages"][s] for s in tracking.NOBODY)
+    lines = [f"CVE ouvertes : {t['open']}{since(t['open'], t['open_before'])}, dont {t['immediate']} en réponse Immédiat. Une CVE compte une fois par projet touché.",
+             f"Hors délai : {t['overdue']}{since(t['overdue'], t['overdue_before'])}" + (f", la plus ancienne depuis {(datetime.now(TZ) - t['oldest']).days} j." if t["oldest"] else "."),
+             f"En 30 jours : corrigées {t['fixed']}, nouvelles {t['opened']}." + (f" Corrigées à temps sur 90 jours : {round(100 * t['on_time'] / t['due'])} %." if t["due"] else "")]
+    if nobody:
+        lines.append(f"Urgentes ou en retard, sans personne dessus : {nobody}.")
+    if behind := sorted((x for x in teams if x["overdue"]), key=lambda x: -x["overdue"])[:3]:
+        lines.append(f"Les plus en retard : {', '.join(f'{x['key']} ({x['overdue']})' for x in behind)}.")
+    return "**Periskope, le point de la semaine**\n" + "\n".join(f"- {x}" for x in lines)
 
 
 @app.get("/metrics", response_class=PlainTextResponse)

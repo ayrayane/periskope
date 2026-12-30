@@ -315,6 +315,9 @@ function SettingsForm() {
   );
 }
 
+// The collector's words (sync.py) for a project it no longer finds.
+const GONE = "supprimé ou sorti des groupes suivis";
+
 function Excluded() {
   const client = useQueryClient();
   const list = useInfiniteQuery({
@@ -342,7 +345,8 @@ function Excluded() {
               <tr key={p.id}>
                 <td>{p.path}<br /><span className="muted small">{p.instance}</span></td>
                 <td>{p.excluded_reason ?? "—"}</td>
-                <td><button type="button" className="secondary" aria-label={`Réintégrer ${p.path}`} disabled={reinstate.isPending} onClick={() => { if (window.confirm(`Réintégrer ${p.path} ? Il sera analysé chaque nuit et comptera dans les scores.`)) reinstate.mutate(p); }}>Réintégrer</button></td>
+                {/* Out of the tracked groups, or gone: the next synchronisation would exclude it again. */}
+                <td>{p.excluded_reason === GONE ? <span className="muted small">À remettre dans un groupe suivi</span> : <button type="button" className="secondary" aria-label={`Réintégrer ${p.path}`} disabled={reinstate.isPending} onClick={() => { if (window.confirm(`Réintégrer ${p.path} ? Il sera analysé chaque nuit et comptera dans les scores.`)) reinstate.mutate(p); }}>Réintégrer</button>}</td>
               </tr>
             ))}
           </tbody>
@@ -362,7 +366,7 @@ const FAMILY: Record<string, string> = { run: "analyse", scope: "cadrage", proje
 const VERB: Record<string, string> = { create: "création", update: "modification", delete: "suppression", exclude: "exclusion", include: "réintégration",
   launch: "lancement", cancel: "annulation", decide: "décision", revoke: "levée", refuse: "refus", withdraw: "retrait", reinstate: "réintégration", sync: "synchronisation",
   put: "décision", tokens: "vérification des jetons", check: "vérification", analyse: "analyse de tous les projets", accept: "validation", extend: "prolongation",
-  propose: "proposition", assign: "affectation", apply: "application", refused: "refusée par GitLab", issue: "issue créée" };
+  propose: "proposition", assign: "affectation", apply: "application", refused: "refusée par GitLab", issue: "issue créée", lapse: "levée, la menace a changé", expire: "arrivée à échéance" };
 // « scope.exclude » in words: « cadrage · exclusion »; an action not listed keeps its code.
 const actionLabel = (a: string) => {
   const [family, verb] = a.split(".");

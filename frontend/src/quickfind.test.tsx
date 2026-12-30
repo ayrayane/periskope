@@ -125,3 +125,15 @@ test("a malformed address (a lone %) breaks nothing", () => {
   fireEvent.focus(box);
   expect(box).toBeTruthy();
 });
+
+test("a CVE opens its sheet, any other word offers where that component is used", async () => {
+  const box = page();
+  fireEvent.change(box, { target: { value: "cve-2021-44228" } });
+  fireEvent.click(await screen.findByText("CVE-2021-44228"));
+  expect(screen.getByText("page : /vulnerabilites/cve/CVE-2021-44228")).toBeTruthy();
+  fireEvent.change(box, { target: { value: "rien" } });
+  // No project of that name: the component is the first choice, one Enter away.
+  expect(await screen.findByText("Où est utilisé « rien » ?")).toBeTruthy();
+  fireEvent.keyDown(box, { key: "Enter" });
+  expect(screen.getByText("page : /vulnerabilites")).toBeTruthy();
+});

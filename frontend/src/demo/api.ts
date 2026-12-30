@@ -1,9 +1,12 @@
 // Demo mode (VITE_DEMO): the real interface over a fictitious, reproducible estate of 10 GitLab instances and 100 projects.
 // Check results are drawn per project, then practices, scores and coverage follow Periskope's scoring rules, so every
 // screen tells the same story. Nothing leaves the browser; writes are refused (read-only demo).
+import type { CveIssue, DtQuickWin, Indicators, Stage, TrackingFigures } from "../api";
 import catalog from "./catalog.json";
 import { certDemo } from "./cert";
 import { NVD } from "./nvd";
+// The updates that fix the demo's CVEs, with their commands: written by the real code (ci/demo_data.py).
+import updates from "./updates.json";
 
 type Status = "pass" | "fail" | "unknown" | "not_applicable";
 type Check = (typeof catalog.checks)[number];
@@ -110,6 +113,7 @@ function drawVulns(weakness: number, r: () => number) {
   return { critical: n(4), high: n(14), medium: n(30), low: n(25), info: n(8), unknown: n(3) };
 }
 
+const SEV = ["critical", "high", "medium", "low", "info", "unknown"] as const;
 // Well-known CVEs and scanner findings: each project draws some of those its severity counts allow.
 const CATALOGUE: [key: string, sev: "critical" | "high" | "medium" | "low", title: string, type: string, odds: number][] = [
   ["CVE-2021-44228", "critical", "Log4Shell : exécution de code à distance dans log4j-core", "dependency_scanning", 0.45],
@@ -129,9 +133,22 @@ const CATALOGUE: [key: string, sev: "critical" | "high" | "medium" | "low", titl
   ["En-tête Content-Security-Policy absent", "low", "En-tête Content-Security-Policy absent", "dast", 0.25],
 ];
 
+// What comes with a component: whoever carries the first carries these too, found the same day.
+const ALSO: Record<string, [key: string, sev: "critical" | "high" | "medium" | "low", title: string][]> = {
+  "CVE-2021-44228": [["CVE-2021-45046", "critical", "Log4j 2.15.0 : correctif incomplet de Log4Shell"], ["CVE-2021-45105", "high", "Déni de service par récursion dans log4j-core"],
+    ["CVE-2021-44832", "medium", "Exécution de code par la configuration JDBC de log4j-core"]],
+  "CVE-2020-8908": [["CVE-2016-1000027", "critical", "Désérialisation de données non sûres dans spring-web"], ["CVE-2024-22243", "high", "Redirection ouverte par une URL piégée dans spring-web"]],
+};
+
 function drawFindings(v: ReturnType<typeof drawVulns> | null, r: () => number) {
-  return v && CATALOGUE.filter(([, sev, , , odds]) => v[sev] > 0 && r() < odds)
-    .map(([key, severity, title, type]) => ({ key, cve: key.startsWith("CVE-"), severity, title, type, detected_at: iso(NOW - Math.floor(r() * 120 * DAY)) }));
+  const found = v && CATALOGUE.filter(([, sev, , , odds]) => v[sev] > 0 && r() < odds)
+    .map(([key, severity, title, type]) => ({ key, cve: key.startsWith("CVE-"), severity, title, type, detected_at: iso(NOW - Math.floor(r() * 120 * DAY)) }))
+    .flatMap((f) => [f, ...(ALSO[f.key] ?? []).map(([key, severity, title]) => ({ ...f, key, severity, title }))]);
+  // One found this night: what « Nouvelle » is for.
+  if (found?.length && found.length % 4 === 0) found[0].detected_at = iso(NOW - 9 * 3600_000);
+  // The counts are those of the list, on every screen.
+  if (v && found) for (const sev of SEV) v[sev] = found.filter((f) => f.severity === sev).length;
+  return found;
 }
 
 type Demo = ReturnType<typeof makeProject>;
@@ -214,13 +231,13 @@ function roadmap(p: Demo) {
   }).sort((a, b) => a.level - b.level || a.blocked_by.length - b.blocked_by.length || a.activity.localeCompare(b.activity));
 }
 
-const SEV = ["critical", "high", "medium", "low", "info", "unknown"] as const;
 // Deadlines by SSVC response (D5); Différé has none.
 const SLA: Record<string, number> = { immediate: 7 * 24, out_of_cycle: 30 * 24, scheduled: 90 * 24 };
 const RESP = ["immediate", "out_of_cycle", "scheduled", "deferred"];
 // Demo exploitation data: Log4Shell, Text4Shell and xz-utils are in KEV; EPSS made up per CVE.
-const KEV = new Set(["CVE-2021-44228", "CVE-2022-42889", "CVE-2024-3094", "CVE-2023-44487"]);
-const epssOf = (key: string) => (KEV.has(key) ? 0.94 : key.startsWith("CVE-") ? [0.94, 0.002, 0.31, 0.05, 0.0004, 0.12][[...key].reduce((a, c) => a + c.charCodeAt(0), 0) % 6] : null);
+const KEV = new Set(["CVE-2021-44228", "CVE-2021-45046", "CVE-2022-42889", "CVE-2024-3094", "CVE-2023-44487"]);
+const KNOWN = new Set([...CATALOGUE.map(([key]) => key), ...Object.values(ALSO).flatMap((x) => x.map(([key]) => key))]);
+const epssOf = (key: string) => (KEV.has(key) ? 0.94 : key.startsWith("CVE-") && KNOWN.has(key) ? [0.94, 0.002, 0.31, 0.05, 0.0004, 0.12][[...key].reduce((a, c) => a + c.charCodeAt(0), 0) % 6] : null);
 type Finding = { key: string; severity: string; detected_at: string; type?: string };
 // The SQL's SSVC, on the demo: exploitation (KEV, EPSS), exposure (prod or no environment), automatable (the RCE-like CVEs) or critical.
 const AUTOMATABLE = new Set(["CVE-2021-44228", "CVE-2022-22965", "CVE-2022-42889", "CVE-2023-44487"]);
@@ -232,14 +249,8 @@ const responseOf = (f: Finding, topics: string[]) => {
   if (e >= 0.1) return exposed && strong ? "immediate" : exposed ? "out_of_cycle" : "scheduled";
   return exposed && strong ? "out_of_cycle" : exposed ? "scheduled" : "deferred";
 };
-const dueAt = (f: Finding, topics: string[]) => {
-  const h = SLA[responseOf(f, topics)];
-  return h ? iso(Date.parse(f.detected_at) + h * 3_600_000) : null;
-};
-const late = (f: Finding, topics: string[]) => {
-  const at = dueAt(f, topics);
-  return !!at && Date.parse(at) < Date.now();
-};
+/** A project's open findings with what holds for each there: the same figures on every screen. */
+const openOf = (x: Demo) => (x.findings ?? []).map((f) => { const h = held(x, f); return { f, ...h, late: !!h.deadline_at && Date.parse(h.deadline_at) < Date.now() }; });
 function vulnSummary(items: Demo[]) {
   const measured = items.filter((x) => x.vulns);
   if (!measured.length) return null;
@@ -247,9 +258,9 @@ function vulnSummary(items: Demo[]) {
   const exposed = measured.filter((x) => x.vulns!.critical + x.vulns!.high > 0)
     .sort((a, b) => b.vulns!.critical - a.vulns!.critical || b.vulns!.high - a.vulns!.high || a.path.localeCompare(b.path)).slice(0, 5)
     .map(({ instance, path, vulns }) => ({ instance, path, vulns: vulns! }));
-  const found = measured.flatMap((x) => (x.findings ?? []).map((f) => ({ f, t: x.topics })));
-  const overdue = Object.fromEntries(Object.keys(SLA).map((k) => [k, found.filter(({ f, t }) => responseOf(f, t) === k && late(f, t)).length]));
-  const byResponse = Object.fromEntries(RESP.map((k) => [k, found.filter(({ f, t }) => responseOf(f, t) === k).length]));
+  const found = measured.flatMap(openOf);
+  const overdue = Object.fromEntries(Object.keys(SLA).map((k) => [k, found.filter((o) => o.response === k && o.late).length]));
+  const byResponse = Object.fromEntries(RESP.map((k) => [k, found.filter((o) => o.response === k).length]));
   return { ...sums, total: SEV.reduce((s, k) => s + sums[k], 0), projects: measured.length, exposed, sla_hours: SLA, overdue, dated: found.length,
     by_response: byResponse, kev: found.filter(({ f }) => KEV.has(f.key)).length };
 }
@@ -293,6 +304,11 @@ const TREES = [
   { uuid: "t-prod", name: "CMS 5.2.0", env: null as string | null, active: true, minor: 4 }, { uuid: "t-test", name: "CMS 5.3.0", env: null, active: true, minor: 5 },
   { uuid: "t-520", name: "Portail 2.0", env: null, active: true, minor: 4 }, { uuid: "t-510", name: "CMS 5.1.0", env: null, active: false, minor: 2 },
 ];
+/** The bricks of a delivered version; « Portail 2.0 » holds only projects without anything urgent: the version that may be shipped. */
+const bricksOf = (t: (typeof TREES)[number]): Demo[] => (t.uuid === "t-520" ? CALM() : BRICKS);
+const CALM = () => PROJECTS.filter((x) => x.instance === PROJECTS[0].instance && x.findings && !BRICKS.includes(x)).concat(BRICKS)
+  .filter((x) => x.findings!.some((f) => DT_TYPES.has(f.type)) && sbom(x) && openOf(x).every((o) => o.response !== "immediate" && !o.late)).slice(0, 3);
+const treesOf = (x: Demo) => TREES.filter((t) => t.active && bricksOf(t).includes(x));
 const brickName = (x: Demo) => x.path.split("/").at(-1)!;
 const versionOf = (x: Demo, t: (typeof TREES)[number]) => `${1 + (x.id % 3)}.${t.minor}.${x.id % 4}`;
 // What DT finds in a brick of a tree: its dependency findings; test has fixed the most severe one; 5.1.0 still carries an older one.
@@ -300,19 +316,27 @@ const dtFindings = (x: Demo, t: (typeof TREES)[number]) => {
   const own = (x.findings ?? []).filter((f) => DT_TYPES.has(f.type));
   return t.uuid === "t-test" ? own.slice(1) : t.uuid === "t-510" ? [...own, { key: "CVE-2022-22965", cve: true, severity: "critical", title: "Spring4Shell : exécution de code dans spring-beans", type: "dependency_scanning", detected_at: iso(NOW - 300 * DAY) }] : own;
 };
-const dtTrees = (x: Demo) => (BRICKS.includes(x) ? TREES.filter((t) => t.active).map((t) => t.name) : null);
+const dtTrees = (x: Demo) => { const t = treesOf(x); return t.length ? t.map((v) => v.name) : null; };
 const sbom = (x: Demo) => x.id % 5 !== 0;
 const byTag = (x: Demo) => x.id % 7 === 2;
 const noPurl = (x: Demo) => x.id % 4;
 function dtBricksOf(x: Demo) {
-  return BRICKS.includes(x) ? TREES.filter((t) => t.active).map((t) => ({ tree: t.name, env: t.env, uuid: `${t.uuid}-${x.id}`, version: versionOf(x, t),
+  const trees = treesOf(x);
+  return trees.length ? trees.map((t) => ({ tree: t.name, env: t.env, uuid: `${t.uuid}-${x.id}`, version: versionOf(x, t),
     sbom: sbom(x), by_tag: t.uuid === "t-prod" && byTag(x), components: sbom(x) ? 120 + x.id % 90 : null, no_purl: sbom(x) ? noPurl(x) : null })) : null;
 }
-const where = (x: Demo, t: (typeof TREES)[number], f: { key: string }) => `${brickName(x)} ${versionOf(x, t)} · ${f.key === "CVE-2021-44228" ? "org.apache.logging.log4j:log4j-core@2.14.1" : "dépendance"}`;
-function dtVersion(t: (typeof TREES)[number]) {
-  const found = new Map<string, { key: string; cve: boolean; title: string; severity: string; response: string; kev: boolean; epss: number | null; where: string[] }>();
-  for (const x of BRICKS) for (const f of dtFindings(x, t)) {
-    const g = found.get(f.key) ?? { key: f.key, cve: f.cve, title: f.title, severity: f.severity, response: responseOf(f, t.uuid === "t-test" ? ["test"] : ["prod"]), kev: KEV.has(f.key), epss: epssOf(f.key), where: [] };
+/** The component a CVE is found in, and the update that removes it. */
+type DemoUpdate = Pick<DtQuickWin, "component" | "version" | "latest" | "target" | "beyond" | "major" | "recipe"> & { keys: Pick<DtQuickWin["keys"][number], "key" | "fix" | "fixed_in" | "gone">[]; asked: Record<string, Partial<DemoUpdate>> };
+const UPDATES = updates as unknown as DemoUpdate[];
+const updateOf = (key: string) => UPDATES.find((u) => u.keys.some((k) => k.key === key));
+const where = (x: Demo, t: (typeof TREES)[number], f: { key: string }) => `${brickName(x)} ${versionOf(x, t)} · ${updateOf(f.key)?.component}@${updateOf(f.key)?.version}`;
+function dtVersion(t: (typeof TREES)[number], bricks = bricksOf(t)) {
+  const found = new Map<string, { key: string; cve: boolean; title: string; severity: string; response: string; deadline_at: string | null; kev: boolean; epss: number | null; where: string[] }>();
+  for (const x of bricks) for (const f of dtFindings(x, t)) {
+    // As everywhere else: the project's own response and deadline, the most urgent of its bricks.
+    const h = held(x, f), g = found.get(f.key) ?? { key: f.key, cve: f.cve, title: f.title, severity: f.severity, ...h, kev: KEV.has(f.key), epss: epssOf(f.key), where: [] };
+    if (RESP.indexOf(h.response) < RESP.indexOf(g.response)) g.response = h.response;
+    if (h.deadline_at && (!g.deadline_at || h.deadline_at < g.deadline_at)) g.deadline_at = h.deadline_at;
     g.where.push(where(x, t, f));
     found.set(f.key, g);
   }
@@ -339,14 +363,15 @@ function dtRoute(p: string, q: URLSearchParams): unknown {
       no_purl: mine.filter((x) => sbom(x) && noPurl(x)).map(ref), expired_exceptions: EXCEPTIONS().filter((e) => e.expired && mine.some((x) => x.path === e.path)).length,
       stale_sources: [{ name: "NVD", completed_at: iso(Date.now() - 4 * DAY), via: "dependency-track" }] };
   }
-  if (p === "/dt/versions") return TREES.map((t) => {
-    const f = dtVersion(t);
-    return { ...treeRow(t), bricks: BRICKS.length, no_sbom: BRICKS.filter((x) => !sbom(x)).length, open: f.length, immediate: f.filter((x) => x.response === "immediate").length };
+  if (p === "/dt/versions") return TREES.filter((t) => bricksOf(t).some((x) => inScope(q).includes(x))).map((t) => {
+    const bricks = bricksOf(t).filter((x) => inScope(q).includes(x)), f = dtVersion(t, bricks);
+    return { ...treeRow(t), bricks: bricks.length, partial: bricks.length < bricksOf(t).length, no_sbom: bricks.filter((x) => !sbom(x)).length, open: f.length, immediate: f.filter((x) => x.response === "immediate").length,
+      overdue: f.filter((x) => x.deadline_at && Date.parse(x.deadline_at) < Date.now()).length, expired: EXCEPTIONS().filter((e) => e.expired && e.tree === t.name && bricks.some((x) => x.path === e.path)).length };
   });
   const one = /^\/dt\/versions\/(.+)$/.exec(p);
   if (one) {
     const t = treeOf(one[1]);
-    return { tree: treeRow(t), findings: dtVersion(t), bricks: BRICKS.map((x) => ({ uuid: `${t.uuid}-${x.id}`, name: brickName(x), version: versionOf(x, t), active: t.active, sbom: sbom(x),
+    return { tree: treeRow(t), findings: dtVersion(t), bricks: bricksOf(t).map((x) => ({ uuid: `${t.uuid}-${x.id}`, name: brickName(x), version: versionOf(x, t), active: t.active, sbom: sbom(x),
       by_tag: t.uuid === "t-prod" && byTag(x), components: sbom(x) ? 120 + x.id % 90 : null, no_purl: sbom(x) ? noPurl(x) : null, instance: x.instance, path: x.path })) };
   }
   if (p === "/dt/compare") {
@@ -355,63 +380,165 @@ function dtRoute(p: string, q: URLSearchParams): unknown {
     return { a: treeRow(a), b: treeRow(b), bricks: BRICKS.filter((x) => versionOf(x, a) !== versionOf(x, b)).map((x) => ({ name: brickName(x), a: versionOf(x, a), b: versionOf(x, b) })),
       only_a: fa.filter((x) => !kb.has(x.key)), only_b: fb.filter((x) => !ka.has(x.key)), both: fb.filter((x) => ka.has(x.key)) };
   }
-  const DEMO_FIX: Record<string, [string, string, string]> = {
-    "CVE-2021-44228": ["org.apache.logging.log4j:log4j-core", "2.14.1", "2.17.1"], "CVE-2023-44487": ["io.netty:netty-codec-http2", "4.1.84.Final", "4.1.100.Final"],
-    "CVE-2022-22965": ["org.springframework:spring-beans", "5.3.17", "5.3.18"],
-  };
   const cve = /^\/dt\/cve\/(.+)$/.exec(p);
   if (cve) {
     const key = cve[1], places: Record<string, unknown>[] = [], fixed: Record<string, unknown>[] = [], ledger: Record<string, unknown>[] = [];
-    for (const t of TREES) for (const x of BRICKS) {
+    for (const t of TREES) for (const x of bricksOf(t)) {
       const f = dtFindings(x, t).find((v) => v.key === key);
+      if (t.uuid === "t-520" && !f) continue;
       const row = { tree: t.name, env: t.env, tree_active: t.active, brick: brickName(x), version: versionOf(x, t), active: true };
-      // The component and its fix, as the quick wins name them.
-      const [name, version, fixedIn] = DEMO_FIX[key] ?? ["dépendance", "1.0", null];
-      if (f) places.push({ ...row, tree_uuid: t.uuid, instance: x.instance, path: x.path, component_name: name, component_version: version,
-        fix: fixedIn ? "fixed" : "unknown", fixed_in: fixedIn, major: false, title: f.title, severity: f.severity, vector: null, kev: KEV.has(key), epss: epssOf(key),
+      const up = updateOf(key), k = up?.keys.find((v) => v.key === key);
+      if (f) places.push({ ...row, tree_uuid: t.uuid, instance: x.instance, path: x.path, component_name: up?.component, component_version: up?.version,
+        fix: k?.fix, fixed_in: k?.fixed_in, major: up?.major, title: f.title, severity: f.severity, vector: null, kev: KEV.has(key), epss: epssOf(key),
         state: t.uuid === "t-prod" && x === BRICKS[0] ? "IN_TRIAGE" : null, analysis_response: t.uuid === "t-prod" && x === BRICKS[0] ? "UPDATE" : null,
-        justification: null, detail: t.uuid === "t-prod" && x === BRICKS[0] ? "Patch ciblé livré hors cycle (log4j 2.17.1), version corrigée en qualification" : null,
+        justification: null, detail: t.uuid === "t-prod" && x === BRICKS[0] ? `Version corrigée en qualification (${up?.component.split(":").at(-1)} ${up?.target ?? "à jour"})` : null,
         analysed_at: t.uuid === "t-prod" && x === BRICKS[0] ? iso(NOW - 2 * DAY) : null, expires_on: null, attributed_at: f.detected_at, status: "open", response: responseOf(f, t.uuid === "t-test" ? ["test"] : ["prod"]) });
       else if (places.some((pl) => pl.brick === brickName(x)) || BRICKS.some((y) => y === x && (y.findings ?? []).some((v) => v.key === key))) fixed.push(row);
     }
-    for (const x of PROJECTS) for (const f of x.findings ?? []) if (f.key === key) ledger.push({ instance: x.instance, path: x.path, opened_at: f.detected_at, closed_at: null,
-      response: responseOf(f, x.topics), deadline_at: dueAt(f, x.topics) });
+    // The other projects: Dependency-Track follows their latest SBOM, in no delivered version.
+    for (const x of PROJECTS.filter((y) => !treesOf(y).length)) for (const f of (x.findings ?? []).filter((v) => v.key === key && DT_TYPES.has(v.type))) {
+      const up = updateOf(key), k = up?.keys.find((v) => v.key === key);
+      places.push({ tree: "Dependency-Track (hors version livrée)", env: "none", tree_active: true, tree_uuid: null, brick: brickName(x), version: versionOf(x, TREES[0]), active: true, instance: x.instance, path: x.path,
+        component_name: up?.component, component_version: up?.version, fix: k?.fix, fixed_in: k?.fixed_in, major: up?.major, title: f.title, severity: f.severity, vector: null, kev: KEV.has(key), epss: epssOf(key),
+        state: null, analysis_response: null, justification: null, detail: null, analysed_at: null, expires_on: null, attributed_at: f.detected_at, status: "open", response: held(x, f).response });
+    }
+    for (const x of PROJECTS) for (const f of x.findings ?? []) if (f.key === key) ledger.push({ instance: x.instance, path: x.path, opened_at: f.detected_at, closed_at: null, ...held(x, f) });
+    for (const x of PROJECTS) for (const c of closedOf(x)) if (c.key === key) { const l = closing(c); ledger.push({ instance: x.instance, path: x.path, opened_at: iso(l.opened), closed_at: c.closed_at, fixed: true, response: l.response, deadline_at: iso(l.deadline) }); }
     if (key === "CVE-2022-22965") ledger.push({ instance: BRICKS[0].instance, path: BRICKS[0].path, opened_at: iso(NOW - 300 * DAY), closed_at: iso(NOW - 250 * DAY), response: "immediate", deadline_at: iso(NOW - 293 * DAY) });
     if (!places.length && !ledger.length) throw new DemoError(404, "CVE introuvable.");
     return { key, nvd: NVD[key] ?? null, places, fixed_in: fixed, ledger, issues: ISSUES.filter((x) => x.key === key), issue_instances: [...new Set(ledger.map((l) => l.instance))] };
   }
   if (p === "/dt/quickwins") {
-    // The bricks that really carry the CVE: the project's own page then says the same.
-    const at = (key: string) => BRICKS.filter((x) => x.findings?.some((f) => f.key === key)).map((x) => ({ instance: x.instance, path: x.path, brick: brickName(x) }));
-    return [
-      { component: "org.apache.logging.log4j:log4j-core", version: "2.14.1", latest: "2.24.3", target: "2.17.1", fixed: 3, no_fix: 0, cves: 3, exploited: 1, critical: 2, high: 1, projects: at("CVE-2021-44228"),
-        keys: [{ key: "CVE-2021-44228", severity: "critical", exploited: true, fix: "fixed", fixed_in: "2.15.0" }, { key: "CVE-2021-45046", severity: "critical", exploited: false, fix: "fixed", fixed_in: "2.16.0" },
-          { key: "CVE-2021-45105", severity: "high", exploited: false, fix: "fixed", fixed_in: "2.17.1" }] },
-      { component: "org.springframework:spring-beans", version: "5.3.17", latest: "6.2.1", target: "5.3.18", fixed: 1, no_fix: 0, cves: 1, exploited: 1, critical: 1, high: 0, projects: at("CVE-2022-22965"),
-        keys: [{ key: "CVE-2022-22965", severity: "critical", exploited: true, fix: "fixed", fixed_in: "5.3.18" }] },
-      { component: "io.netty:netty-codec-http2", version: "4.1.84.Final", latest: "4.1.116.Final", target: "4.1.108.Final", fixed: 2, no_fix: 0, cves: 2, exploited: 0, critical: 0, high: 2, projects: at("CVE-2023-44487"),
-        keys: [{ key: "CVE-2023-44487", severity: "high", exploited: false, fix: "fixed", fixed_in: "4.1.100.Final" }, { key: "CVE-2024-29025", severity: "high", exploited: false, fix: "fixed", fixed_in: "4.1.108.Final" }] },
-      { component: "com.fasterxml.jackson.core:jackson-databind", version: "2.13.2", latest: "2.18.2", target: null, fixed: 0, no_fix: 0, cves: 1, exploited: 0, critical: 0, high: 1, projects: at("CVE-2021-23337"),
-        keys: [{ key: "CVE-2022-42003", severity: "high", exploited: false, fix: "unknown", fixed_in: null }] },
-    ];
+    // One line per component, for the projects in scope that carry it: as the API, the most urgent first.
+    const rank = (r: string) => RESP.indexOf(r), asked = q.get("key") ?? "";
+    // Asked about one CVE: its own urgency and projects, not those of the others the update removes.
+    const carry = (x: Demo, u: DemoUpdate) => (x.findings ?? []).filter((f) => (asked ? f.key === asked : u.keys.some((k) => k.key === f.key)));
+    return UPDATES.filter((u) => !asked || u.keys.some((k) => k.key === asked)).map((x) => {
+      // About one CVE, the version that removes it, even when a nearer one removes others; else about those this update removes.
+      const u = { ...x, ...x.asked[asked] };
+      const about = (key: string) => (asked ? key === asked : u.keys.some((k) => k.key === key && (k.gone || !u.target)));
+      const projects = inScope(q).filter((x) => carry(x, u).length).map((x) => {
+        const all = carry(x, u).map((f) => ({ key: f.key, ...held(x, f) })).sort((a, b) => rank(a.response) - rank(b.response));
+        const issue = ISSUES.find((i) => i.instance === x.instance && i.path === x.path && about(i.key));
+        return { instance: x.instance, path: x.path, brick: brickName(x), key: (all.find((f) => about(f.key)) ?? all[0]).key, response: all[0].response, deadline_at: all.map((f) => f.deadline_at).filter(Boolean).sort()[0] ?? null,
+          issue: issue ? shownIssue(issue) : null, can_issue: true };
+      }).sort((a, b) => rank(a.response) - rank(b.response) || (a.deadline_at ?? "9").localeCompare(b.deadline_at ?? "9"));
+      const keys = u.keys.map((k) => ({ ...k, severity: CATALOGUE.find(([key]) => key === k.key)?.[1] ?? Object.values(ALSO).flat().find(([key]) => key === k.key)![1], exploited: KEV.has(k.key) }))
+        .sort((a, b) => Number(b.exploited) - Number(a.exploited) || SEV.indexOf(a.severity) - SEV.indexOf(b.severity));
+      return { ...u, keys, projects, project_count: projects.length, cves: keys.length, exploited: keys.filter((k) => k.exploited).length, critical: keys.filter((k) => k.severity === "critical").length, high: keys.filter((k) => k.severity === "high").length,
+        fixed: keys.filter((k) => k.gone).length, no_fix: 0, response: projects[0]?.response, deadline_at: projects.map((x) => x.deadline_at).filter(Boolean).sort()[0] ?? null };
+    }).filter((u) => u.projects.length).sort((a, b) => rank(a.response) - rank(b.response) || (a.deadline_at ?? "9").localeCompare(b.deadline_at ?? "9"));
   }
   if (p === "/dt/exceptions") return { exceptions: EXCEPTIONS().sort((a, b) => a.expires_on.localeCompare(b.expires_on)), not_concerned: NOT_CONCERNED() };
-  if (p === "/indicators") {
-    const months = Array.from({ length: 6 }, (_, k) => {
-      const d = new Date(NOW); d.setDate(1); d.setMonth(d.getMonth() - 5 + k);
-      const fixed = [9, 12, 7, 14, 11, 8][k], on = [5, 8, 6, 12, 10, 8][k];
-      return { month: d.toISOString().slice(0, 10), immediate_fixed: fixed, immediate_on_time: on, days: { immediate: [14, 11, 9, 7, 6, 5][k], out_of_cycle: [40, 35, 33, 28, 26, 22][k], scheduled: [80, 76, 70, 66, 61, 58][k], deferred: null },
-        overdue_stock: [64, 58, 51, 47, 40, 33][k] };
-    });
-    months[5].overdue_stock = Object.values(vulnSummary(inScope(q))?.overdue ?? {}).reduce((a, b) => a + b, 0);
-    return { months, sbom: { bricks: BRICKS.length, with_sbom: BRICKS.filter(sbom).length }, exceptions: { active: 1, expired: 2 } };
-  }
+  if (p === "/indicators") return { months: byMonth(linesOf(inScope(q))), sbom: { bricks: BRICKS.length, with_sbom: BRICKS.filter(sbom).length }, exceptions: { active: 1, expired: 2 } };
+  if (p === "/dt/components") return componentUse(q);
   return undefined;
 }
 
 // The CERT's screens work in the demo: profiles and decisions change for the visit, in memory.
-const ISSUES: { instance: string; path: string; key: string; iid: number; url: string }[] = [];
 const CERT = certDemo({ projects: PROJECTS, kev: KEV, epssOf, responseOf, now: NOW });
+type DemoIssue = CveIssue & { instance: string; path: string; key: string };
+const PEOPLE = ["alice.martin", "karim.benali", "lea.dupuis", "tom.girard", "nadia.roux"];
+/** The issues already opened, one per update of a project, with who holds them: from the ids, the same on every screen and every visit. */
+const ISSUES: DemoIssue[] = PROJECTS.flatMap((x) => UPDATES.flatMap((u, n) => {
+  const mine = (x.findings ?? []).filter((f) => u.keys.some((k) => k.key === f.key && (k.gone || !u.target))), draw = (x.id * 7 + n * 13) % 20;
+  if (!mine.length || draw < 9) return [];
+  const iid = 3 + ((x.id * 11 + n * 17) % 60), who = PEOPLE[(x.id + n) % PEOPLE.length];
+  return mine.map((f) => ({ instance: x.instance, path: x.path, key: f.key, iid, url: `https://gitlab-${x.instance}.example.org/${x.path}/-/issues/${iid}`,
+    state: draw === 19 ? "closed" as const : "opened" as const, assignees: draw < 12 ? [] : [who], mrs: draw > 15 && draw < 19 ? 1 : 0 }));
+}));
+const issueOf = (x: Demo, key: string) => ISSUES.find((i) => i.instance === x.instance && i.path === x.path && i.key === key);
+const shownIssue = ({ iid, url, state, assignees, mrs }: DemoIssue): CveIssue => ({ iid, url, state, assignees, mrs });
+const stageOf = (i?: CveIssue): Stage => (!i ? "none" : i.state === "closed" ? "closed" : i.mrs ? "mr" : i.assignees?.length ? "taken" : "open");
+
+/** A line of the ledger: a CVE in a project, from its detection to its correction. */
+type Line = { x: Demo; key: string; opened: number; closed: number | null; response: string; deadline: number | null };
+/** What each project corrected before the last month, faster as the months go by. */
+function past(x: Demo): Line[] {
+  return !x.findings ? [] : Array.from({ length: 4 + (x.id % 6) }, (_, i) => {
+    const h = (x.id * 37 + i * 101) % 997, closed = NOW - (31 + (h % 150)) * DAY, response = RESP[h % 7 === 0 ? 0 : h % 3 === 0 ? 1 : 2], allowed = SLA[response] * 3_600_000;
+    const took = allowed * (0.25 + ((h % 100) / 100) * (0.7 + (NOW - closed) / (220 * DAY)));
+    return { x, key: `past-${x.id}-${i}`, opened: closed - took, closed, response, deadline: closed - took + allowed };
+  });
+}
+const linesOf = (items: Demo[]): Line[] => items.flatMap((x) => [
+  ...openOf(x).map(({ f, response, deadline_at }) => ({ x, key: f.key, opened: Date.parse(f.detected_at), closed: null, response, deadline: deadline_at ? Date.parse(deadline_at) : null })),
+  ...closedOf(x).map((c) => ({ x, key: c.key, ...closing(c) })), ...past(x)]);
+/** When a CVE corrected lately had opened, and its deadline: exploited, it had seven days. */
+function closing(c: { key: string; closed_at: string; on_time: boolean }) {
+  const closed = Date.parse(c.closed_at), response = KEV.has(c.key) ? "immediate" : "out_of_cycle", days = SLA[response] / 24, took = days * (c.on_time ? 0.6 : 1.3);
+  return { closed, opened: closed - took * DAY, response, deadline: closed + (days - took) * DAY };
+}
+const lateNow = (l: Line) => l.closed == null && l.deadline != null && l.deadline < Date.now();
+/** The API's figures (periskope_db.tracking.figures), on the demo's lines. */
+function figures(lines: Line[]): TrackingFigures {
+  const count = (keep: (l: Line) => unknown) => lines.filter(keep).length, month = NOW - 30 * DAY, quarter = NOW - 90 * DAY;
+  const was = (l: Line) => l.opened < month && (l.closed == null || l.closed >= month), fixed = lines.filter((l) => l.closed != null && l.closed >= quarter);
+  const hot = lines.filter((l) => l.closed == null && (l.response === "immediate" || lateNow(l))), now = fixed.filter((l) => l.response === "immediate");
+  const stages: Record<Stage, number> = { none: 0, open: 0, taken: 0, mr: 0, closed: 0, unread: 0 };
+  for (const l of hot) stages[stageOf(issueOf(l.x, l.key))]++;
+  const oldest = Math.min(...lines.filter(lateNow).map((l) => l.deadline!));
+  return { open: count((l) => l.closed == null), immediate: count((l) => l.closed == null && l.response === "immediate"), overdue: count(lateNow), oldest: Number.isFinite(oldest) ? iso(oldest) : null,
+    open_before: count(was), overdue_before: count((l) => was(l) && l.deadline != null && l.deadline < month), opened: count((l) => l.opened >= month), fixed: count((l) => l.closed != null && l.closed >= month),
+    due: fixed.filter((l) => l.deadline != null).length + count(lateNow), on_time: fixed.filter((l) => l.deadline != null && l.closed! <= l.deadline).length,
+    immediate_fixed: now.length, immediate_days: now.reduce((d, l) => d + (l.closed! - l.opened) / DAY, 0), stages };
+}
+function byMonth(lines: Line[]): Indicators["months"] {
+  return Array.from({ length: 6 }, (_, k) => {
+    const d = new Date(NOW), start = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 5 + k, 1), next = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 4 + k, 1), end = Math.min(next, Date.now());
+    const fixed = lines.filter((l) => l.closed != null && l.closed >= start && l.closed < next), still = lines.filter((l) => l.opened < end && (l.closed == null || l.closed >= end));
+    const of = (r: string) => fixed.filter((l) => l.response === r), speed = (r: string) => { const v = avg(of(r).map((l) => (l.closed! - l.opened) / DAY)); return v == null ? null : Math.round(v * 10) / 10; };
+    return { month: iso(start).slice(0, 10), opened: lines.filter((l) => l.opened >= start && l.opened < next).length, fixed: fixed.length, open_stock: still.length, overdue_stock: still.filter((l) => l.deadline != null && l.deadline < end).length,
+      immediate_fixed: of("immediate").length, immediate_on_time: of("immediate").filter((l) => l.closed! <= l.deadline!).length, days: Object.fromEntries(RESP.map((r) => [r, speed(r)])) };
+  });
+}
+function trackingRoute(p: string, q: URLSearchParams): unknown {
+  const items = inScope(q);
+  if (p === "/tracking") {
+    const inst = q.get("instance"), ns = q.get("namespace"), rows = new Map<string, Demo[]>();
+    const child = (x: Demo) => (!inst ? x.instance : !ns ? x.namespace_path.split("/")[0] : x.namespace_path === ns ? "" : x.namespace_path.slice(ns.length + 1).split("/")[0]);
+    const alone = !!inst && items.every((x) => child(x) === "");
+    for (const x of items.filter((y) => y.findings)) { const k = alone ? x.path : child(x); rows.set(k, [...(rows.get(k) ?? []), x]); }
+    const all = [...rows].map(([key, xs]) => ({ key, ...figures(linesOf(xs)) })).sort((a, b) => b.overdue - a.overdue || b.immediate - a.immediate || b.open - a.open || a.key.localeCompare(b.key));
+    return { level: !inst ? "instance" : alone ? "project" : "group", since: all.length ? iso(NOW - 210 * DAY) : null, followed_a_month: true, total: figures(linesOf(items)), rows: all, row_count: all.length };
+  }
+  if (p === "/tracking/urgent") {
+    const who = q.get("who"), offset = Number(q.get("offset") ?? 0), limit = Number(q.get("limit") ?? 50);
+    const rows = items.flatMap((x) => openOf(x).filter((o) => o.late || (!q.get("late") && o.response === "immediate")).map((o) => { const issue = issueOf(x, o.f.key); return { instance: x.instance, path: x.path, key: o.f.key, title: o.f.title, response: o.response,
+      opened_at: o.f.detected_at, deadline_at: o.deadline_at, stage: stageOf(issue), issue: issue ? shownIssue(issue) : null, can_issue: true }; }))
+      .filter((r) => !who || r.stage === who || (who === "nobody" && ["none", "open", "closed"].includes(r.stage))).sort((a, b) => (a.deadline_at ?? "9").localeCompare(b.deadline_at ?? "9") || a.path.localeCompare(b.path) || a.key.localeCompare(b.key));
+    return { items: rows.slice(offset, offset + limit), next_offset: offset + limit < rows.length ? offset + limit : null };
+  }
+  throw new DemoError(403, "Les exports sont désactivés dans la démo.");
+}
+
+// The components of what runs: those the updates are about where their CVEs are found, and common ones elsewhere.
+const COMMON: [name: string, version: string, holds: (x: Demo) => boolean][] = [
+  ["org.apache.logging.log4j:log4j-core", "2.24.3", (x) => x.id % 3 === 0], ["org.apache.logging.log4j:log4j-api", "2.24.3", (x) => x.id % 3 === 0], ["org.slf4j:slf4j-api", "2.0.16", (x) => x.id % 3 === 0],
+  ["com.fasterxml.jackson.core:jackson-databind", "2.17.2", (x) => x.id % 3 === 0], ["org.springframework:spring-core", "6.1.14", (x) => x.id % 6 === 0], ["openssl", "3.0.15-1~deb12u1", (x) => x.id % 2 === 0],
+  ["openssl", "3.3.2-r0", (x) => x.id % 5 === 0], ["zlib", "1.3.1-r2", (x) => x.id % 5 === 0], ["xz-utils", "5.4.1-0.2", (x) => x.id % 2 === 0], ["react", "18.3.1", (x) => x.id % 4 === 1], ["axios", "1.7.9", (x) => x.id % 4 === 1], ["express", "4.21.2", (x) => x.id % 8 === 1],
+];
+function componentUse(q: URLSearchParams) {
+  const words = (q.get("q") ?? "").toLowerCase().split(/[\s@:/]+/).filter(Boolean), items = inScope(q), read = items.filter((x) => x.findings && sbom(x));
+  const parts = [...UPDATES.map((u) => [u.component, u.version ?? "", (x: Demo) => (x.findings ?? []).some((f) => u.keys.some((k) => k.key === f.key))] as const),
+    ...COMMON.filter(([name]) => !UPDATES.some((u) => u.component === name)), ...COMMON.filter(([name]) => UPDATES.some((u) => u.component === name)).map(([name, version, holds]) => [name, version, (x: Demo) => holds(x) && !(x.findings ?? []).some((f) => UPDATES.some((u) => u.component === name && u.keys.some((k) => k.key === f.key)))] as const)];
+  const found = parts.filter(([name, version]) => words.length && words.every((w) => `${name} ${version}`.toLowerCase().includes(w))).map(([name, version, holds]) => {
+    const where = read.filter(holds);
+    return { name, version, cves: UPDATES.find((u) => u.component === name && u.version === version)?.keys.length ?? 0, places: where.length,
+      projects: where.slice(0, 50).map((x) => ({ instance: x.instance, path: x.path, brick: brickName(x), version: versionOf(x, TREES[0]), trees: dtTrees(x)?.join(", ") ?? "Dependency-Track (hors version livrée)" })) };
+  }).filter((c) => c.places);
+  const flawed = (name: string) => found.some((c) => c.name === name && c.cves > 0), exact = (name: string) => name.toLowerCase().split(/[:/]/).includes(words[0]);
+  return { read: read.length, blind: items.length - read.length, projects: new Set(found.flatMap((c) => c.projects.map((p) => `${p.instance}/${p.path}`))).size, count: found.length,
+    items: found.sort((a, b) => Number(exact(b.name)) - Number(exact(a.name)) || Number(flawed(b.name)) - Number(flawed(a.name)) || a.name.localeCompare(b.name) || Number(b.cves > 0) - Number(a.cves > 0) || b.version.localeCompare(a.version, undefined, { numeric: true })) };
+}
+/** What a project corrected lately: one or two CVEs others still carry. */
+const closedOf = (x: Demo) => !x.findings ? [] : CATALOGUE.filter(([key]) => key.startsWith("CVE-") && !x.findings!.some((f) => f.key === key)).slice(x.id % 5, (x.id % 5) + 1 + (x.id % 2))
+  .map(([key], i) => ({ key, closed_at: iso(NOW - (2 + (x.id % 9) + 8 * i) * DAY), on_time: (x.id + i) % 4 !== 0 }));
+/** What holds for a finding of a project once the cyber cell's decisions apply: the response, and the deadline it sets. */
+function held(x: Demo, f: Finding & { title: string }) {
+  const { response } = CERT.final(x, f), h = SLA[response];
+  return { response, deadline_at: h ? iso(Date.parse(f.detected_at) + h * 3_600_000) : null };
+}
 const CERT_PATHS = /^\/(cert\/|cves\/|profiles|profile-assignments|decisions\/)/;
 
 function route(path: string, method: string, body: Record<string, unknown> = {}): unknown {
@@ -425,8 +552,12 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
     // As GitLab would answer: the issue is shown at once, kept for the session.
     const made = ISSUES.find((x) => x.instance === issue[1] && x.path === issue[2] && x.key === issue[3]);
     if (made) return { ...made, existing: true };
-    const created = { instance: issue[1], path: issue[2], key: issue[3], iid: 40 + ISSUES.length, url: `https://gitlab-${issue[1]}.example.org/${issue[2]}/-/issues/${40 + ISSUES.length}` };
-    ISSUES.push(created);
+    // One issue for every CVE the same update removes.
+    const iid = 1 + Math.max(...ISSUES.map((x) => x.iid));
+    const created: DemoIssue = { instance: issue[1], path: issue[2], key: issue[3], iid, state: "opened", assignees: [], mrs: 0, url: `https://gitlab-${issue[1]}.example.org/${issue[2]}/-/issues/${iid}` };
+    // Theirs too: the other CVEs this update removes.
+    const u = updateOf(issue[3]), w = { ...u, ...u?.asked[issue[3]] };
+    for (const key of new Set([issue[3], ...(w.keys ?? []).filter((k) => k.gone || !w.target).map((k) => k.key)])) ISSUES.push({ ...created, key });
     return { ...created, existing: false };
   }
   if (CERT_PATHS.test(p)) {
@@ -456,7 +587,7 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
     if (q.get("failed")) items = items.filter((x) => x.last_error);
     if (q.get("never")) items = items.filter((x) => x.score == null);
     if (q.get("foundation_missing")) items = items.filter((x) => x.statuses && !x.last_error && !foundation(x));
-    if (q.get("trend")) items = items.filter((x) => trendOf(x) === q.get("trend"));
+    if (q.get("trend")) items = items.filter((x) => !x.last_error && trendOf(x) === q.get("trend"));
     if (q.get("unmeasured")) items = items.filter((x) => x.score == null || x.last_error);
     if (q.get("vuln_coverage")) items = items.filter((x) => vulnCoverage(x) === q.get("vuln_coverage"));
     // As the API: the name shown (last segment), scores and dates highest first, "dir" reverses, no value last.
@@ -468,11 +599,10 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
       if (ka == null || kb == null) return ka == null ? (kb == null ? 0 : 1) : -1;
       return sign * (ka < kb ? -1 : ka > kb ? 1 : 0);
     });
-    const n = (x: Demo, test: (f: Finding) => boolean) => (x.findings ?? []).filter(test).length;
-    return { items: items.map((x) => ({ ...row(x), immediate: n(x, (f) => responseOf(f, x.topics) === "immediate"), overdue: n(x, (f) => late(f, x.topics)) })), next_cursor: null };
+    return { items: items.map((x) => ({ ...row(x), immediate: openOf(x).filter((o) => o.response === "immediate").length, overdue: openOf(x).filter((o) => o.late).length })), next_cursor: null };
   }
   if (p === "/projects/summary") {
-    const items = inScope(q), sc = items.filter((x) => x.score != null);
+    const items = inScope(q), analysed = items.filter((x) => x.score != null), sc = analysed.filter((x) => !x.last_error);
     const every = new URLSearchParams(q); every.delete("env");
     const all = inScope(every), count = (e: string) => all.filter((x) => x.topics.includes(e)).length;
     const dims = [...new Set(ACTIVITIES.map((a) => a.dimension))].sort();
@@ -483,8 +613,8 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
     }).filter((g) => g.missing).sort((a, b) => b.missing - a.missing || a.level - b.level);
     return {
       envs: { prod: count("prod"), test: count("test"), dev: count("dev"), none: all.filter((x) => !x.topics.length).length, total: all.length },
-      total: items.length, analysed: sc.length, measured: sc.filter((x) => !x.last_error).length, score: avg(sc.map((x) => x.score!)), coverage: avg(sc.map((x) => x.coverage!)),
-      below_target: sc.filter((x) => !x.last_error && x.score! < 100).length, failed: items.filter((x) => x.last_error).length, never: items.length - sc.length,
+      total: items.length, analysed: analysed.length, measured: sc.length, score: avg(sc.map((x) => x.score!)), coverage: avg(sc.map((x) => x.coverage!)),
+      below_target: sc.filter((x) => !x.last_error && x.score! < 100).length, failed: items.filter((x) => x.last_error).length, never: items.length - analysed.length,
       // As the API: the bands count measured projects only, a failed analysis is in unmeasured.
       high: sc.filter((x) => !x.last_error && x.score! >= 75).length, mid: sc.filter((x) => !x.last_error && x.score! >= 50 && x.score! < 75).length, low: sc.filter((x) => !x.last_error && x.score! < 50).length,
       dimensions: Object.fromEntries(dims.map((d) => [d, avg(sc.map((x) => x.by_dimension![d]).filter((v): v is number => v != null)) ?? 0])),
@@ -497,8 +627,8 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
         { name: "GITHUB", completed_at: iso(Date.now() - 3600_000), error: null, via: "dependency-track" }, { name: "NVD", completed_at: iso(Date.now() - 4 * DAY), error: null, via: "dependency-track" },
         { name: "OSV", completed_at: iso(Date.now() - 5 * 3600_000), error: null, via: "dependency-track" }],
       foundation_ok: items.filter((x) => foundation(x) && !x.last_error).length, foundation_missing: sc.filter((x) => !x.last_error && !foundation(x)).length, unmeasured: items.filter((x) => x.score == null || x.last_error).length,
-      improving: items.filter((x) => trendOf(x) === "up").length, declining: items.filter((x) => trendOf(x) === "down").length,
-      compared: items.filter((x) => trendOf(x) != null).length,
+      improving: sc.filter((x) => trendOf(x) === "up").length, declining: sc.filter((x) => trendOf(x) === "down").length,
+      compared: sc.filter((x) => trendOf(x) != null).length,
       practices: sc.length ? { projects: sc.length, ...Object.fromEntries((["done", "partial", "missing", "unknown", "counted"] as const).map((k) => [k, avg(sc.map((x) => practices(x)![k]))])) } : null,
       vuln_coverage: Object.fromEntries(["reporting", "clean", "blind", "unmeasured"].map((b) => [b, items.filter((x) => vulnCoverage(x) === b).length])),
     };
@@ -506,15 +636,12 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
   if (p === "/vulnerabilities") {
     const measured = inScope(q).filter((x) => x.findings), needle = q.get("q")?.toLowerCase();
     const groups = new Map<string, { key: string; cve: boolean; title: string; severity: string; projects: number; detected_at: string; deadline_at: string | null; overdue: number; response: string }>();
-    for (const [f, x] of measured.flatMap((x) => x.findings!.map((f) => [f, x] as const))) {
-      const t = x.topics;
+    for (const { f, response: r, deadline_at: at, late } of measured.flatMap(openOf)) {
       if (needle && !f.key.toLowerCase().includes(needle) && !f.title.toLowerCase().includes(needle)) continue;
       const g = groups.get(f.key) ?? { key: f.key, cve: f.cve, title: f.title, severity: f.severity, projects: 0, detected_at: f.detected_at, deadline_at: null, overdue: 0, response: "deferred" };
       g.projects++;
-      if (late(f, t)) g.overdue++;
-      const at = dueAt(f, t);
+      if (late) g.overdue++;
       if (at && (!g.deadline_at || at < g.deadline_at)) g.deadline_at = at;
-      const r = CERT.final(x, f).response;
       if (RESP.indexOf(r) < RESP.indexOf(g.response)) g.response = r;
       Object.assign(g, { kev: KEV.has(f.key), epss: epssOf(f.key), percentile: null });
       if (f.detected_at < g.detected_at) g.detected_at = f.detected_at;
@@ -527,21 +654,21 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
     return { measured: measured.length, sla_hours: SLA, items: [...groups.values()].filter((g) => !q.get("severity") || g.severity === q.get("severity")).sort((a, b) => RESP.indexOf(a.response) - RESP.indexOf(b.response) || rank(a.severity) - rank(b.severity) || b.projects - a.projects || a.key.localeCompare(b.key)) };
   }
   if (p === "/vulnerabilities/projects") {
-    return inScope(q).flatMap((x) => (x.findings ?? []).filter((f) => f.key === q.get("key")).map((f) => ({ instance: x.instance, path: x.path, score: x.score, coverage: x.coverage, severity: f.severity, type: DT_TYPES.has(f.type) && dtTrees(x) ? "dependency_track" : f.type, detected_at: f.detected_at, deadline_at: dueAt(f, x.topics), overdue: late(f, x.topics),
-      ...CERT.final(x, f), kev: KEV.has(f.key), epss: epssOf(f.key), ...(DT_TYPES.has(f.type) && dtTrees(x) ? { trees: dtTrees(x), components: [] } : {}) })))
+    return inScope(q).flatMap((x) => openOf(x).filter((o) => o.f.key === q.get("key")).map(({ f, deadline_at, late }) => ({ instance: x.instance, path: x.path, score: x.score, coverage: x.coverage, severity: f.severity, type: DT_TYPES.has(f.type) && dtTrees(x) ? "dependency_track" : f.type, detected_at: f.detected_at, deadline_at, overdue: late,
+      ...CERT.final(x, f), kev: KEV.has(f.key), epss: epssOf(f.key), ...(DT_TYPES.has(f.type) && dtTrees(x) ? { trees: dtTrees(x), components: [`${updateOf(f.key)?.component.split(":").at(-1)} ${updateOf(f.key)?.version}`] } : {}) })))
       .sort((a, b) => SEV.indexOf(a.severity) - SEV.indexOf(b.severity) || a.instance.localeCompare(b.instance) || a.path.localeCompare(b.path));
   }
   if (p === "/vulnerabilities/by-project") {
     const needle = q.get("q")?.toLowerCase(), offset = Number(q.get("offset") ?? 0), limit = Number(q.get("limit") ?? 50);
     const rows = inScope(q).filter((x) => x.findings?.length && (!needle || x.path.toLowerCase().includes(needle))).map((x) => {
-      const f = x.findings!, resp = Object.fromEntries(RESP.map((k) => [k, f.filter((v) => responseOf(v, x.topics) === k).length]));
-      return { instance: x.instance, path: x.path, score: x.score, coverage: x.coverage, total: f.length, overdue: f.filter((v) => late(v, x.topics)).length,
-        kev: f.filter((v) => KEV.has(v.key)).length, by_response: resp };
+      const all = openOf(x), resp = Object.fromEntries(RESP.map((k) => [k, all.filter((o) => o.response === k).length]));
+      return { instance: x.instance, path: x.path, score: x.score, coverage: x.coverage, total: all.length, overdue: all.filter((o) => o.late).length,
+        kev: all.filter((o) => KEV.has(o.f.key)).length, by_response: resp };
     }).sort((a, b) => RESP.reduce((d, k) => d || b.by_response[k] - a.by_response[k], 0) || b.overdue - a.overdue || b.total - a.total || a.path.localeCompare(b.path));
     return { items: rows.slice(offset, offset + limit), next_offset: offset + limit < rows.length ? offset + limit : null };
   }
   if (p === "/projects/trend") {
-    const sc = inScope(q).filter((x) => x.score != null), now = avg(sc.map((x) => x.score!)) ?? 0;
+    const sc = inScope(q).filter((x) => x.score != null && !x.last_error), now = avg(sc.map((x) => x.score!)) ?? 0;
     return {
       months: Array.from({ length: 11 }, (_, k) => ({ month: `2026-${String(k + 1).padStart(2, "0")}-01`, score: Math.max(3, now - (10 - k) * 2.1 + Math.sin(k * 1.7) * 2.5), projects: sc.length })),
       change: sc.length ? { since: "2026-10-01", delta: 2.1, projects: sc.length } : null,
@@ -557,10 +684,10 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
     // The API's definitions: measured = a last analysis that succeeded; the score and foundation over the measured.
     return Object.entries(rows).map(([k, xs]) => {
       const measured = xs.filter((x) => x.score != null && !x.last_error);
-      const found = xs.flatMap((x) => (x.findings ?? []).map((f) => ({ f, t: x.topics })));
+      const found = xs.flatMap(openOf);
       return { key: k, total: xs.length, measured: measured.length, score: measured.length ? avg(measured.map((x) => x.score!)) : null,
         unmeasured: xs.length - measured.length, foundation_missing: measured.filter((x) => x.statuses && !foundation(x)).length, vulns_measured: xs.filter((x) => x.vulns).length,
-        immediate: found.filter(({ f, t }) => responseOf(f, t) === "immediate").length, overdue: found.filter(({ f, t }) => late(f, t)).length };
+        immediate: found.filter((o) => o.response === "immediate").length, overdue: found.filter((o) => o.late).length };
     });
   }
   if (p === "/groups/heatmap") {
@@ -568,7 +695,7 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
     const key = (x: Demo) => (!inst ? x.instance : !ns ? x.namespace_path.split("/")[0] : x.namespace_path === ns ? "" : x.namespace_path.slice(ns.length + 1).split("/")[0]);
     const dims = [...new Set(ACTIVITIES.map((a) => a.dimension))].sort();
     const rows: Record<string, Demo[]> = {};
-    for (const x of inScope(q).filter((x) => x.score != null)) (rows[key(x)] ||= []).push(x);
+    for (const x of inScope(q).filter((x) => x.score != null && !x.last_error)) (rows[key(x)] ||= []).push(x);
     return { dimensions: dims, rows: Object.entries(rows).map(([k, xs]) => ({ key: k, projects: xs.length,
       cells: Object.fromEntries(dims.map((d) => [d, avg(xs.map((x) => x.by_dimension![d]).filter((v): v is number => v != null))])) })) };
   }
@@ -590,6 +717,7 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
     }
     return { ...run, instance: proj.instance, path: proj.path, default_branch: "main", results: proj.results };
   }
+  if (p.startsWith("/tracking")) return trackingRoute(p, q);
   const dt = dtRoute(p, q);
   if (dt !== undefined) return dt;
   const projMatch = /^\/projects\/([^/]+)\/(.+?)(\/branches|\/branch-scores|\/runs|\/roadmap)?$/.exec(p);
@@ -610,7 +738,7 @@ function route(path: string, method: string, body: Record<string, unknown> = {})
     if (projMatch[3] === "/runs") return { items: [...proj.history].reverse(), next_cursor: null };
     if (projMatch[3] === "/roadmap") return roadmap(proj);
     const last = proj.history.at(-1);
-    return { ...row(proj), statuses: proj.statuses, can_launch: false, active_run: null, dt: dtBricksOf(proj),
+    return { ...row(proj), statuses: proj.statuses, can_launch: false, active_run: null, dt: dtBricksOf(proj), closed: closedOf(proj),
       last_run: last && { id: last.id, commit_sha: last.commit_sha, finished_at: last.finished_at, results: proj.results, reused_from: null } };
   }
   // A few entries of what the journal records, so the demo's Journal reads like a real one.

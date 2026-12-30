@@ -4,7 +4,7 @@ import json
 import httpx
 import pytest
 from periskope_core.catalog import CHECKS
-from periskope_fixes import FIXES, LOCAL_CI, FixError, Target, UserGitLab, with_include
+from periskope_fixes import FIXES, LOCAL_CI, FixError, Target, UserGitLab, security_ci, with_include
 
 
 class FakeGitLab:
@@ -88,7 +88,10 @@ def test_ci_include_editing():
     assert with_include("stages: [test]\n").startswith(f"include:\n  - local: {LOCAL_CI}\n")
     assert with_include("include:\n  - template: Jobs/SAST.gitlab-ci.yml\nstages: [test]\n") == (
         f"include:\n  - local: {LOCAL_CI}\n  - template: Jobs/SAST.gitlab-ci.yml\nstages: [test]\n")
-    assert with_include("include: 'ci/base.yml'\n") is None
+    # The item takes the list's own indentation, comments and blank lines skipped: YAML refuses a list whose items are not aligned.
+    assert with_include("include:\n- project: ci/base\n  file: build.yml\n") == f"include:\n- local: {LOCAL_CI}\n- project: ci/base\n  file: build.yml\n"
+    assert with_include("include:\n\n    # base\n    - template: A.yml\n") == f"include:\n    - local: {LOCAL_CI}\n\n    # base\n    - template: A.yml\n"
+    assert with_include("include: 'ci/base.yml'\n") is None and with_include("include:\n  template: A.yml\n") is None
 
 
 async def test_ci_fix_opens_a_merge_request_and_keeps_earlier_jobs():
@@ -104,6 +107,41 @@ async def test_ci_fix_opens_a_merge_request_and_keeps_earlier_jobs():
     assert "Jobs/SAST.gitlab-ci.yml" in local["content"] and "Jobs/Secret-Detection.gitlab-ci.yml" in local["content"] and local["action"] == "update"
     assert next(a for a in commit["actions"] if a["file_path"] == ".gitlab-ci.yml")["content"].startswith("include:")
     assert not any(p.endswith("/repository/files") for p, _ in gl.sent("PUT"))  # nothing pushed to main
+
+
+async def test_ci_fix_keeps_what_the_team_changed():
+    mine = "include:\n  # periskope: gitlab.sast\n  - template: Jobs/SAST.gitlab-ci.yml\n\nsemgrep-sast:\n  allow_failure: false\n"
+    gl = FakeGitLab({}, {".gitlab-ci.yml": f"include:\n  - local: {LOCAL_CI}\n", LOCAL_CI: mine})
+    preview = await FIXES["gitlab.secret_detection"].preview(gl.client(), T)
+    content = next(f["content"] for f in preview["files"] if f["path"] == LOCAL_CI)
+    assert "semgrep-sast:\n  allow_failure: false" in content and content.count("include:") == 1
+    assert "Jobs/SAST.gitlab-ci.yml" in content and "Jobs/Secret-Detection.gitlab-ci.yml" in content
+
+
+def test_one_include_in_the_security_file():
+    """A second `include:` would silently win over the first: the team's own is added to, whatever is written beside it, or left alone."""
+    theirs = "include:  # équipe\n- template: Jobs/SAST.gitlab-ci.yml\n"
+    assert security_ci({"gitlab.secret_detection"}, theirs) == (
+        "include:  # équipe\n# periskope: gitlab.secret_detection\n- template: Jobs/Secret-Detection.gitlab-ci.yml\n- template: Jobs/SAST.gitlab-ci.yml\n")
+    with pytest.raises(FixError, match="une seule ligne"):
+        security_ci({"gitlab.secret_detection"}, "include: 'ci/base.yml'\n")
+
+
+async def test_a_lint_that_does_not_answer_leaves_no_branch_behind():
+    gl = FakeGitLab({("GET", "/projects/7/merge_requests"): httpx.Response(200, json=[]), ("GET", "/projects/7/repository/branches/periskope%2Fgitlab-secret_detection"): httpx.Response(404),
+                     ("GET", "/projects/7/ci/lint"): httpx.Response(500), ("POST", "/projects/7/merge_requests"): httpx.Response(201, json={"web_url": "https://gitlab.test/mr/4"})},
+                    {".gitlab-ci.yml": "stages: [test]\n"})
+    assert (await FIXES["gitlab.secret_detection"].apply(gl.client(), T))["url"] == "https://gitlab.test/mr/4"
+
+
+async def test_a_ci_gitlab_refuses_opens_no_merge_request():
+    branch = "periskope%2Fgitlab-secret_detection"
+    gl = FakeGitLab({("GET", "/projects/7/merge_requests"): httpx.Response(200, json=[]), ("GET", f"/projects/7/repository/branches/{branch}"): httpx.Response(404),
+                     ("GET", "/projects/7/ci/lint"): httpx.Response(200, json={"valid": False, "errors": ["chosen stage test does not exist"]})},
+                    {".gitlab-ci.yml": "stages: [build]\n"})
+    with pytest.raises(FixError, match="chosen stage test does not exist"):
+        await FIXES["gitlab.secret_detection"].apply(gl.client(), T)
+    assert [p for p, _ in gl.sent("DELETE")] == ["/projects/7/repository/branches/periskope/gitlab-secret_detection"] and not [p for p, _ in gl.sent("POST") if p.endswith("/merge_requests")]
 
 
 async def test_an_open_merge_request_is_returned_not_duplicated():

@@ -12,7 +12,8 @@ from periskope_core.patterns import SECRETISH
 from periskope_checks.context import DOCKERFILE, Context, nodes
 from periskope_checks.registry import Depends, check
 
-DEP_MR = re.compile(r"^(renovate|dependabot)[/-]|renovate|dependabot", re.IGNORECASE)
+# The bot's branch, or the bot itself: a branch that only names it (« periskope/gitlab-renovate », which installs it) is no update.
+BOT_BRANCH, BOT = re.compile(r"^(renovate|dependabot)[/-]", re.IGNORECASE), re.compile(r"renovate|dependabot", re.IGNORECASE)
 NO_ONE, MAINTAINER = 0, 40
 ROLES = {30: "Developer", 40: "Maintainer", 50: "Owner", 60: "administrateurs"}
 
@@ -83,7 +84,7 @@ async def dependency_mrs(ctx: Context) -> list[dict] | None:
     mrs = await ctx.merged_mrs()
     if mrs is None:
         return None
-    return [m for m in mrs if DEP_MR.search(m["sourceBranch"]) or DEP_MR.search((m.get("author") or {}).get("username", ""))
+    return [m for m in mrs if BOT_BRANCH.search(m["sourceBranch"]) or BOT.search((m.get("author") or {}).get("username", ""))
             or any(label["title"].lower() == "dependencies" for label in nodes(m, "labels") or [])]
 
 
@@ -162,7 +163,7 @@ async def injection_open(ctx: Context) -> Outcome:
     return await open_vulns(ctx, {"CWE-89", "CWE-78", "CWE-77"}, {"sast", "dast"})
 
 
-@check("gitlab.secret_detection", Depends.COMMIT, "Inclure le template ou le composant Secret-Detection dans la CI, et vérifier que son job s'exécute Un administrateur peut aussi l'imposer à tout un groupe par une politique d'exécution de scan.")
+@check("gitlab.secret_detection", Depends.COMMIT, "Inclure le template ou le composant Secret-Detection dans la CI, et vérifier que son job s'exécute. Un administrateur peut aussi l'imposer à tout un groupe par une politique d'exécution de scan.")
 async def secret_detection(ctx: Context) -> Outcome:
     return await ci_ran(ctx, r"secret[_-]detection|gitleaks|trufflehog|detect-secrets",
                         "détection de secrets exécutée dans la CI", "aucun job de détection de secrets")
@@ -435,7 +436,7 @@ async def approved_mrs(ctx: Context) -> Outcome:
     return out(f"{len(ok)}/{len(humans)} MR approuvées par un tiers", share=round(share, 2))
 
 
-@check("gitlab.sast", Depends.COMMIT, "Inclure le template ou le composant SAST dans la CI, et vérifier que son job s'exécute Un administrateur peut aussi l'imposer à tout un groupe par une politique d'exécution de scan.")
+@check("gitlab.sast", Depends.COMMIT, "Inclure le template ou le composant SAST dans la CI, et vérifier que son job s'exécute. Un administrateur peut aussi l'imposer à tout un groupe par une politique d'exécution de scan.")
 async def sast(ctx: Context) -> Outcome:
     return await ci_ran(ctx, r"(^|[-_])sast($|[-_])|semgrep|sonar|bandit|gosec|spotbugs|codeql",
                         "analyse statique exécutée dans la CI", "aucune analyse statique dans la CI")

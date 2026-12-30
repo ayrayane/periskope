@@ -11,7 +11,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path
 from periskope_core.settings import env
 from periskope_db import Viewer, decisions, environment, vulns
 from periskope_db import settings as hot
-from periskope_db.vulns import EPSS, EXPLOITED, EXPOSED, FINDINGS, KEV, RESPONSES, SEVERITY, applies, rules
+from periskope_db.vulns import EPSS, EXPLOITED, EXPOSED, KEV, RESPONSES, SEVERITY, applies, rules
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 # A profile untouched this long is flagged « à revoir »: infrastructure moves.
@@ -254,12 +254,12 @@ def router(state: dict[str, Any], current, audit, scoped) -> APIRouter:
         rl = await rules(db)
         projects = await db.fetch(
             f"SELECT p.instance, p.path, f->>'severity' AS severity, {SEVERITY} AS env_severity, ve.base_score, ve.env_score, ve.vector AS env_vector,"
-            f" pr.name AS profile, {rl.policy} AS policy, {rl.response} AS response, cd.id AS decision,"
+            f" pr.name AS profile, j.policy, j.response, cd.id AS decision,"
             f" coalesce((f->>'dev_only')::boolean, false) AS dev_only, exposed(f, p.topics) AS exposed, {KEV} AS kev,"
-            f" {rl.start} + make_interval(hours => {rl.deadline}) AS deadline_at, f->'scores' AS scores, coalesce((f->>'contested')::boolean, false) AS contested,"
+            f" j.deadline_at, f->'scores' AS scores, coalesce((f->>'contested')::boolean, false) AS contested,"
             f" {EPSS} AS epss_seen"
-            f" FROM projects p JOIN project_status s ON s.project_id = p.id, {FINDINGS} LEFT JOIN env_profiles pr ON pr.id = ve.profile_id"
-            f" WHERE {where} AND f->>'key' = {n} ORDER BY array_position(ARRAY{list(RESPONSES)}, {rl.response}), p.instance, p.path LIMIT 500", *params)
+            f" FROM projects p JOIN project_status s ON s.project_id = p.id, {rl.found} LEFT JOIN env_profiles pr ON pr.id = ve.profile_id"
+            f" WHERE {where} AND f->>'key' = {n} ORDER BY array_position(ARRAY{list(RESPONSES)}, j.response), p.instance, p.path LIMIT 500", *params)
         facts = await db.fetchrow(
             "SELECT k.date_added AS kev_added, k.ransomware, c.reference AS certfr, c.title AS certfr_title, c.published AS certfr_published,"
             " e.score AS epss, e.percentile, ep.score AS epss_peak, ep.above_since"
@@ -335,8 +335,8 @@ def router(state: dict[str, Any], current, audit, scoped) -> APIRouter:
         rl = await rules(state["db"])
         cond, params = scope_sql(body, 2)
         found = await state["db"].fetch(
-            f"SELECT {rl.policy} AS policy, f->'scores' AS scores, coalesce((f->>'contested')::boolean, false) AS contested,"
-            f" {EXPLOITED} AND {EXPOSED} AS floored FROM projects p JOIN project_status s ON s.project_id = p.id, {FINDINGS}"
+            f"SELECT j.policy, f->'scores' AS scores, coalesce((f->>'contested')::boolean, false) AS contested,"
+            f" {EXPLOITED} AND {EXPOSED} AS floored FROM projects p JOIN project_status s ON s.project_id = p.id, {rl.found}"
             f" WHERE p.enabled AND f->>'key' = $1 AND {cond} LIMIT 1000", key, *params)
         if not found:
             raise HTTPException(404, "cette CVE n'est ouverte dans aucun projet de cette portée")
@@ -487,9 +487,9 @@ def router(state: dict[str, Any], current, audit, scoped) -> APIRouter:
         no_decision = (f"NOT EXISTS (SELECT 1 FROM cert_decisions x WHERE x.key = f->>'key' AND {holds} AND x.direction <> 'source' AND {applies('x')}"
                        " AND x.created_at >= coalesce(least(k.date_added, cf.published)::timestamptz, '-infinity'))")
         per_key = (f"SELECT f->>'key' AS key, min(f->>'title') AS title, count(*) AS projects, count(*) FILTER (WHERE exposed(f, p.topics)) AS prod,"
-                   f" min(array_position(ARRAY{list(RESPONSES)}, {rl.response})) AS rrank, max(k.date_added) AS kev_added, min(cf.reference) AS certfr,"
+                   f" min(array_position(ARRAY{list(RESPONSES)}, j.response)) AS rrank, max(k.date_added) AS kev_added, min(cf.reference) AS certfr,"
                    f" max(cf.published) AS certfr_published, bool_or(coalesce((f->>'contested')::boolean, false)) AS contested, (array_agg(f->'scores'))[1] AS scores"
-                   f" FROM projects p JOIN project_status s ON s.project_id = p.id, {FINDINGS} WHERE p.enabled")
+                   f" FROM projects p JOIN project_status s ON s.project_id = p.id, {rl.found} WHERE p.enabled")
         threats = await db.fetch(
             f"{per_key} AND {EXPLOITED} AND (k.date_added >= $1 OR cf.published >= $1) AND {no_decision} GROUP BY 1 ORDER BY rrank, projects DESC LIMIT 200",
             since.date())

@@ -3,6 +3,7 @@ and, outside them, its latest SBOM."""
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Mapping
 from typing import Any
 
 import asyncpg
@@ -19,12 +20,12 @@ CONTESTED = 2.0
 NOT_RUNTIME = {"OPTIONAL", "EXCLUDED"}
 
 
-def is_exception(row: dict) -> bool:
+def is_exception(row: Mapping[str, Any]) -> bool:
     """An accepted risk: hidden or answered « will not / can not fix » without being declared not concerned or resolved."""
     return row.get("state") not in CLOSED and (row.get("suppressed") or row.get("response") in ("WILL_NOT_FIX", "CAN_NOT_FIX"))
 
 
-def is_open(row: dict) -> bool:
+def is_open(row: Mapping[str, Any]) -> bool:
     return row.get("state") not in CLOSED and not is_exception(row)
 
 
@@ -45,23 +46,45 @@ def brick(b: asyncpg.Record) -> dict[str, Any]:
             "sbom": b["bom_at"] is not None, "by_tag": b["by_tag"], "components": b["components"], "no_purl": b["no_purl"]}
 
 
-async def rebuild(conn: asyncpg.Connection) -> None:
-    """Each project's open findings across its running versions, one per CVE, with the environments it runs in."""
-    rows = await running(conn)
-    found = defaultdict(list)
-    for f in await conn.fetch("SELECT * FROM dt_findings WHERE project = ANY($1::text[])", [r["uuid"] for r in rows]):
-        found[f["project"]].append(dict(f))
-    state: dict[int, dict[str, Any]] = defaultdict(lambda: {"findings": {}, "bricks": []})
-    for b in rows:
-        s = state[b["project_id"]]
-        s["bricks"].append(brick(b))
+# How many projects are merged at a time: the findings of a whole workspace would not fit the scheduler's memory.
+AT_ONCE = 200
+
+
+async def rebuild(conn: asyncpg.Connection, instance: str) -> None:
+    """Each project of the workspace: its open findings across its running versions, one per CVE, with the environments it runs in."""
+    mine = {r["id"] for r in await conn.fetch("SELECT id FROM projects WHERE instance = $1", instance)}
+    runs: dict[int, list[asyncpg.Record]] = defaultdict(list)
+    for b in await running(conn):
+        if b["project_id"] in mine:
+            runs[b["project_id"]].append(b)
+    await conn.execute("DELETE FROM dt_state WHERE project_id = ANY($1::bigint[])", list(mine))
+    ids = list(runs)
+    for start in range(0, len(ids), AT_ONCE):
+        some = ids[start:start + AT_ONCE]
+        found = defaultdict(list)
+        for f in await conn.fetch("SELECT project, key, cve, severity, title, component_name, component_version, vector, kev, epss, state, suppressed, response, attributed_at,"
+                                  " source, scope FROM dt_findings WHERE project = ANY($1::text[])", [b["uuid"] for p in some for b in runs[p]]):
+            if is_open(f):
+                found[f["project"]].append(f)
+        await conn.executemany("INSERT INTO dt_state (project_id, findings, bricks) VALUES ($1, $2, $3)",
+                               [(p, merge(runs[p], found), [brick(b) for b in runs[p]]) for p in some])
+    await count(conn, ids)
+
+
+async def count(conn: asyncpg.Pool | asyncpg.Connection, projects: list[int]) -> None:
+    """Their CVEs by severity, DT's and GitLab's together: counted when either changes, not at every read of project_status."""
+    await conn.execute("UPDATE dt_state d SET vulns = vuln_counts(s.vuln_findings) FROM project_status s WHERE s.project_id = d.project_id AND d.project_id = ANY($1::bigint[])", projects)
+
+
+def merge(bricks: list[asyncpg.Record], found: dict[str, list[asyncpg.Record]]) -> list[dict[str, Any]]:
+    """The open findings of a project's running versions, one per CVE."""
+    out: dict[str, dict[str, Any]] = {}
+    for b in bricks:
         for f in found[b["uuid"]]:
-            if not is_open(f):
-                continue
             seen = f["attributed_at"].isoformat() if f["attributed_at"] else None
-            item = s["findings"].setdefault(f["key"], {"key": f["key"], "cve": f["cve"], "severity": f["severity"], "title": f["title"] or f["key"],
-                                                       "type": "dependency_track", "detected_at": seen, "envs": [], "trees": [], "components": [],
-                                                       "vector": None, "kev": False, "epss": None, "scores": {}, "dev_only": True})
+            item = out.setdefault(f["key"], {"key": f["key"], "cve": f["cve"], "severity": f["severity"], "title": f["title"] or f["key"],
+                                             "type": "dependency_track", "detected_at": seen, "envs": [], "trees": [], "components": [],
+                                             "vector": None, "kev": False, "epss": None, "scores": {}, "dev_only": True})
             if SEVERITIES.index(f["severity"]) < SEVERITIES.index(item["severity"]):
                 item["severity"] = f["severity"]
             if seen and (item["detected_at"] is None or seen < item["detected_at"]):
@@ -81,12 +104,9 @@ async def rebuild(conn: asyncpg.Connection) -> None:
             for k, v in (("envs", env), ("trees", b["tree"]), ("components", f"{f['component_name']}@{f['component_version'] or ''}")):
                 if v is not None and v not in item[k]:
                     item[k].append(v)
-    for s in state.values():
-        for item in s["findings"].values():
-            if item["scores"]:
-                values = [x["score"] for x in item["scores"].values()]
-                item["vector"] = max(item["scores"].values(), key=lambda x: x["score"])["vector"]
-                item["contested"] = max(values) - min(values) >= CONTESTED
-    await conn.execute("DELETE FROM dt_state")
-    await conn.executemany("INSERT INTO dt_state (project_id, findings, bricks) VALUES ($1, $2, $3)",
-                           [(p, list(s["findings"].values()), s["bricks"]) for p, s in state.items()])
+    for item in out.values():
+        if item["scores"]:
+            values = [x["score"] for x in item["scores"].values()]
+            item["vector"] = max(item["scores"].values(), key=lambda x: x["score"])["vector"]
+            item["contested"] = max(values) - min(values) >= CONTESTED
+    return list(out.values())

@@ -1,6 +1,6 @@
 # Ce qu'il faut créer pour Periskope
 
-Periskope ne crée rien et n'écrit nulle part (sauf « Corriger dans GitLab ») : il lit. Une preuve dont la source n'existe pas reste « non mesurée », jamais réussie. Cette page liste, en plus des projets GitLab eux-mêmes, ce que la plateforme et les équipes doivent mettre en place pour que chaque preuve se mesure.
+Periskope ne crée rien et n'écrit nulle part (sauf « Corriger dans GitLab » et « Créer l'issue », sur le clic d'une personne et avec son compte) : il lit. Une preuve dont la source n'existe pas reste « non mesurée », jamais réussie. Cette page liste, en plus des projets GitLab eux-mêmes, ce que la plateforme et les équipes doivent mettre en place pour que chaque preuve se mesure.
 
 | Quoi | Où | Qui le crée | Preuves | Sans |
 |---|---|---|---|---|
@@ -12,7 +12,8 @@ Periskope ne crée rien et n'écrit nulle part (sauf « Corriger dans GitLab »)
 | Clé de signature des commits | profil GitLab de chaque développeur | chacun | commits signés | échec |
 | Mapper de groupes du client `periskope` | Keycloak (à la main ou par l'outillage du realm) | plateforme | lecture d'un workspace par ses managers (`<slug>.manager`) | les managers ne voient que leurs projets GitLab, sans message : voir § 7 |
 | Clé de projet SonarQube | instance SonarQube | plateforme | preuves `sonar.*` | « projet absent de SonarQube » : voir § 8 |
-| Instance Vulnerability-Lookup (facultative) | réseau interne, ou celle du CIRCL | plateforme | version qui corrige une CVE (gains rapides, issues) | dernière version connue, non vérifiée |
+| Jeton de service `gitlab-token-<slug>` | GitLab, un par instance, `read_api` et `read_repository` | plateforme | toutes, et qui s'occupe de chaque CVE | sans le rôle Reporter sur un projet, ses issues de CVE (confidentielles) s'affichent sans responsable : voir § 11 |
+| Webhook entrant (Mattermost ou autre) | Secret nommé par `alerts.secret` | plateforme | aucune : il prévient | personne n'est prévenu : voir § 11 |
 
 ## 1. Harbor et Nexus : les sources autorisées
 
@@ -167,3 +168,14 @@ Le contrat est alors un Secret `periskope-db-app` dans le namespace de Periskope
 
 L'image du frontend lance un seul worker nginx : elle ne sert que des fichiers statiques, et la valeur `auto` de nginx compte les CPU de l'hôte, pas la limite du pod. Ne pas poser `NGINX_ENTRYPOINT_WORKER_PROCESSES_AUTOTUNE` : n'importe quelle valeur active le réglage automatique de l'image, qui réécrirait cette ligne (et échoue de toute façon sur la racine en lecture seule du chart).
 
+## 11. Suivre les CVE : le responsable et les alertes
+
+**Qui s'en occupe.** Les issues ouvertes depuis Periskope sont confidentielles. Le compte du jeton de service doit être Reporter au moins sur les projets suivis (ou lire toute l'instance) pour que « Suivi » dise si l'issue est ouverte, qui elle a pour responsable et si une merge request y est liée. Pour vérifier : `GET /api/v4/projects/<id>/issues?iids[]=<numéro>` avec ce jeton doit rendre l'issue, pas une liste vide.
+
+**Être prévenu.** Sans webhook, rien ne part. Le Secret nommé par `alerts.secret` porte l'adresse dans la clé `url` :
+
+```sh
+kubectl -n periskope create secret generic periskope-alerts --from-literal=url=https://mattermost.example/hooks/…
+```
+
+Partent alors : une CVE qui passe en réponse Immédiat, une CVE Immédiat qui dépasse son échéance (avec qui la tient), une baisse de score, une source de CVE qui n'est plus à jour, un jeton refusé, les analyses de la nuit en échec et, le lundi à 8 h, le point de la semaine. Le message nomme les référents sécurité que le `CODEOWNERS` du projet désigne.

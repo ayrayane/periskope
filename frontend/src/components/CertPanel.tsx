@@ -1,8 +1,8 @@
 // A CVE in our context, on its follow-up sheet: what is known of the threat, each source's score, each project's environmental score
 // and response, the cyber cell's decisions, and the form to decide (the cell) or to propose (a Maintainer of the group or project).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FormEvent, useId, useState } from "react";
-import { Link } from "react-router-dom";
+import { FormEvent, useEffect, useId, useRef, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
 import { Where } from "./GroupNav";
 import { Segmented } from "./TableTools";
 import { api, ApiError, CveContext, CveProject, Decision, DecisionScope, Direction, Response as Resp } from "../api";
@@ -89,7 +89,7 @@ function ProjectRow({ p }: { p: CveProject }) {
   return (
     <tr>
       <td><Link to={`/p/${p.instance}/${p.path}?vue=vulnerabilites`}>{p.path.split("/").at(-1)}</Link>
-        <Where instance={p.instance} path={p.path} extra={`${p.profile ? ` · profil ${p.profile}` : ""}${p.dev_only ? " · dépendance de build ou de test" : ""}`} /></td>
+        <Where instance={p.instance} path={p.path} extra={`${p.exposed ? " · en production" : " · hors production"}${p.profile ? ` · profil ${p.profile}` : ""}${p.dev_only ? " · dépendance de build ou de test" : ""}`} /></td>
       <td>{p.base_score != null ? <span className="cert-score">{cvss(p.base_score)} <span aria-hidden="true">→</span><span className="sr-only">devient</span> {cvss(p.env_score)} <SevTag s={p.env_severity} /></span>
         : <SevTag s={p.severity} />}
         {p.env_vector && <span className="muted small vuln-title mono break" title="Vecteur environnemental">{p.env_vector.split("/").filter((m) => /^(CR|IR|AR|M\w+):/.test(m)).join(" ")}</span>}</td>
@@ -124,6 +124,9 @@ export function DecisionsCard({ c }: { c: CveContext }) {
               <ul className="plain small">{d.justifications.map((j) => <li key={j}>{JUSTIFICATION[j] ?? j}</li>)}</ul>
               {d.protection && <p className="small">Protection : {d.protection}</p>}
               {d.comment && <p className="small">« {d.comment} »</p>}
+              {/* What the decision stood on: an auditor judges it on that day's facts, not on today's. */}
+              <p className="muted small">Connu ce jour-là : {[d.snapshot.kev ? "exploitée (KEV)" : "pas au catalogue KEV", d.snapshot.certfr ? "alerte CERT-FR" : "aucune alerte CERT-FR",
+                d.snapshot.epss != null && `EPSS ${pct(d.snapshot.epss)}`, d.snapshot.cvss != null && `CVSS ${cvss(d.snapshot.cvss)}`].filter(Boolean).join(", ")}.</p>
               <p className="muted small">
                 {d.proposed_by && <>Proposée par {d.proposed_by} le {day(d.created_at)}. </>}
                 {d.decided_by && d.status !== "refused" && <>Décidée par {d.decided_by} le {day(d.decided_at)}. </>}
@@ -167,9 +170,12 @@ export function DecisionForm({ c }: { c: CveContext }) {
   };
   const scopes: [DecisionScope, string][] = ([["org", "Tout le tenant"], ["instance", "Un workspace"], ["group", "Un groupe"], ["project", "Un projet"]] as [DecisionScope, string][])
     .filter(([s]) => c.can_decide || (s !== "org" && s !== "instance" && targets[s].length > 0));
-  const [direction, setDirection] = useState<Direction>("lower");
-  // The narrowest scope by default: a decision for the whole park is chosen, never fallen into.
-  const [scope, setScope] = useState<DecisionScope>(scopes.at(-1)?.[0] ?? "project");
+  // An exploited CVE is confirmed more often than lowered. Confirming changes no urgency and starts from the widest scope; any other
+  // decision starts from the narrowest: one for the whole park is chosen, never fallen into.
+  const exploited = c.facts.kev || !!c.facts.certfr;
+  const start = (d: Direction): DecisionScope => (d === "confirm" ? scopes[0] : scopes.at(-1))?.[0] ?? "project";
+  const [direction, setDirection] = useState<Direction>(c.can_decide && exploited ? "confirm" : "lower");
+  const [scope, setScope] = useState<DecisionScope>(start(direction));
   const [source, setSource] = useState<string | null>(null);
   const [target, setTarget] = useState(0);
   const [reasons, setReasons] = useState<string[]>([]);
@@ -181,12 +187,14 @@ export function DecisionForm({ c }: { c: CveContext }) {
     mutationFn: (body: object) => api<Decision>(`/cves/${encodeURIComponent(c.key)}/decisions`, { method: "POST", body: JSON.stringify(body) }),
     onSuccess: () => { setReasons([]); setComment(""); setProtection(""); setLevel(null); invalidate(client, c.key); },
   });
+  const box = useRef<HTMLDetailsElement>(null);
+  const asked = useLocation().hash === "#decider";
+  useEffect(() => { if (asked) box.current?.scrollIntoView?.({ block: "start" }); }, [asked]);
   if (!scopes.length) return null;
   // The most urgent response among the projects in scope: what a decision moves from.
   const chosen = scope === "org" ? null : targets[scope][Math.min(target, targets[scope].length - 1)];
   const inScope = c.projects.filter((p) => !chosen || (p.instance === chosen.instance && (!chosen.path || p.path === chosen.path || p.path.startsWith(chosen.path + "/"))));
   const current = inScope.length ? ORDER[Math.min(...inScope.map((p) => ORDER.indexOf(p.policy)))] : "out_of_cycle";
-  const exploited = c.facts.kev || !!c.facts.certfr;
   const floor = exploited && inScope.some((p) => p.exposed);
   const levels = ORDER.filter((k) => direction === "lower" ? ORDER.indexOf(k) > ORDER.indexOf(current) : direction === "raise" ? ORDER.indexOf(k) < ORDER.indexOf(current) : false);
   const blocked = (k: Resp) => direction === "lower" && floor && ORDER.indexOf(k) > ORDER.indexOf("out_of_cycle");
@@ -207,8 +215,9 @@ export function DecisionForm({ c }: { c: CveContext }) {
       justifications: chosenReasons, protection: protection.trim() || null, comment: comment.trim() || null, days, source: pickedSource });
   };
   return (
-    <section className="card cert-form" aria-labelledby="decide-title">
-      <h2 id="decide-title">{c.can_decide ? "Décision de la cellule cyber" : "Proposer une décision à la cellule cyber"}</h2>
+    // Folded: a developer reads past it, the cell opens it, or lands on it open from its queue (#decider).
+    <details ref={box} className="card fold cert-form" open={asked || undefined}>
+      <summary><h2>{c.can_decide ? "Décider pour cette CVE" : "Proposer une décision à la cellule cyber"}</h2><span className="muted small">{c.can_decide ? "baisser, monter, non concerné, source retenue" : "non concerné, ou une autre urgence"}</span></summary>
       <p className="card-sub">{c.can_decide ? "Elle s'applique tout de suite, et se lève toute seule si la menace change"
         : "La cellule cyber la valide ou la refuse ; elle ne change rien avant"}</p>
       <form onSubmit={submit}>
@@ -217,7 +226,7 @@ export function DecisionForm({ c }: { c: CveContext }) {
           <div className="cert-choices">
             {DIRECTIONS.filter(([k]) => k !== "source" || sources.length > 0).map(([k, label, hint]) => (
               <label key={k} className={`cert-choice${direction === k ? " on" : ""}`}>
-                <input type="radio" name="direction" checked={direction === k} onChange={() => setDirection(k)} />
+                <input type="radio" name="direction" checked={direction === k} onChange={() => { setDirection(k); setScope(start(k)); setTarget(0); }} />
                 <span><strong>{label}</strong><span className="muted small">{hint}</span></span>
               </label>
             ))}
@@ -280,10 +289,13 @@ export function DecisionForm({ c }: { c: CveContext }) {
         <div className="cert-lapse">
           <strong className="small">Levée automatiquement si</strong>
           <ul className="plain small">
-            <li>la CVE entre dans KEV ou dans une alerte CERT-FR ;</li>
-            {(c.facts.epss_peak ?? c.facts.epss ?? 0) < c.facts.threshold ? <li>son EPSS dépasse {pct(c.facts.threshold)} ;</li>
-              : <li className="muted">(son EPSS est déjà au-dessus du seuil de {pct(c.facts.threshold)} : il ne la lèvera pas) ;</li>}
-            <li>{direction === "source" ? "une source revoit son score" : "son score CVSS est revu à la hausse"} ;</li>
+            {/* A raise already says the threat is worse, a retained source is about the score alone: a worse threat lifts neither. */}
+            {direction !== "raise" && direction !== "source" && <>
+              <li>la CVE entre dans KEV ou dans une alerte CERT-FR ;</li>
+              {(c.facts.epss_peak ?? c.facts.epss ?? 0) < c.facts.threshold ? <li>son EPSS dépasse {pct(c.facts.threshold)} ;</li>
+                : <li className="muted">(son EPSS est déjà au-dessus du seuil de {pct(c.facts.threshold)} : il ne la lèvera pas) ;</li>}
+              <li>son score CVSS est revu à la hausse ;</li></>}
+            {direction === "source" && <li>une source revoit son score ;</li>}
             <li>la durée choisie est écoulée.</li>
           </ul>
         </div>
@@ -294,6 +306,6 @@ export function DecisionForm({ c }: { c: CveContext }) {
         {save.isError && <p className="error" role="alert">{save.error instanceof ApiError ? save.error.message : String(save.error)}</p>}
         {save.isSuccess && <p className="small" role="status">{save.data.status === "proposed" ? "Proposition envoyée à la cellule cyber." : "Décision enregistrée, inscrite au journal d'audit."}</p>}
       </form>
-    </section>
+    </details>
   );
 }

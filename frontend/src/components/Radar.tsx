@@ -2,7 +2,7 @@
 import { dimension } from "../labels";
 type Series = { label: string; values: Record<string, number | null>; tone: "main" | "ref" };
 
-const W = 520, H = 350, C = { x: 260, y: 175 }, R = 104;
+const W = 640, H = 392, C = { x: 320, y: 205 }, R = 138;
 // Long dimension names go on two balanced lines so they stay inside the frame on a phone.
 const lines = (label: string) => {
   const w = label.split(" ");
@@ -26,13 +26,13 @@ export default function Radar({ axes, series, title }: { axes: string[]; series:
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${title} : ${axes.map((d) => `${dimension(d)} ${main.values[d] == null ? "non mesuré" : Math.round(main.values[d]!)}`).join(", ")}`}>
         {[25, 50, 75, 100].map((v) => <polygon key={v} className="ring" points={axes.map((_, i) => at(i, v).join(",")).join(" ")} />)}
         {axes.map((d, i) => {
-          const [x, y] = at(i, 100), [lx, ly] = at(i, 118);
+          const [x, y] = at(i, 100), [lx, ly] = at(i, 112);
           const anchor = Math.abs(lx - C.x) < 8 ? "middle" : lx > C.x ? "start" : "end";
           return (
             <g key={d}>
               <line className="spoke" x1={C.x} y1={C.y} x2={x} y2={y} />
               <text className="axis-label" x={lx} y={ly + (ly > C.y + 8 ? 12 : ly < C.y - 8 ? -4 - (lines(dimension(d)).length - 1) * 22 : 4 - (lines(dimension(d)).length - 1) * 7)} textAnchor={anchor}>
-                {lines(dimension(d)).map((l, k) => <tspan key={k} x={lx} dy={k ? "1.05em" : 0}>{l}</tspan>)}
+                {lines(dimension(d)).map((l, k, all) => <tspan key={k} x={lx} dy={k ? "1.05em" : 0}>{l}{k === all.length - 1 && main.values[d] != null && <tspan className="axis-value"> {Math.round(main.values[d]!)}</tspan>}</tspan>)}
               </text>
             </g>
           );

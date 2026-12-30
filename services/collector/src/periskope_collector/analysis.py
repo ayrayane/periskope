@@ -19,7 +19,7 @@ from periskope_core.models import CheckStatus
 from periskope_core.scope import excluded
 from periskope_core.scoring import score
 from periskope_core.settings import dtrack_of, instances
-from periskope_db import dt, runs, scope
+from periskope_db import dt, runs, scope, vulns
 from periskope_db.vulns import HELD
 
 log = structlog.get_logger()
@@ -171,4 +171,7 @@ async def _analyse(db: asyncpg.Pool, gl: GitLab, run: asyncpg.Record, enterprise
         # None without Ultimate: "not measured", never zero.
         vulns=project.get("vulnerabilitySeveritiesCount"), vuln_findings=findings(project),
     )
+    # The counts and lists read the ledger: what this analysis found or no longer finds shows at once.
+    await dt.count(db, [run["project_id"]])
+    await vulns.ledger(db, run["project_id"])
     log.info("run_succeeded", score=s.score, coverage=s.coverage, reused=len(reused_ids), calls=calls[0])

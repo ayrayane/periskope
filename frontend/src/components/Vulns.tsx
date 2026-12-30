@@ -39,7 +39,7 @@ export function urgent(v: Vulns) {
 export const NOT_MEASURED = "Non mesuré : GitLab ne donne les vulnérabilités qu'avec la licence Ultimate.";
 
 export type Severity = keyof Vulns;
-const ONE: Record<Severity, string> = { critical: "Critique", high: "Haute", medium: "Moyenne", low: "Basse", info: "Info", unknown: "Inconnue" };
+export const ONE: Record<Severity, string> = { critical: "Critique", high: "Haute", medium: "Moyenne", low: "Basse", info: "Info", unknown: "Inconnue" };
 
 /** One severity as a coloured dot and its word: the colour never speaks alone. */
 export function SevTag({ s }: { s: Severity }) {
@@ -80,6 +80,16 @@ export function Age({ since, overdue, deadline }: { since: string | null; overdu
   return overdue
     ? <span title={title}>{dueAt ? <Due at={dueAt} /> : <span className="age-late">{age} <span className="badge tone-fail">hors délai</span></span>}</span>
     : <span className="muted small" title={title}>{age}{dueAt && dueAt > Date.now() ? <> · <Due at={dueAt} /></> : null}</span>;
+}
+
+/** How long a finding has been open. */
+export function Since({ at }: { at: string | null }) {
+  return at ? <span title={`Détectée le ${new Date(at).toLocaleDateString("fr-FR")}`}>{span((Date.now() - Date.parse(at)) / 3_600_000)}</span> : <span className="muted small">date inconnue</span>;
+}
+
+/** Detected since the day before: what a morning's look is for. */
+export function New({ at }: { at: string | null }) {
+  return at && Date.now() - Date.parse(at) < 36 * 3_600_000 ? <span className="badge tone-info">Nouvelle</span> : null;
 }
 
 // SSVC responses (D14), most urgent first, with what puts a vulnerability there and the tone of their badge.

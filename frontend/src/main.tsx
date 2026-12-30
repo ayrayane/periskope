@@ -2,11 +2,12 @@ import "./branding";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { lazy, StrictMode, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Link, MemoryRouter, NavLink, Route, Routes, useLocation } from "react-router-dom";
+import { BrowserRouter, Link, MemoryRouter, NavLink, Route, Routes, useLocation, useNavigationType } from "react-router-dom";
 import { api, ApiError, meQuery } from "./api";
 import { Callback, forgetSession, RequireAuth, useUser, userManager } from "./auth";
 import { Brand } from "./components/Brand";
 import { branding } from "./lib/branding";
+import { scopeQuery } from "./components/Pilot";
 import QuickFind from "./components/QuickFind";
 import { Glossary } from "./components/Help";
 import { NotFound, PageGuard } from "./components/status";
@@ -124,10 +125,41 @@ function CertNav() {
   return <NavLink to="/arbitrer">À arbitrer{n > 0 && <span className="menu-count"><span className="sr-only">, </span>{n}<span className="sr-only"> sujets</span></span>}</NavLink>;
 }
 
+/** Back returns to where the reader was: a list gone through line by line starts again at the line just left, not at the top. */
+function useScrollBack(key: string, back: boolean) {
+  const seen = useRef(new Map<string, number>()), here = useRef(key);
+  useEffect(() => {
+    const keep = () => seen.current.set(here.current, scrollY);
+    addEventListener("scroll", keep, { passive: true });
+    return () => removeEventListener("scroll", keep);
+  }, []);
+  useLayoutEffect(() => {
+    here.current = key;
+    if (!back) seen.current.set(key, scrollY);
+    const y = back ? seen.current.get(key) ?? 0 : 0;
+    if (!y) return;
+    // The page may still be reading its data: once it is long enough, two seconds at most.
+    let tries = 0;
+    const id = setInterval(() => {
+      if (document.documentElement.scrollHeight - innerHeight < y && ++tries < 40) return;
+      clearInterval(id);
+      scrollTo({ top: y, behavior: "instant" });
+    }, 50);
+    return () => clearInterval(id);
+  }, [key, back]);
+}
+
 function Shell() {
   const user = useUser();
   const me = useQuery(meQuery);
-  const { pathname, search } = useLocation();
+  const { pathname, search, key } = useLocation();
+  const back = useNavigationType() === "POP";
+  useScrollBack(key, back);
+  // Workspace, group and environment follow the reader from one page of figures to the other; a page without them (a CVE, a project)
+  // keeps the last ones chosen.
+  const here = new URLSearchParams(search), kept = useRef("");
+  if (["/", "/rapport", "/vulnerabilites"].includes(pathname)) kept.current = scopeQuery(here.get("instance") ?? undefined, here.get("namespace") ?? undefined, here.get("env") ?? undefined);
+  const scope = kept.current;
   // The menu shares the top row while it fits, measured: an admin's longer menu goes below sooner than a reader's.
   const top = useRef<HTMLElement>(null);
   const [rows, setRows] = useState(1);
@@ -162,11 +194,11 @@ function Shell() {
       titled.current = { h1, text: h1?.textContent ?? null };
       document.title = h1?.textContent ? `${h1.textContent} · ${branding().name}` : branding().name;
       // Not on the first page: keyboard users start from the skip link, the menu and the GitLab panel.
-      if (moved && !firstPage.current && h1 && document.activeElement !== h1 && !document.activeElement?.closest("main")) h1.focus();
+      if (moved && !firstPage.current && h1 && document.activeElement !== h1 && !document.activeElement?.closest("main")) h1.focus({ preventScroll: back });
       firstPage.current = false;
     }, 100);
     return () => clearInterval(id);
-  }, [pathname, search]);
+  }, [pathname, search, back]);
   return (
     <>
       {/* To the page heading, past the group tree: #main alone left some thirty tree stops before the content. */}
@@ -177,8 +209,8 @@ function Shell() {
           <QuickFind />
         </div>
         <nav aria-label="Navigation principale" className="pill-nav">
-          <Link to="/" aria-current={pathname === "/" || pathname === "/rapport" || pathname.startsWith("/p/") || pathname.startsWith("/r/") ? "page" : undefined}>Tableau de bord</Link>
-          <NavLink to="/vulnerabilites">Vulnérabilités</NavLink>
+          <Link to={`/${scope && `?${scope}`}`} aria-current={pathname === "/" || pathname === "/rapport" || pathname.startsWith("/p/") || pathname.startsWith("/r/") ? "page" : undefined}>Tableau de bord</Link>
+          <NavLink to={`/vulnerabilites${scope && `?${scope}`}`}>Vulnérabilités</NavLink>
           {/* The cyber cell acts, the auditor (reads_all) reads; admins do both. */}
           {(me.data?.admin || me.data?.cert || me.data?.reads_all) && <><CertNav /><NavLink to="/admin/profils">Profils d'exposition</NavLink></>}
           {me.data?.admin && <><NavLink to="/cadrage">Cadrage</NavLink><NavLink to="/admin" end>Administration</NavLink></>}

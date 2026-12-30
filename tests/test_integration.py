@@ -234,7 +234,17 @@ def test_measured_means_last_analysis_succeeded(client, database_url):
     asyncio.run(seed())
 
     client.who["v"] = Viewer(f"s-{uuid.uuid4().hex}", "alice", namespaces=frozenset({("gl", "team-a")}))
+    async def practices():
+        pool = await connect(database_url)
+        from periskope_core.referential import ACTIVITIES
+        a = next(iter(ACTIVITIES.values()))
+        await pool.execute("UPDATE project_state SET statuses = $1, by_dimension = $2 WHERE last_run_id IS NOT NULL", {a.name: {"status": "not_implemented"}}, {a.dimension: 40})
+        await pool.close()
+    asyncio.run(practices())
     summary = client.get("/api/v1/projects/summary").json()
+    # The practices, the profile and « À surveiller » are those of the measured projects too: a failed analysis is counted once, in « Non mesurés ».
+    assert summary["practices"]["projects"] == 1 and [g["measured"] for g in summary["gaps"]] in ([], [1]) and [x["path"] for x in summary["lowest"]] == ["team-a/app"]
+    assert sum(r["projects"] for r in client.get("/api/v1/groups/heatmap?instance=gl").json()["rows"]) == 1
     # Seen on 1.10.0: « 238 analysés sur 238 » next to « 114 non mesurés ». A failed last analysis keeps its old score, but measures nothing.
     assert (summary["total"], summary["analysed"], summary["measured"], summary["unmeasured"], summary["score"]) == (2, 2, 1, 1, 80)
     assert summary["measured"] + summary["unmeasured"] == summary["total"] and summary["low"] == 0
@@ -639,6 +649,19 @@ def test_admin_routes(client):
     assert client.get("/api/v1/admin/settings").json()["changed"]["catch_up_at"]["updated_by"] == "root"
     assert client.get("/api/v1/admin/audit?action=settings").json()["items"][0]["after"] == {"catch_up_at": "02:15", "on_demand_per_hour": 5}
     client.put("/api/v1/admin/settings", json={"catch_up_at": "01:00", "on_demand_per_hour": 10})
+    # A more urgent response never gets the longer deadline.
+    refused = client.put("/api/v1/admin/settings", json={"sla_immediate_days": 40})
+    assert refused.status_code == 422 and "restent dans l'ordre" in refused.json()["detail"]
+
+    # Late: a project the night's review missed, not one due earlier today, which the coming night takes.
+    async def due(hours):
+        pool = await connect(os.environ["PERISKOPE_DATABASE_URL"])
+        await pool.execute("INSERT INTO project_state (project_id, next_due_at) SELECT id, now() - make_interval(hours => $1) FROM projects WHERE gitlab_id = 7"
+                           " ON CONFLICT (project_id) DO UPDATE SET next_due_at = excluded.next_due_at", hours)
+        await pool.close()
+        return client.get("/api/v1/admin/overview").json()["instances"][0]["oldest_overdue"]
+    assert asyncio.run(due(0)) is None and asyncio.run(due(31)) is not None
+    asyncio.run(due(-24))
 
     # « Analyser tout »: one job per tracked project of the instance, which the collector runs as the admin's request.
     import redis
@@ -1033,6 +1056,7 @@ def test_exploitation_feeds_set_response_and_deadline(client, database_url, monk
 
     import httpx
     import respx
+    from periskope_db import vulns
     from periskope_scheduler import feeds
 
     # A daily archive: today's file is not there yet, yesterday's is.
@@ -1064,6 +1088,7 @@ def test_exploitation_feeds_set_response_and_deadline(client, database_url, monk
             # A broken feed the next night keeps yesterday's table and says why.
             respx.get(kev_today).mock(return_value=httpx.Response(200, content=b"<html>proxy</html>"))
             await feeds.refresh(pool)
+        await vulns.ledger(pool)
         await pool.close()
 
     asyncio.run(scenario())

@@ -16,12 +16,19 @@ const SCREENS: Screen[] = [
   { name: "projet · preuves", path: ["tab:Inventaire", "link:api-gateway", "tab:Pratiques", "button:Tout déplier"] },
   { name: "projet · vulnérabilités", path: ["tab:Inventaire", "link:api-gateway", "tab:Vulnérabilités"] },
   { name: "projet · historique", path: ["tab:Inventaire", "link:api-gateway", "tab:Historique"] },
-  { name: "vulnérabilités · par CVE", path: ["nav:Vulnérabilités"] },
-  { name: "vulnérabilités · une CVE", path: ["nav:Vulnérabilités", "link:CVE-2021-44228"] },
+  { name: "vulnérabilités · à corriger", path: ["nav:Vulnérabilités"] },
+  { name: "vulnérabilités · les commandes d'une mise à jour", path: ["nav:Vulnérabilités", "button:Comment corriger"] },
+  { name: "vulnérabilités · suivi", path: ["nav:Vulnérabilités", "button:Suivi"] },
+  { name: "vulnérabilités · suivi d'un workspace", path: ["nav:Vulnérabilités", "button:Suivi", "link:GitLab Toulon"] },
+  { name: "vulnérabilités · suivi d'une équipe", path: ["nav:Vulnérabilités", "button:Suivi", "link:GitLab Toulon", "link:securite"] },
+  { name: "vulnérabilités · par CVE", path: ["nav:Vulnérabilités", "button:Par CVE"] },
+  { name: "vulnérabilités · une CVE", path: ["nav:Vulnérabilités", "button:Par CVE", "link:CVE-2021-44228"] },
+  { name: "fiche d'une CVE", path: ["nav:Vulnérabilités", "link:CVE-2021-44228"] },
   { name: "vulnérabilités · par projet", path: ["nav:Vulnérabilités", "button:Par projet"] },
-  { name: "vulnérabilités · par version", path: ["nav:Vulnérabilités", "button:Par version livrée"] },
-  { name: "vulnérabilités · gains rapides", path: ["nav:Vulnérabilités", "button:Gains rapides"] },
-  { name: "vulnérabilités · exceptions", path: ["nav:Vulnérabilités", "button:Exceptions et VEX"] },
+  { name: "vulnérabilités · peut-on livrer", path: ["nav:Vulnérabilités", "button:Versions"] },
+  { name: "vulnérabilités · une version", path: ["nav:Vulnérabilités", "button:Versions", "button:CMS 5.2.0"] },
+  { name: "vulnérabilités · où est ce composant", path: ["nav:Vulnérabilités", "button:Composants", "search:log4j"] },
+  { name: "vulnérabilités · exceptions", path: ["nav:Vulnérabilités", "button:Exceptions"] },
   { name: "à arbitrer", path: ["nav:À arbitrer"] },
   { name: "profils", path: ["nav:Profils"] },
   { name: "journal", path: ["nav:Journal"] },
@@ -34,6 +41,8 @@ async function open(page: Page, screen: Screen, mode: "light" | "dark") {
   await expect(page.locator("main h1")).toBeVisible();
   for (const step of screen.path) {
     const [kind, text] = step.split(/:(.*)/s);
+    // Typed in the page's own search, whose answer comes after a pause.
+    if (kind === "search") { await page.locator("main input[type=search]").first().fill(text); await page.waitForTimeout(700); continue; }
     const target = {
       tab: page.getByRole("tab", { name: text, exact: false }),
       nav: page.locator("header nav a", { hasText: text }),
@@ -136,11 +145,14 @@ function contrast(): string[] {
   const page = root.dataset.theme === "dark" || root.classList.contains("dark") ? { r: 0, g: 0, b: 0, a: 1 } : { r: 255, g: 255, b: 255, a: 1 };
   for (const e of document.querySelectorAll("main *, header *")) {
     const el = e as HTMLElement;
-    if (!el.offsetParent || el.closest("[aria-hidden=true], [disabled], svg, .sr-only")) continue;
+    // Folded in a closed <details>, or a choice that cannot be made: not judged.
+    if (!el.offsetParent || !el.checkVisibility() || el.closest("[aria-hidden=true], [disabled], svg, .sr-only, label:has(:disabled)")) continue;
     const own = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim().length > 1);
     if (!own) continue;
     const s = getComputedStyle(el);
     if (s.visibility !== "visible" || parseFloat(s.opacity) === 0) continue;
+    // On the band, a drawing: judged on its pixels (onBand).
+    if (el.closest(".banner, .brand")) continue;
     let bg: Rgba | null = null, opacity = 1;
     const layers: Rgba[] = [];
     for (let p: HTMLElement | null = el; p; p = p.parentElement) {
@@ -163,6 +175,45 @@ function contrast(): string[] {
   return [...new Set(out)].slice(0, 15);
 }
 
+/** Text on the band behind the header and the page heads, against the pixels really behind it: the deep water, its light and its swell
+    are not one colour. The darkest 3 % of each text's ground are left out: the thin line of a crest behind one letter. */
+async function onBand(page: Page): Promise<string[]> {
+  await page.evaluate(() => scrollTo(0, 0));
+  const texts = await page.evaluate(() => {
+    const out: [string, string, number, number, number, number, number][] = [];
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) {
+      const e = walk.currentNode.parentElement!, text = walk.currentNode.textContent!.trim();
+      if (!text || !e.closest(".banner, .brand") || e.closest("[disabled], .sr-only")) continue;
+      const s = getComputedStyle(e), size = parseFloat(s.fontSize), range = document.createRange();
+      range.selectNodeContents(walk.currentNode);
+      for (const r of range.getClientRects()) if (r.width > 3 && r.height > 6 && r.bottom < innerHeight && r.right < innerWidth)
+        out.push([text.slice(0, 30), s.color, r.x, r.y, r.width, r.height, size >= 24 || (size >= 18.66 && parseInt(s.fontWeight) >= 700) ? 3 : 4.5]);
+    }
+    return out;
+  });
+  const hide = await page.addStyleTag({ content: "* { color: transparent !important; text-decoration-color: transparent !important; transition: none !important; }" });
+  const shot = (await page.screenshot()).toString("base64");
+  await hide.evaluate((e) => (e as HTMLStyleElement).remove());
+  return page.evaluate(async ([png, list]) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${png}`;
+    await image.decode();
+    const canvas = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height });
+    const g = canvas.getContext("2d", { willReadFrequently: true })!;
+    const lum = (d: Uint8ClampedArray, k: number) => { const ch = (v: number) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * ch(d[k]) + 0.7152 * ch(d[k + 1]) + 0.0722 * ch(d[k + 2]); };
+    return list.flatMap(([text, color, x, y, w, h, need]) => {
+      g.fillStyle = color; g.fillRect(0, 0, 1, 1);
+      const ink = lum(g.getImageData(0, 0, 1, 1).data, 0);
+      g.drawImage(image, 0, 0);
+      const d = g.getImageData(x, y, Math.max(1, w), Math.max(1, h)).data, ratios: number[] = [];
+      for (let k = 0; k < d.length; k += 4) { const back = lum(d, k); ratios.push((Math.max(ink, back) + 0.05) / (Math.min(ink, back) + 0.05)); }
+      const worst = ratios.sort((a, b) => a - b)[Math.floor(ratios.length * 0.03)];
+      return worst < need - 0.2 ? [`« ${text} » : ${worst.toFixed(2)} < ${need}`] : [];
+    });
+  }, [shot, texts] as const);
+}
+
 for (const mode of ["light", "dark"] as const) {
   for (const screen of SCREENS) {
     test(`${screen.name} (${mode === "light" ? "clair" : "sombre"})`, async ({ page }) => {
@@ -177,6 +228,7 @@ for (const mode of ["light", "dark"] as const) {
       for (const width of [1920, 1440, 1280]) {
         await page.setViewportSize({ width, height: 900 });
         await page.waitForTimeout(200);
+        expect(await onBand(page), `texte du bandeau à ${width} px`).toEqual([]);
         expect(await page.evaluate(tables), `tableaux à ${width} px`).toEqual([]);
       }
     });
@@ -188,6 +240,11 @@ test("fiche projet : changements, corrections et vulnérabilités sur place", as
   await open(page, { name: "projet", path: ["tab:Inventaire", "link:api-gateway"] }, "light");
   await expect(page.locator(".since")).toContainText("preuves validées");
   // The first three actions are open to whoever arrives, with their fix; a practice shows its evidences on demand.
+  // First the CVEs, with the commands one click away; then the practices, each with its reason.
+  const update = page.locator(".next .fix-toggle").first();
+  await update.click();
+  await expect(page.locator(".howto .snippet").first()).toBeVisible();
+  await expect(page.locator(".next .why").first()).toBeVisible();
   const fix = page.locator(".next details.fix").first();
   await fix.locator("summary").click();
   await expect(fix.locator(".fix-steps li").first()).toBeVisible();
@@ -209,4 +266,44 @@ test("fiche projet : changements, corrections et vulnérabilités sur place", as
   await find.press("Enter");
   await page.locator(".since a", { hasText: "Voir les changements" }).click();
   await expect(page.locator("main h2", { hasText: "Changements depuis l'analyse précédente" })).toBeVisible();
+});
+
+// A head of security, from the dashboard to the person to call: who is late, team by team, then what nobody holds.
+test("suivi : du tableau de bord à qui appeler", async ({ page }) => {
+  await open(page, { name: "suivi", path: ["link:Voir qui est en retard"] }, "light");
+  await expect(page.getByRole("button", { name: "Suivi", exact: true })).toHaveAttribute("aria-pressed", "true");
+  const tile = page.getByRole("button", { name: /Urgentes sans responsable/ }), chase = page.getByRole("table", { name: "À relancer" });
+  const alone = Number((await tile.locator(".kpi-value").textContent())!.replace(/\D/g, ""));
+  await tile.click();
+  await expect(page.locator("#chase-title")).toBeFocused();
+  // The figure is the list it opens: every line of it, none that somebody holds.
+  await expect(async () => {
+    const more = page.getByRole("button", { name: "Afficher la suite" });
+    if (await more.count()) await more.click({ timeout: 1000 });
+    await expect(chase.locator("tbody tr")).toHaveCount(alone, { timeout: 1000 });
+  }).toPass();
+  await expect(chase.locator(".badge", { hasText: /Prise en charge|Merge request en cours/ })).toHaveCount(0);
+  // One level down, the teams' figures add up to the workspace's.
+  const figure = async (row: string) => (await page.locator(".teams-table tbody tr", { hasText: row }).locator("td").nth(3).textContent())!;
+  const late = Number(await figure("GitLab Toulon"));
+  await page.locator(".teams-table a", { hasText: "GitLab Toulon" }).click();
+  await expect(page.locator("#teams-title")).toHaveText("Par équipe");
+  const teams = await page.locator(".teams-table tbody tr td:nth-child(4)").allTextContents();
+  expect(teams.reduce((a, b) => a + Number(b), 0)).toBe(late);
+  await expect(page.getByRole("group", { name: "Chiffres clés du suivi" }).locator("a", { hasText: "Hors délai" }).locator(".kpi-value")).toHaveText(String(late));
+  // The view is kept: the menu comes back to it.
+  await page.locator("header nav a", { hasText: "Tableau de bord" }).click();
+  await page.locator("header nav a", { hasText: "Vulnérabilités" }).click();
+  await expect(page.getByRole("button", { name: "Suivi", exact: true })).toHaveAttribute("aria-pressed", "true");
+});
+
+// The day a flaw is announced: from any page, the name of the component, and where it runs.
+test("où est utilisé ce composant, depuis la recherche de l'en-tête", async ({ page }) => {
+  await open(page, { name: "accueil", path: [] }, "light");
+  const find = page.getByRole("combobox", { name: "Aller à un projet" });
+  await find.fill("log4j-core");
+  await expect(page.getByRole("option", { name: /Où est utilisé « log4j-core »/ })).toBeVisible();
+  await find.press("Enter");
+  await expect(page.locator(".parts-answer")).toContainText("« log4j-core » est utilisé dans");
+  await expect(page.getByRole("link", { name: /CVE ouvertes/ }).first()).toBeVisible();
 });

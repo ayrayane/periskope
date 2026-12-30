@@ -18,6 +18,17 @@ from periskope_clients.sonar import SonarQube
 from periskope_core.models import Outcome
 
 T = TypeVar("T")
+
+
+class TeamYaml(yaml.SafeLoader):
+    """A file a team writes, read without aliases: a few lines of them expand to gigabytes once the evidence is written out."""
+
+    def compose_node(self, parent: Any, index: Any) -> Any:
+        if self.check_event(yaml.events.AliasEvent):
+            raise yaml.YAMLError("alias YAML refusé")
+        return super().compose_node(parent, index)
+
+
 MAX_FILE_BYTES = 512 * 1024
 MAX_FILES = 40
 # The fallback listing, when git cannot fetch the trees: up to 50 000 entries (100 per request) and 120 seconds,
@@ -29,6 +40,8 @@ FIXED_FILES = (".gitignore", ".pre-commit-config.yaml", ".editorconfig", "leftho
                "CODEOWNERS", ".gitlab/CODEOWNERS", "docs/CODEOWNERS", "SECURITY.md", ".gitlab/SECURITY.md", "docs/SECURITY.md")
 SONAR_METRICS = "ncloc,vulnerabilities,security_hotspots,security_hotspots_reviewed,duplicated_lines_density"
 DOCKERFILE = r"(^|/)(Docker|Container)file[^/]*$"
+# One FROM line: its image, its stage name. Blanks only, never \s: across lines, a file of empty lines takes the square of its length.
+FROM = re.compile(r"^[ \t]*FROM[ \t]+(?:--platform=\S+[ \t]+)?(\S+)(?:[ \t]+AS[ \t]+(\S+))?", re.IGNORECASE | re.MULTILINE)
 # The files repository checks read: security docs, Dockerfiles, CODEOWNERS, pre-commit config.
 READ_FILES = (r"(^|/)(SECURITY|PATCH[_-]?POLICY|security[_-]policy)(\.md|\.rst|\.txt)?$|(^|/)(Docker|Container)file[^/]*$|^(\.gitlab/|docs/)?CODEOWNERS$|^\.pre-commit-config\.yaml$"
               # Where dependencies come from: lock files and the package managers' registry settings.

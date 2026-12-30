@@ -38,15 +38,10 @@ export default function Run() {
 
   return (
     <article aria-labelledby="run-title">
-      <ScopeCrumbs instance={r.instance} namespace={r.path.split("/").slice(0, -1).join("/") || undefined} instances={instances}
-        tail={<Link to={`/p/${r.instance}/${r.path}`}>{r.path.split("/").at(-1)}</Link>} />
-      {!reference && (
-        <p className="notice" role="note">
-          Branche <code>{r.branch}</code>, pas la référence du projet (<code>{r.default_branch}</code>) : cette analyse ne change pas la note du projet.
-        </p>
-      )}
       <header className="project-head banner">
         <div>
+          <ScopeCrumbs instance={r.instance} namespace={r.path.split("/").slice(0, -1).join("/") || undefined} instances={instances}
+            tail={<Link to={`/p/${r.instance}/${r.path}`}>{r.path.split("/").at(-1)}</Link>} />
           <h1 id="run-title" tabIndex={-1}>Analyse de <code>{r.branch}</code></h1>
           <p className="muted" role="status">
             {LABEL[r.status]}{r.finished_at && <> le {when(r.finished_at)}</>}{r.commit_sha && <> sur <code>{r.commit_sha.slice(0, 8)}</code></>}
@@ -55,6 +50,11 @@ export default function Run() {
         </div>
         {done && <Score score={r.score} coverage={r.coverage} size="lg" />}
       </header>
+      {!reference && (
+        <p className="notice" role="note">
+          Branche <code>{r.branch}</code>, pas la référence du projet (<code>{r.default_branch}</code>) : cette analyse ne change pas la note du projet.
+        </p>
+      )}
       {r.status === "failed" && <p className="error" role="alert">Analyse impossible : {r.error}</p>}
       {(r.status === "queued" || r.status === "running") && <p className="empty">Analyse {r.status === "queued" ? "en file d'attente" : "en cours"} : la page se met à jour toute seule.</p>}
       {/* Laid out once the comparison is in, so the evidence below does not jump down when it lands. */}

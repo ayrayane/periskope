@@ -1,10 +1,11 @@
 // Committee report of a scope: everything on one printable page, saved as PDF from the browser's print dialog.
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, DEMO, Indicators, meQuery, ProjectRow, Summary, tenantLabel } from "../api";
+import { api, DEMO, Indicators, meQuery, ProjectRow, Summary, tenantLabel, Tracking } from "../api";
 import { ENVS, scopeQuery, HeatmapCard, TrendCard } from "../components/Pilot";
 import { useScopeData } from "../components/GroupNav";
 import { DtNotice } from "../components/Dtrack";
+import { Flow, Teams, useTracking } from "../components/Tracking";
 import { Freshness, NotFound, QueryError, Skeleton, when } from "../components/status";
 import { dimension, practice } from "../labels";
 import { NOT_MEASURED, urgent } from "../components/Vulns";
@@ -32,6 +33,8 @@ export default function Report() {
   const summary = useQuery({ queryKey: ["projects-summary", qs], queryFn: () => api<Summary>(`/projects/summary?${qs}`) });
   const projects = useQuery({ queryKey: ["report-projects", qs], queryFn: () => allProjects(qs) });
   const indicators = useQuery({ queryKey: ["indicators", qs], queryFn: () => api<Indicators>(`/indicators?${qs}${qs ? "&" : ""}months=6`) });
+  const tracking = useTracking(qs);
+  const follow = (inst: string, ns?: string) => `/vulnerabilites?${new URLSearchParams(Object.entries({ vue: "suivi", instance: inst, namespace: ns, env }).filter(([, v]) => v) as [string, string][])}`;
   const s = summary.data;
   const scope = (namespace ? `Groupe ${namespace} · ${inst?.name ?? instance}` : inst ? inst.name : instance ?? tenantLabel(me.data))
     + (env ? ` · Environnement : ${ENVS.find(([k]) => k === env)?.[1] ?? env}` : "");
@@ -69,7 +72,9 @@ export default function Report() {
 
       <DtNotice />
       {indicators.isError && <QueryError q={indicators} />}
-      {indicators.isLoading ? <Skeleton lines={6} label="Chargement des indicateurs…" /> : indicators.data && indicators.data.months.length > 0 && <Kpis i={indicators.data} open={s.vulns} />}
+      {indicators.isLoading ? <Skeleton lines={6} label="Chargement des indicateurs…" /> : indicators.data && indicators.data.months.length > 0 && <Kpis i={indicators.data} open={s.vulns} t={tracking.data} />}
+      {indicators.data && <Flow months={indicators.data.months} />}
+      {tracking.isError ? <QueryError q={tracking} /> : !!tracking.data?.rows.length && <Teams t={tracking.data} instance={instance} namespace={namespace} url={follow} />}
 
       <section className="report-block">
         <h2>Répartition des scores</h2>
@@ -158,27 +163,28 @@ export default function Report() {
 const MONTH = new Intl.DateTimeFormat("fr-FR", { month: "long", year: "numeric" });
 const days = (d: number | null | undefined) => (d == null ? "—" : `${Math.round(d)} j`);
 
-/** The five indicators for management (D11): the commitment kept on what is to fix « Immédiat », real speed, the debt, SBOM trust, accepted risks. */
-function Kpis({ i, open }: { i: Indicators; open: Summary["vulns"] }) {
+/** The indicators for management (D11): the deadlines held, real speed, the debt, who is on it, SBOM trust, accepted risks. The same figures as
+ *  « Suivi », over the same days; the month by month is in the table. */
+function Kpis({ i, open, t }: { i: Indicators; open: Summary["vulns"]; t?: Tracking }) {
   // The cyber cell's decisions in force on the reader's projects: the policy overruled in context, counted so they can be audited.
   const cert = useQuery({ queryKey: ["cert-summary"], queryFn: () => api<{ active: Partial<Record<"lower" | "raise" | "not_affected" | "confirm" | "source", number>> }>("/cert/summary") });
   const decided = cert.data?.active ?? {};
-  const last = i.months.at(-1)!;
   const onTime = (m: Indicators["months"][number]) => (m.immediate_fixed ? `${Math.round((100 * m.immediate_on_time) / m.immediate_fixed)} %` : "—");
-  const trend = i.months.length > 1 ? last.overdue_stock - i.months.at(-2)!.overdue_stock : 0;
+  const x = t?.total, rate = x?.due ? x.on_time / x.due : null, moved = x && t.followed_a_month ? x.overdue - x.overdue_before : null;
+  const alone = x ? x.stages.none + x.stages.open + x.stages.closed : 0;
   return (
     <section className="report-block">
       <h2>Indicateurs de suivi des vulnérabilités</h2>
-      <p>Cibles proposées : 90 % des CVE à traiter en Immédiat corrigées dans les délais, en 7 jours en moyenne, stock hors délai en baisse chaque mois,
+      <p>Cibles proposées : 90 % des CVE corrigées dans les délais, celles en Immédiat en 7 jours en moyenne, stock hors délai en baisse chaque mois,
         100 % des briques en prod avec un SBOM, aucune exception expirée. Une CVE est corrigée quand elle ne reste dans aucune version en service.</p>
-      <section className="report-kpis" aria-label="Indicateurs du mois">
-        <div><b className={last.immediate_fixed && last.immediate_on_time / last.immediate_fixed >= 0.9 ? "t-pass" : last.immediate_fixed ? "t-fail" : ""}>{onTime(last)}</b>
-          <span>des CVE Immédiat corrigées ce mois-ci l'ont été dans les délais ({last.immediate_on_time} sur {last.immediate_fixed})</span></div>
-        {/* Next to the fixed ones, those still open: « 100 % on time » must not hide a backlog. */}
+      <section className="report-kpis" aria-label="Indicateurs de suivi">
+        <div><b className={rate == null ? "" : rate >= 0.9 ? "t-pass" : "t-fail"}>{rate == null ? "—" : `${Math.round(100 * rate)} %`}</b>
+          <span>des CVE corrigées à temps en 90 jours{x?.due ? ` : ${x.on_time} sur ${x.due}, celles encore ouvertes hors délai comprises` : ""}</span></div>
         {open && <div><b className={open.overdue.immediate ? "t-fail" : "t-pass"}>{open.by_response.immediate ?? 0}</b>
           <span>CVE Immédiat encore ouvertes aujourd'hui, dont {open.overdue.immediate ?? 0} hors délai</span></div>}
-        <div><b className={last.days.immediate != null && last.days.immediate > 7 ? "t-fail" : ""}>{days(last.days.immediate)}</b><span>délai moyen de correction d'une CVE Immédiat</span></div>
-        <div><b className={trend > 0 ? "t-fail" : trend < 0 ? "t-pass" : ""}>{last.overdue_stock}</b><span>CVE ouvertes hors délai ({trend > 0 ? `+${trend} sur un mois` : trend < 0 ? `${trend} sur un mois` : "stable sur un mois"})</span></div>
+        <div><b className={x?.immediate_fixed && x.immediate_days / x.immediate_fixed > 7 ? "t-fail" : ""}>{days(x?.immediate_fixed ? x.immediate_days / x.immediate_fixed : null)}</b><span>délai moyen de correction d'une CVE Immédiat, sur 90 jours</span></div>
+        <div><b className={moved ? (moved > 0 ? "t-fail" : "t-pass") : ""}>{x?.overdue ?? "—"}</b><span>CVE ouvertes hors délai{moved == null ? "" : ` (${moved ? `${moved > 0 ? "+" : "−"}${Math.abs(moved)} en 30 jours` : "stable en 30 jours"})`}</span></div>
+        <div><b className={alone ? "t-fail" : ""}>{x ? alone : "—"}</b><span>urgente{alone > 1 ? "s" : ""} ou en retard sans responsable</span></div>
         <div><b className={!i.sbom?.bricks ? "" : i.sbom.with_sbom < i.sbom.bricks ? "t-fail" : "t-pass"}>{i.sbom?.bricks ? `${Math.round((100 * i.sbom.with_sbom) / i.sbom.bricks)} %` : "—"}</b>
           <span>briques en prod avec un SBOM{!i.sbom ? " (Dependency-Track non configuré)" : !i.sbom.bricks ? " (aucune brique connue de Dependency-Track)" : ` (${i.sbom.with_sbom} sur ${i.sbom.bricks})`}</span></div>
         <div><b className={i.exceptions?.expired ? "t-fail" : ""}>{i.exceptions ? i.exceptions.expired : "—"}</b><span>exceptions expirées, sur {i.exceptions ? i.exceptions.active + i.exceptions.expired : 0} acceptées</span></div>

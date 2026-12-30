@@ -2,7 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, type ReactNode, useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { Activity, ActivityStatus, api, ApiError, Branch, BranchScore, DEMO, Check, CheckResult, Diff, DtQuickWin, Project as P, projectUrl, RoadmapItem, Run, Summary, VulnItem } from "../api";
+import { Activity, ActivityStatus, api, ApiError, Branch, BranchScore, copyText, DEMO, Check, CheckResult, Diff, DtQuickWin, Project as P, projectUrl, RoadmapItem, Run, Summary, VulnItem } from "../api";
 import BranchPicker from "../components/BranchPicker";
 import ScoreChart from "../components/ScoreChart";
 import FixGuide from "../components/FixGuide";
@@ -12,9 +12,10 @@ import { Help } from "../components/Help";
 import { compareBy, SortTh, StatusFilter, useSort } from "../components/TableTools";
 import { ActivityBadge, ago, CheckMark, NotFound, PracticeCounts, QueryError, RUN_LABEL, Score, Skeleton, TRIGGER, when } from "../components/status";
 import { ProjectBricks } from "../components/Dtrack";
-import { Age, Exploitation, NOT_MEASURED, Response, SevTag, total, VulnBar } from "../components/Vulns";
+import { UpdatesTable, useUpdates } from "../components/Updates";
+import { Due, Exploitation, New, NOT_MEASURED, Response, SevTag, Since, total, VulnBar } from "../components/Vulns";
 import { ScopeEditor } from "./Scope";
-import { dimension as dimLabel, practice } from "../labels";
+import { dimension as dimLabel, practice, why } from "../labels";
 import Radar from "../components/Radar";
 
 const TABS = [
@@ -52,6 +53,8 @@ export default function Project() {
 
   const project = useQuery({ queryKey: ["project", url], queryFn: () => api<P>(url) });
   const scope = useScopeData();
+  // The updates that remove this project's CVEs: the first thing to do, before any practice.
+  const wins = useUpdates(new URLSearchParams({ instance, project: path }), !!(project.data?.dt ?? project.data?.vulns));
   // This project's decisions, not only the organisation's: an evidence set aside here shows as such (the scope page refreshes it).
   const checks = useQuery({ queryKey: ["checks", url], queryFn: () => api<Check[]>(`/checks?${new URLSearchParams({ instance, project: path })}`) });
   const activities = useQuery({ queryKey: ["activities"], queryFn: () => api<{ items: Activity[] }>("/activities"), staleTime: Infinity });
@@ -113,9 +116,9 @@ export default function Project() {
     <div className="with-nav">
     <GroupNav instance={p.instance} namespace={p.namespace_path} />
     <article aria-labelledby="project-title" className="dash-main">
-      <ScopeCrumbs instance={p.instance} namespace={p.namespace_path} instances={scope.instances} />
       <header className="project-head banner">
         <div>
+          <ScopeCrumbs instance={p.instance} namespace={p.namespace_path} instances={scope.instances} />
           <div className="title-row">
             <h1 id="project-title" tabIndex={-1}>{p.path.split("/").at(-1)}</h1>
             {gitlab && !DEMO && <a className="gitlab-link" href={`${gitlab.url.replace(/\/$/, "")}/${p.path}`} target="_blank" rel="noreferrer">Ouvrir dans GitLab ↗<span className="sr-only"> (nouvel onglet)</span></a>}
@@ -124,7 +127,22 @@ export default function Project() {
             <span className="mono">{p.path}</span>{gitlab && <> sur {gitlab.name}</>} · branche de référence <code>{p.default_branch}</code> · niveau cible {p.target_level}
             {p.last_run && <> · analysé <time dateTime={p.last_run.finished_at ?? undefined} title={when(p.last_run.finished_at)}>{p.last_run.finished_at ? ago(p.last_run.finished_at) : "—"}</time> sur {gitlab && !DEMO ? <a href={`${gitlab.url.replace(/\/$/, "")}/${p.path}/-/commit/${p.last_run.commit_sha}`} target="_blank" rel="noreferrer"><code>{p.last_run.commit_sha.slice(0, 8)}</code><span className="sr-only"> (commit dans GitLab, nouvel onglet)</span></a> : <code>{p.last_run.commit_sha.slice(0, 8)}</code>}</>}
           </p>
-          {p.last_run && <Since run={p.last_run.id} />}
+          {p.last_run && <Changes run={p.last_run.id} />}
+          <div className="run-bar">
+            {p.can_launch && (
+              <>
+                <BranchPicker key={url} url={url} value={p.default_branch ?? ""} onChange={(b, invalid) => { setBranch(b); setBranchInvalid(invalid); }} />
+                <button type="button" className="secondary" disabled={launch.isPending || branchInvalid || (running && !onBranch)}
+                  onClick={() => launch.mutate(onBranch)}>
+                  {running && !onBranch ? "Analyse en cours…" : onBranch ? "Analyser la branche" : "Lancer une analyse"}
+                </button>
+              </>
+            )}
+            <span role="status">
+              {active.data && <span className={`badge ${running ? "tone-running" : activeStatus === "failed" ? "tone-fail" : "tone-pass"}`}>{RUN_LABEL[active.data.status]}</span>}
+            </span>
+            {launch.error && <span className="error" role="alert">{(launch.error as Error).message}</span>}
+          </div>
         </div>
         <div className="head-score">
           <Score score={p.score} coverage={p.coverage} size="lg" />
@@ -134,21 +152,6 @@ export default function Project() {
         </div>
       </header>
 
-      <div className="run-bar">
-        {p.can_launch && (
-          <>
-            <BranchPicker key={url} url={url} value={p.default_branch ?? ""} onChange={(b, invalid) => { setBranch(b); setBranchInvalid(invalid); }} />
-            <button type="button" className="primary" disabled={launch.isPending || branchInvalid || (running && !onBranch)}
-              onClick={() => launch.mutate(onBranch)}>
-              {running && !onBranch ? "Analyse en cours…" : onBranch ? "Analyser la branche" : "Lancer une analyse"}
-            </button>
-          </>
-        )}
-        <span role="status">
-          {active.data && <span className={`badge ${running ? "tone-running" : activeStatus === "failed" ? "tone-fail" : "tone-pass"}`}>{RUN_LABEL[active.data.status]}</span>}
-        </span>
-        {launch.error && <span className="error" role="alert">{(launch.error as Error).message}</span>}
-      </div>
       {p.last_error && <p className="notice">Dernière analyse impossible : {p.last_error}. Le score affiché reste celui de la dernière analyse réussie.</p>}
 
       {!p.last_run && <p className="empty">Pas encore analysé : il le sera à la prochaine revue nocturne{p.can_launch ? ", ou dès maintenant avec « Lancer une analyse »" : ". Un mainteneur du projet peut aussi la lancer d'ici"}.</p>}
@@ -173,8 +176,8 @@ export default function Project() {
           <ScopeEditor key={`${p.instance}/${p.path}`} where={{ instance: p.instance, project: p.path }} canEdit={p.can_launch} />
         ) : tab === "activites" ? (
           <>
-          <p className="panel-intro">Les pratiques DevSecOps attendues <Help term="activite" label="une pratique" /> et leur état <Help term="statuts" label="les statuts" />. Ouvrez une pratique pour voir ses preuves <Help term="preuve" label="une preuve" /> et ce qu'elles ont constaté.
-            Un résultat faux ou sans objet pour ce projet ? Un mainteneur l'écarte avec son motif dans l'onglet Cadrage.</p>
+          <p className="panel-intro">Les pratiques attendues et leur état <Help term="statuts" label="les statuts" />. Ouvrez-en une pour voir pourquoi elle compte et ses preuves <Help term="preuve" label="une preuve" />.
+            Un résultat faux pour ce projet ? Un mainteneur l'écarte, avec son motif, dans l'onglet Cadrage.</p>
           {activities.isError && <QueryError q={activities} />}
           {checks.isError && <QueryError q={checks} />}
           {/* Mounted once the catalogue is in: its filter opens on what is left to do, which it cannot tell from an empty list. */}
@@ -185,8 +188,10 @@ export default function Project() {
           <>
           <section className="card vulns vulns-project" aria-labelledby="vulns-title">
             <h2 id="vulns-title">Vulnérabilités ouvertes {p.vulns && <span className="muted">{total(p.vulns)}</span>}</h2>
+            {wins.isError && <QueryError q={wins} />}
+            {!!wins.data?.length && <div className="project-wins"><h3 className="vulns-sub">Mises à jour qui corrigent</h3><UpdatesTable list={wins.data} alone label="Mises à jour qui corrigent" /></div>}
             {p.vulns ? <VulnBar v={p.vulns} /> : <p className="muted">{NOT_MEASURED}</p>}
-            {p.vulns && total(p.vulns) > 0 && <ProjectVulns project={p} count={total(p.vulns)} />}
+            {p.vulns && total(p.vulns) > 0 && <ProjectVulns project={p} count={total(p.vulns)} wins={wins.data ?? []} />}
             {p.dt && <p className="muted small">Dépendances et images d'après Dependency-Track ; code, secrets et application d'après GitLab. <Link to={`/vulnerabilites?vue=projets&q=${encodeURIComponent(p.path)}`}>Voir ce projet dans la page Vulnérabilités</Link></p>}
             {!p.dt && results["gitlab.sbom_artifact"]?.status === "fail" && <p className="notice">Aucun SBOM CycloneDX publié par le pipeline : GitLab ne peut pas rapprocher les dépendances des CVE, un zéro ici ne prouve rien.</p>}
             {p.vulns && gitlab?.enterprise && !DEMO && <a href={`${gitlab.url.replace(/\/$/, "")}/${p.path}/-/security/vulnerability_report`} target="_blank" rel="noreferrer">Voir le détail dans GitLab ↗<span className="sr-only"> (nouvel onglet)</span></a>}
@@ -194,12 +199,30 @@ export default function Project() {
               {p.dt ? <>Déclarez-le dans le fichier VEX du dépôt <Help term="vex" label="VEX" /> (justification, ou exception avec échéance) : Dependency-Track le relit et la CVE sort des comptes.</>
                 : <>Dans le rapport de vulnérabilités de GitLab, ouvrez la vulnérabilité et passez-la à « Rejetée » avec sa raison (faux positif, risque accepté…) : elle sort des comptes à la synchronisation suivante.</>}</p>}
           </section>
+          {!!p.closed?.length && (
+            <section className="card closed" aria-labelledby="closed-title">
+              <h2 id="closed-title">Corrigées depuis 30 jours <span className="muted">{p.closed.length}</span></h2>
+              <p className="card-sub">Elles ne sont plus dans aucune version en service.</p>
+              <ul className="closed-list">{p.closed.map((x) => (
+                <li key={x.key + x.closed_at}>{/* A finding dismissed in GitLab leaves the list too, and GitLab does not say which it was. */}
+                  {x.key.startsWith("CVE-") ? <span className="badge tone-pass">Corrigée</span> : <span className="badge tone-pass" title="Corrigée, ou rejetée dans GitLab">Fermée</span>} {x.key.startsWith("CVE-") ? <Link to={`/vulnerabilites/cve/${encodeURIComponent(x.key)}`} className="vuln-id">{x.key}</Link> : x.key}
+                  <span className="muted small"> le {new Date(x.closed_at).toLocaleDateString("fr-FR")}{x.on_time === false ? ", après l'échéance" : ""}</span></li>))}</ul>
+            </section>
+          )}
           {p.dt && p.dt.length > 0 && <ProjectBricks bricks={p.dt} />}
           </>
         ) : tab === "a-faire" ? (
           <>
-          <p className="panel-intro">Le plan pour atteindre le niveau cible <Help term="cible" label="le niveau cible" />. Une correction fusionnée est vérifiée à l'analyse suivante : une dizaine de minutes après si le webhook GitLab est branché, sinon la nuit même.</p>
           {checks.isError && <QueryError q={checks} />}
+          {wins.isError && <QueryError q={wins} />}
+          {!!wins.data?.length && (
+            <section className="next" aria-labelledby="patch-title">
+              <h2 id="patch-title">Corriger les CVE</h2>
+              <p className="card-sub">{wins.data.length > 1 ? `${wins.data.length} mises à jour` : "Une mise à jour"}, la plus urgente d'abord, avec les commandes à copier.</p>
+              <UpdatesTable list={wins.data.slice(0, 3)} alone label="Mises à jour à faire" />
+              {wins.data.length > 3 && <p><button type="button" className="link" onClick={() => openTab("vulnerabilites")}>Voir les {wins.data.length} mises à jour</button></p>}
+            </section>
+          )}
           <Todo url={url} instance={p.instance} targetLevel={p.target_level} checks={checks.data ?? []} />
           </>
         ) : (
@@ -215,7 +238,7 @@ export default function Project() {
 }
 
 /** What the last analysis changed against the previous one: the first question after a push, answered without opening the history. */
-function Since({ run }: { run: number }) {
+function Changes({ run }: { run: number }) {
   const diff = useQuery({ queryKey: ["diff", run, "succeeded"], queryFn: () => api<Diff>(`/runs/${run}/diff`), retry: false, staleTime: 60_000 });
   const d = diff.data;
   // No previous analysis (or it cannot be read): nothing to compare, nothing said.
@@ -364,6 +387,7 @@ function Activities({ project, url, checks, results, activities, expanded }: { p
                         </td>
                       </tr>
                       {shown && <tr className="act-detail" id={anchor(a.name)}><td colSpan={4}>
+                        {why(a.name) && <p className="why">{why(a.name)}</p>}
                         {/* What blocks comes first, then what could not be read, then what already passes. */}
                         <ul className="act-checks">
                           {cap.length > 0 && <li><CheckMark status="unknown" /><div>Partielle tant que manque : {cap.map(practice).join(", ")}</div></li>}
@@ -386,35 +410,30 @@ function Activities({ project, url, checks, results, activities, expanded }: { p
 }
 
 /** The project's own open vulnerabilities, most urgent first; each opens its tracking sheet. */
-function ProjectVulns({ project, count }: { project: P; count: number }) {
+function ProjectVulns({ project, count, wins }: { project: P; count: number; wins: DtQuickWin[] }) {
   const list = useQuery({ queryKey: ["vulns", "project", project.instance, project.path],
     queryFn: () => api<{ items: VulnItem[] }>(`/vulnerabilities?${new URLSearchParams({ instance: project.instance, project: project.path })}`) });
-  const wins = useQuery({ queryKey: ["dt-quickwins", "project", project.instance, project.path], enabled: !!project.dt,
-    queryFn: () => api<DtQuickWin[]>(`/dt/quickwins?${new URLSearchParams({ instance: project.instance })}`),
-    select: (all) => all.filter((w) => w.projects.some((x) => x.instance === project.instance && x.path === project.path)) });
   if (list.isError) return <QueryError q={list} />;
   if (!list.data) return <Skeleton lines={4} label="Chargement des vulnérabilités…" />;
   const rows = list.data.items.length;
-  const fixedIn = Object.fromEntries((wins.data ?? []).flatMap((w) => w.keys.filter((k) => k.fixed_in).map((k) => [k.key, `${w.component.split(":").at(-1)} ${w.version} → ${k.fixed_in}`])));
-  const mine = (wins.data ?? []).filter((w) => w.target);
+  // The version the update aims for, the same as above: the one that fixes every CVE of the dependency.
+  const fixedIn = new Map(wins.filter((w) => w.target).flatMap((w) => w.keys.filter((k) => k.fix === "fixed").map((k) => [k.key, `${w.component.split(":").at(-1)} → ${k.gone ? w.target : w.beyond}`])));
   return (
     <>
-    {mine.length > 0 && <div className="project-wins">
-      <h3 className="vulns-sub">Mises à jour qui corrigent</h3>
-      <ul className="plain small">{mine.map((w) => <li key={`${w.component}@${w.version}`}><span className="mono">{w.component}</span> {w.version} → <strong>{w.target}</strong> : corrige {w.fixed} CVE{w.exploited ? `, dont ${w.exploited} exploitée${w.exploited > 1 ? "s" : ""}` : ""}</li>)}</ul>
-    </div>}
+    <h3 className="vulns-sub">Le détail, faille par faille</h3>
     <table aria-label="Vulnérabilités ouvertes du projet" className="vuln-table cve-list cve-list-wide">
-      <colgroup><col /><col className="w-sev" /><col className="w-prio" /><col className="w-age" /></colgroup>
-      <thead><tr><th scope="col">Identifiant</th><th scope="col">Sévérité</th><th scope="col">Réponse et exploitation</th><th scope="col">Ouverte depuis</th></tr></thead>
+      <colgroup><col /><col className="w-sev" /><col className="w-prio" /><col className="w-due" /><col className="w-age" /></colgroup>
+      <thead><tr><th scope="col">Identifiant</th><th scope="col">Sévérité</th><th scope="col">Réponse et exploitation</th><th scope="col">Échéance</th><th scope="col">Ouverte depuis</th></tr></thead>
       <tbody>
         {list.data.items.map((v) => (
           <tr key={v.key}>
             <td><Link to={`/vulnerabilites/cve/${encodeURIComponent(v.key)}`} className={v.cve ? "vuln-id" : undefined}>{v.cve ? v.key : v.title}</Link>
               {v.cve && <span className="muted small vuln-title" title={v.title}>{v.title}</span>}
-              {fixedIn[v.key] && <span className="small vuln-title t-pass">Corrigée par {fixedIn[v.key]}</span>}</td>
+              {fixedIn.has(v.key) && <span className="small vuln-title">Correctif disponible : {fixedIn.get(v.key)}</span>}</td>
             <td><SevTag s={v.severity} /></td>
             <td><Response r={v.response} /> <Exploitation kev={v.kev} epss={v.epss} /></td>
-            <td><Age since={v.detected_at} overdue={v.overdue > 0} deadline={v.deadline_at} /></td>
+            <td>{v.deadline_at ? <Due at={Date.parse(v.deadline_at)} /> : <span className="muted small">sans délai</span>}</td>
+            <td><Since at={v.detected_at} /> <New at={v.detected_at} /></td>
           </tr>
         ))}
       </tbody>
@@ -442,7 +461,7 @@ function Todo({ url, instance, targetLevel, checks }: { url: string; instance: s
   // The plan as a GitLab checklist: pasted into an issue, the team ticks it off there.
   const copy = async () => {
     const md = items.data.map((a) => a.steps.map((st) => `- [ ] ${st.action ?? st.message} (${practice(a.activity)}, niveau ${a.level})`).join("\n")).join("\n");
-    try { await navigator.clipboard.writeText(md); setCopied("Plan copié : collez-le dans une issue GitLab."); }
+    try { await copyText(md); setCopied("Plan copié : collez-le dans une issue GitLab."); }
     catch { setCopied("Copie refusée par le navigateur."); }
   };
   const plan = (list: RoadmapItem[], start = 1) => (
@@ -450,11 +469,12 @@ function Todo({ url, instance, targetLevel, checks }: { url: string; instance: s
       {list.map((a) => (
         <li key={a.activity}>
           <h3><span title={a.activity}>{practice(a.activity)}</span> <span className="muted small">niveau {a.level}{a.status === "partial" ? " · partielle" : ""}</span></h3>
+          {why(a.activity) && <p className="why">{why(a.activity)}</p>}
           {a.blocked_by.length > 0 && <p className="muted small">D'abord : {a.blocked_by.map(practice).join(", ")}</p>}
           {a.steps.length === 0 && a.blocked_by.length > 0 && <p>Ses preuves sont validées : elle reste partielle tant que {a.blocked_by.length > 1 ? "ces prérequis ne sont pas en place" : "ce prérequis n'est pas en place"}.</p>}
           {a.steps.map((s) => (
             <div key={s.check} className="step">
-              <p>{s.action ?? s.message}<Tier fix={byId.get(s.check)?.fix} /></p>
+              <p>{s.action ?? s.message} <Tier fix={byId.get(s.check)?.fix} /></p>
               {s.action && s.message && <p className="muted small">Constat : {s.message}</p>}
               <FixTools url={url} instance={instance} check={byId.get(s.check)} about={s.action ?? s.message} fixable={fixable} />
             </div>
@@ -467,7 +487,8 @@ function Todo({ url, instance, targetLevel, checks }: { url: string; instance: s
     <>
       {fixable.size > 0 && <FixItNote />}
       <section className="next" aria-labelledby="next-title">
-        <h2 id="next-title">Par où commencer</h2>
+        <h2 id="next-title">Mettre en place les pratiques</h2>
+        <p className="card-sub">Commencez par ces trois-là : rien ne les bloque. Une correction fusionnée est vérifiée à l'analyse suivante, une dizaine de minutes après si le webhook GitLab est branché, sinon la nuit même.</p>
         {plan(first)}
       </section>
       <section className="next" aria-label="Le reste du plan">
@@ -492,7 +513,8 @@ function Branches({ url, project, busy, onLaunch }: { url: string; project: P; b
   const scores = useQuery({ queryKey: ["branch-scores", url], queryFn: () => api<BranchScore[]>(`${url}/branch-scores`) });
   const [filter, setFilter] = useState("");
   if (scores.isError) return <QueryError q={scores} />;
-  if (!scores.data || gitlab.isLoading) return <Skeleton lines={4} label="Chargement des branches…" />;
+  // The branches already analysed show at once: GitLab's own list may take long to come, or never.
+  if (!scores.data) return <Skeleton lines={4} label="Chargement des branches…" />;
   const byName = new Map(scores.data.map((b) => [b.branch, b]));
   const live = gitlab.data ?? [];
   // GitLab's branches first (reference on top), then analysed branches since deleted in GitLab.
@@ -503,6 +525,7 @@ function Branches({ url, project, busy, onLaunch }: { url: string; project: P; b
     <section className="group" aria-labelledby="branches-title">
       <h2 id="branches-title">Branches <span className="muted small">{names.length}</span></h2>
       <p className="panel-intro">Les branches du dépôt et la dernière analyse de chacune ; l'écart se lit par rapport à la branche de référence <code>{project.default_branch}</code>. Les analyses de branche sont gardées le temps réglé par l'administrateur.</p>
+      {gitlab.isLoading && <p className="muted small" role="status">Lecture des branches dans GitLab…</p>}
       {gitlab.isError && <p className="notice">Liste des branches GitLab indisponible pour le moment : seules les branches déjà analysées sont affichées.</p>}
       {names.length > 8 && (
         <label className="search branch-filter"><span>Branche</span>

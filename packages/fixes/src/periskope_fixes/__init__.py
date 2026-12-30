@@ -7,6 +7,7 @@ import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from textwrap import indent
 from typing import Any, Literal
 from urllib.parse import quote
 
@@ -120,10 +121,11 @@ async def _force_apply(gl: UserGitLab, t: Target) -> dict:
 fix("gitlab.no_force_push", "setting", "Interdire le force push")((_force_preview, _force_apply))
 
 
-def project_setting(check: str, label: str, field: str, value: Any, what: str, shown: Callable[[Any], str], needs: str | None = None) -> None:
+def project_setting(check: str, label: str, field: str, value: Any, what: str, shown: Callable[[Any], str], needs: str | None = None,
+                    note: str = "") -> None:
     async def preview(gl: UserGitLab, t: Target) -> Preview:
         p = await gl.call("GET", f"/projects/{t.project_id}")
-        return {"summary": label + ".", "changes": [{"what": what, "before": shown(p.get(field)), "after": shown(value)}]}
+        return {"summary": label + ".", "changes": [{"what": what, "before": shown(p.get(field)), "after": shown(value)}], "note": note}
 
     async def apply(gl: UserGitLab, t: Target) -> dict:
         await gl.call("PUT", f"/projects/{t.project_id}", json={field: value})
@@ -132,7 +134,8 @@ def project_setting(check: str, label: str, field: str, value: Any, what: str, s
 
 
 project_setting("gitlab.pipeline_must_succeed", "N'autoriser le merge que si le pipeline réussit", "only_allow_merge_if_pipeline_succeeds", True,
-                "Merge avec un pipeline en échec", lambda v: "bloqué" if v else "possible")
+                "Merge avec un pipeline en échec", lambda v: "bloqué" if v else "possible",
+                note="Une merge request sans aucun pipeline sera bloquée aussi : vérifiez d'abord que votre CI en lance un pour chacune.")
 project_setting("gitlab.visibility", "Passer le projet en privé", "visibility", "private", "Visibilité",
                 lambda v: {"private": "privé", "internal": "interne", "public": "public"}.get(v, str(v)))
 
@@ -231,36 +234,36 @@ TEMPLATES = {"gitlab.secret_detection": "Jobs/Secret-Detection.gitlab-ci.yml", "
 JOBS = {"gitlab.image_secret_scan": GUIDES["gitlab.image_secret_scan"]["snippet"]["code"], "gitlab.sbom_artifact": GUIDES["gitlab.sbom_artifact"]["snippet"]["code"]}
 
 
-def security_ci(enabled: set[str]) -> str:
-    """The CI file Periskope owns in the repository: every security job a fix added, regenerated as a whole."""
-    out = ["# Security jobs added from Periskope. Each block says which check it answers; edit freely.", ""]
-    templates = [c for c in TEMPLATES if c in enabled]
-    if templates:
-        out.append("include:")
-        out += [f"  # periskope: {c}\n  - template: {TEMPLATES[c]}" for c in templates]
-        out.append("")
-    for c, job in JOBS.items():
-        if c in enabled:
-            out += [f"# periskope: {c}", job.rstrip(), ""]
-    return "\n".join(out)
+def included(ci: str, items: str) -> str | None:
+    """The CI file with these items first in its include list, or None when its include is a single string, a flow list or a mapping: that
+    edit is left to a human. A file without one gets it at the end."""
+    # The new items take the list's own indentation: YAML refuses a list whose items are not aligned.
+    if m := re.search(r"(?m)^include:[ \t]*(?:#.*)?\n(?=(?:[ \t]*(?:#.*)?\n)*([ \t]*)- )", ci):
+        return ci[:m.end()] + indent(items, m[1]) + ci[m.end():]
+    return None if re.search(r"(?m)^include:", ci) else f"{ci.rstrip()}\n\ninclude:\n{indent(items, '  ')}"
+
+
+def security_ci(add: set[str], current: str = "") -> str:
+    """The CI file Periskope adds to in the repository: what the team changed in it stays, only the missing jobs are added."""
+    out = current or "# Security jobs added from Periskope. Each block says which check it answers; edit freely."
+    add = {c for c in add if f"# periskope: {c}" not in current}
+    templates = "".join(f"# periskope: {c}\n- template: {t}\n" for c, t in TEMPLATES.items() if c in add)
+    if templates and (out := included(out, templates)) is None:
+        raise FixError(f"{LOCAL_CI} a un include sur une seule ligne : mettez-le en liste (un « - » par fichier), puis réessayez.", 409)
+    return "\n\n".join([out.rstrip(), *(f"# periskope: {c}\n{job.rstrip()}" for c, job in JOBS.items() if c in add)]) + "\n"
 
 
 def with_include(ci: str) -> str | None:
     """The project's .gitlab-ci.yml including the security file, or None when its include cannot be edited safely."""
-    line = f"  - local: {LOCAL_CI}"
+    item = f"- local: {LOCAL_CI}\n"
     if LOCAL_CI in ci:
         return ci
-    if re.search(r"(?m)^include:\s*$", ci):
-        return re.sub(r"(?m)^include:\s*$", "include:\n" + line, ci, count=1)
-    if re.search(r"(?m)^include:", ci):
-        return None  # a single string or a flow list: leave the edit to a human
-    return f"include:\n{line}\n\n{ci}"
+    return included(ci, item) if re.search(r"(?m)^include:", ci) else f"include:\n  {item}\n{ci}"
 
 
 async def ci_files(gl: UserGitLab, t: Target, add: set[str]) -> tuple[dict[str, str], str]:
     current = await gl.raw_file(t.project_id, LOCAL_CI, t.default_branch) or ""
-    enabled = set(re.findall(r"# periskope: (\S+)", current)) | add
-    files = {LOCAL_CI: security_ci(enabled)}
+    files = {LOCAL_CI: security_ci(add, current)}
     ci = await gl.raw_file(t.project_id, ".gitlab-ci.yml", t.default_branch)
     note = ""
     if ci is None:
@@ -286,6 +289,15 @@ async def open_mr(gl: UserGitLab, t: Target, check: str, files: dict[str, str], 
         actions.append({"action": "update" if exists else "create", "file_path": path, "content": content})
     await gl.call("POST", f"/projects/{t.project_id}/repository/commits", json={
         "branch": branch, "start_branch": t.default_branch, "commit_message": f"{title}\n\nProposé depuis Periskope : {t.link}", "actions": actions})
+    if LOCAL_CI in files:
+        # GitLab's own verdict on the branch, before anyone is asked to merge it (a missing « test » stage, an include it cannot read).
+        try:
+            lint = await gl.call("GET", f"/projects/{t.project_id}/ci/lint", params={"content_ref": branch})
+        except FixError:
+            lint = {}  # no verdict: the merge request's own pipeline gives it, and the branch is not left behind
+        if lint.get("valid") is False:
+            await gl.call("DELETE", f"/projects/{t.project_id}/repository/branches/{quote(branch, safe='')}")
+            raise FixError(f"Aucune merge request ouverte, GitLab refuserait cette CI : {' ; '.join(lint.get('errors') or [])[:300]}", 409)
     description = f"{why}\n\n{note}\n\nProposée par @{t.username} depuis Periskope ({t.link}). Relisez, adaptez si besoin, puis mergez.".replace("\n\n\n", "\n\n")
     mr = await gl.call("POST", f"/projects/{t.project_id}/merge_requests", json={
         "source_branch": branch, "target_branch": t.default_branch, "title": title, "description": description, "remove_source_branch": True})
@@ -303,16 +315,18 @@ def mr_fix(check: str, label: str, title: str, why: str, build: Callable[[UserGi
     fix(check, "mr", label)((preview, apply))
 
 
-def ci_fix(check: str, label: str, why: str, add: set[str] | None = None) -> None:
+def ci_fix(check: str, label: str, why: str, add: set[str] | None = None, note: str = "") -> None:
     async def build(gl: UserGitLab, t: Target) -> tuple[dict[str, str], str]:
-        return await ci_files(gl, t, add or {check})
+        files, more = await ci_files(gl, t, add or {check})
+        return files, " ".join(filter(None, (note, more)))
     mr_fix(check, label, f"CI : {label.lower()}", why, build)
 
 
 ci_fix("gitlab.secret_detection", "Ajouter la détection de secrets", "Ajoute le job de détection de secrets de GitLab à la CI.")
 ci_fix("gitlab.sast", "Ajouter l'analyse statique (SAST)", "Ajoute l'analyse statique de GitLab à la CI.")
 ci_fix("gitlab.dockerfile_lint", "Analyser les Dockerfile et l'IaC", "Ajoute l'analyse IaC de GitLab (KICS), qui couvre aussi les Dockerfile.")
-ci_fix("gitlab.image_secret_scan", "Scanner les images à la recherche de secrets", "Ajoute un job Trivy qui cherche des secrets dans l'image construite.")
+ci_fix("gitlab.image_secret_scan", "Scanner les images à la recherche de secrets", "Ajoute un job Trivy qui cherche des secrets dans l'image construite.",
+       note="Avant de merger, mettez dans IMAGE l'adresse exacte que pousse votre job de build : sans cette image, le job échoue à chaque pipeline.")
 ci_fix("gitlab.sbom_artifact", "Publier un SBOM CycloneDX", "Ajoute un job qui produit le SBOM CycloneDX du dépôt et le publie comme rapport.")
 ci_fix("gitlab.ci_defined", "Créer une CI de sécurité minimale", "Crée une CI avec la détection de secrets et l'analyse statique, à compléter par le build et les tests du projet.",
        {"gitlab.secret_detection", "gitlab.sast"})

@@ -19,15 +19,17 @@ from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Response
 from fastapi import Path as PathParam
 from fastapi.responses import RedirectResponse
+from periskope_core.recipes import recipe
 from periskope_core.settings import Instance, env, instances, queue, secret
-from periskope_core.versions import fixed_in, package
 from periskope_db import Viewer, runs
+from periskope_db.vulns import STATUS
 from periskope_fixes import FIXES, FixError, Target, UserGitLab
 from pydantic import BaseModel, Field
 
-from periskope_api.dtrack import STATUS
+from periskope_api.dtrack import EXPLOITED, IN_FORCE, JOIN_FEEDS, osv_records, plan
 
 STATE_TTL_S = 600
+SEVERITY = {"critical": "critique", "high": "haute", "medium": "moyenne", "low": "basse"}
 # Ties the GitLab answer to the browser that asked: a login link sent to someone else completes nothing.
 BIND_COOKIE = "periskope_fixit"
 # Premium and Ultimate fixes need a licensed instance; CE has neither feature.
@@ -198,65 +200,80 @@ def router(state: dict[str, Any], current, audit, project_row) -> APIRouter:
                 result["run"] = e.run_id
         return {"check": check, "kind": f.kind, **result}
 
+    async def issue_of(project_id: int, key: str) -> dict | None:
+        """The issue already opened for this CVE in this project."""
+        row = await state["db"].fetchrow("SELECT iid, url FROM cve_issues WHERE project_id = $1 AND key = $2", project_id, key)
+        return {**dict(row), "existing": True} if row else None
+
     @r.post("/projects/{slug}/{path:path}/cve/{key}/issue")
     async def cve_issue(slug: str, path: str, key: Annotated[str, PathParam(max_length=64)], me: Me) -> dict:
         """A confidential GitLab issue to fix one CVE in one project, opened with the person's own account, due at the correction
-        deadline, naming the update that fixes it. One per project and CVE: the next person gets the link to it."""
+        deadline, with the update that fixes it and its commands. The issue is also that of the other CVEs this update removes: the next
+        person gets the link to it."""
         project = await project_row(me, slug, path)
         db = state["db"]
-        known = await db.fetchrow("SELECT iid, url FROM cve_issues WHERE project_id = $1 AND key = $2", project["id"], key)
-        if known:
-            return {"iid": known["iid"], "url": known["url"], "existing": True}
+        if known := await issue_of(project["id"], key):
+            return known
+        # Every open CVE of the components that carry this one, in the versions that run.
         found = await db.fetch(
-            f"SELECT f.component_name, f.component_version, f.purl, f.ghsa, f.title, f.severity, b.name AS brick, b.version AS brick_version"
-            f" FROM dt_findings f JOIN dt_projects b ON b.uuid = f.project WHERE b.project_id = $1 AND f.key = $2 AND {STATUS} = 'open'"
-            f" ORDER BY f.component_name, b.version", project["id"], key)
-        ledger = await db.fetchrow("SELECT priority, response, deadline_at FROM vuln_ledger WHERE project_id = $1 AND key = $2 AND closed_at IS NULL",
-                                   project["id"], key)
+            f"SELECT f.component_name AS component, f.component_version AS version, min(f.purl) AS purl, string_agg(DISTINCT b.name || coalesce(' ' || b.version, ''), ', ') AS bricks,"
+            f" jsonb_agg(DISTINCT jsonb_build_object('key', f.key, 'title', f.title, 'severity', f.severity, 'exploited', {EXPLOITED}, 'ghsa', to_jsonb(f.ghsa))) AS keys"
+            f" FROM {IN_FORCE[0]} {JOIN_FEEDS} WHERE {IN_FORCE[1]} AND b.project_id = $1 AND {STATUS} = 'open' GROUP BY 1, 2 HAVING bool_or(f.key = $2) ORDER BY 1, 2",
+            project["id"], key)
+        osv = await osv_records(db, {g for x in found for k in x["keys"] for g in k["ghsa"] or []})
+        updates = [{**x, **plan(osv, x["purl"], x["version"], x["keys"], key)} for x in found]
+        for u in updates:
+            u["how"] = recipe(u["purl"], u["component"], u["version"], u["target"], [k["key"] for k in u["keys"] if k["gone"] or not u["target"]])
+        # The issue is also that of the other CVEs these updates remove (all of them when the image is rebuilt); one they leave keeps the
+        # right to its own.
+        keys = sorted({k["key"] for u in updates for k in u["keys"] if k["gone"] or u["how"] and not u["target"]} | {key}, key=lambda k: (k != key, k))
+        ledger = await db.fetchrow("SELECT min(deadline_at) AS deadline_at, min(priority) FILTER (WHERE key = $2) AS priority FROM vuln_ledger"
+                                   " WHERE project_id = $1 AND key = ANY($3) AND closed_at IS NULL HAVING count(*) > 0", project["id"], key, keys)
         if not found and not ledger:
             raise HTTPException(404, "CVE ouverte introuvable dans ce projet")
         inst = instance(slug)
-        exploited = await db.fetchval("SELECT EXISTS (SELECT 1 FROM vuln_kev WHERE cve = $1) OR EXISTS (SELECT 1 FROM vuln_certfr WHERE cve = $1)", key)
-        ids = sorted({g for x in found for g in x["ghsa"] or []})
-        osv = {r["id"]: r["affected"] for r in await db.fetch("SELECT id, affected FROM vuln_osv WHERE id = ANY($1) AND affected IS NOT NULL", ids)}
-        lines, fixes = [], []
-        for x in found:
-            pkg, fix = package(x["purl"]), None
-            for g in x["ghsa"] or []:
-                if pkg and x["component_version"] and g in osv and (verdict := fixed_in(osv[g], *pkg, x["component_version"]))[0] == "fixed":
-                    fix = verdict[1]
-                    break
-            fixes.append(fix)
-            lines.append(f"- `{x['component_name']}` {x['component_version']} → " + (f"**{fix}**" if fix else "version corrigée inconnue")
-                         + f" (brique {x['brick']} {x['brick_version'] or ''})".rstrip())
-        lines = list(dict.fromkeys(lines))
-        title = found[0]["title"] if found else None
-        if found and len({x["component_name"] for x in found}) == 1 and fixes[0]:
-            subject = f"{key} : mettre à jour {found[0]['component_name'].split(':')[-1]} {found[0]['component_version']} → {fixes[0]}"
-        else:
-            subject = f"Corriger {key}"
-        severity = found[0]["severity"] if found else (ledger["priority"] or "")
+        this = next((k for u in updates for k in u["keys"] if k["key"] == key), None)
+        others = f" (et {len(keys) - 1} autre{'s' if len(keys) > 2 else ''} CVE)" if len(keys) > 1 else ""
+        first = updates[0] if len(updates) == 1 else None
+        # These names come from SBOMs and end up in text GitLab interprets: on one line, or « /assign » in one of them would be obeyed.
+        flat = lambda s: " ".join((s or "").replace("`", "'").split())
+        subject = f"Mettre à jour {flat(first['component']).split(':')[-1]} {flat(first['version'])} → {first['target']} : {key}{others}" if first and first["target"] else f"Corriger {key}"
         base = env("PUBLIC_URL").rstrip("/")
         lookup = env("LOOKUP_URL", "").rstrip("/")
-        body = "\n".join(filter(None, [
-            f"**{key}**{' : ' + title if title else ''}", "",
-            f"- Sévérité : {severity}" + (" · **exploitée** (KEV ou CERT-FR)" if exploited else ""),
-            f"- Échéance de correction : {ledger['deadline_at']:%d/%m/%Y}" if ledger and ledger["deadline_at"] else None,
-            "", "**À mettre à jour**" if lines else None, *lines, "",
-            f"[Fiche dans Periskope]({base}/vulnerabilites/cve/{quote(key)})" + (f" · [Vulnerability-Lookup]({lookup}/vuln/{quote(key)})" if lookup else ""),
-            "", f"_Ouverte depuis Periskope par @{me.username}. Une dépendance transitive se met à jour par celle qui l'apporte._"]))
-        gl = client(inst, await need_login(me, slug))
+        severity = SEVERITY.get(this["severity"] if this else ledger["priority"], "inconnue")
+        body = [f"**{key}**{' : ' + flat(this['title']) if this and this['title'] else ''}", "",
+                f"- Sévérité : {severity}{' · **exploitée** (KEV ou CERT-FR)' if this and this['exploited'] else ''}"]
+        if ledger and ledger["deadline_at"]:
+            body.append(f"- Échéance de correction : {ledger['deadline_at']:%d/%m/%Y}")
+        for u in updates:
+            body += ["", f"### `{flat(u['component'])} {flat(u['version'])}` → " + (f"**{u['target']}**{' (version majeure : à tester avant de livrer)' if u['major'] else ''}" if u["target"] else "version corrigée inconnue"),
+                     f"Dans `{flat(u['bricks'])}`." + (f" Corrige {', '.join(k['key'] for k in u['keys'] if k['gone'])}." if u["target"] else ""),
+                     *([f"{', '.join(k['key'] for k in u['keys'] if k['fix'] == 'fixed' and not k['gone'])} : il faut la {u['beyond']}, une version majeure à planifier."] if u["beyond"] else [])]
+            for t in u["how"]["tools"] if u["how"] else []:
+                body += ["", f"<details><summary>{t['tool']} ({t['hint']})</summary>", "",
+                         *([f"Qui l'apporte : `{t['who']}`", ""] if t["who"] else []),
+                         *(line for c in t["cases"] for line in (f"{c['when']} (`{c['file']}`)" + (f", puis `{c['then']}`" if c.get("then") else "") + " :", "", "```", c["code"], "```", "")), "</details>"]
+        body += ["", f"[Fiche dans Periskope]({base}/vulnerabilites/cve/{quote(key)})" + (f" · [Vulnerability-Lookup]({lookup}/vuln/{quote(key)})" if lookup else ""),
+                 "", f"_Ouverte depuis Periskope par @{me.username}._"]
+        token = await need_login(me, slug)
+        # One at a time in a project: two clicks at once, or two people, would open two issues for the same update.
+        turn = f"cve-issue:{project['id']}"
+        if not await state["arq"].set(turn, 1, nx=True, ex=60):
+            raise HTTPException(409, "une issue est déjà en cours de création pour ce projet : réessayez dans un instant")
+        gl = client(inst, token)
         try:
+            if known := await issue_of(project["id"], key):
+                return known
             made = await gl.call("POST", f"/projects/{project['gitlab_id']}/issues", json={
-                "title": subject[:255], "description": body, "confidential": True, "labels": "sécurité,CVE",
+                "title": subject[:255], "description": "\n".join(body), "confidential": True, "labels": "sécurité,CVE",
                 **({"due_date": ledger["deadline_at"].date().isoformat()} if ledger and ledger["deadline_at"] else {})})
+            await db.execute("INSERT INTO cve_issues (project_id, key, iid, url, created_by, state, read_at) SELECT $1, k, $3, $4, $5, 'opened', now()"
+                             " FROM unnest($2::text[]) k ON CONFLICT DO NOTHING", project["id"], keys, made["iid"], made["web_url"], me.username)
         except FixError as e:
             raise HTTPException(e.status if e.status in (403, 404, 409) else 502, str(e)) from None
         finally:
             await gl.aclose()
-        # Two people at once: the first one kept; the second issue exists in GitLab and the audit says so.
-        await db.execute("INSERT INTO cve_issues (project_id, key, iid, url, created_by) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
-                         project["id"], key, made["iid"], made["web_url"], me.username)
+            await state["arq"].delete(turn)
         await audit(me, "cve.issue", f"{slug}:{path}", after={"key": key, "iid": made["iid"], "url": made["web_url"]})
         return {"iid": made["iid"], "url": made["web_url"], "existing": False}
 

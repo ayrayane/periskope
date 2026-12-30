@@ -11,7 +11,7 @@ import yaml
 from periskope_core.models import Outcome
 from periskope_core.settings import env
 
-from periskope_checks.context import ATTESTATION_FILE, ATTESTATION_PROJECT, Context
+from periskope_checks.context import ATTESTATION_FILE, ATTESTATION_PROJECT, FROM, Context, TeamYaml
 from periskope_checks.registry import Depends, check
 
 VERIFIED = {"VERIFIED", "VERIFIED_SYSTEM", "VERIFIED_CA"}
@@ -181,7 +181,7 @@ async def security_attestation(ctx: Context) -> Outcome:
         return Outcome.fail(f"aucune attestation {ATTESTATION_PROJECT}/{ATTESTATION_FILE} dans les groupes au-dessus du projet")
     group, text = found
     try:
-        doc = yaml.safe_load(text) or {}
+        doc = yaml.load(text, TeamYaml) or {}
     except yaml.YAMLError:
         return Outcome.fail(f"{group}/{ATTESTATION_PROJECT}/{ATTESTATION_FILE} illisible (YAML)")
     if not isinstance(doc, dict) or (missing := [k for k in REQUIRED if not doc.get(k)]):
@@ -243,7 +243,7 @@ def sources(files: dict[str, str], ci: dict[str, Any] | None) -> dict[str, str]:
             hosts = XML_URL.findall(text)
         elif re.match(r"(Docker|Container)file", name):
             stages = set()
-            for m in re.finditer(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", text, re.IGNORECASE | re.MULTILINE):
+            for m in FROM.finditer(text):
                 if m[1].lower() not in stages and (h := image_host(m[1])):
                     hosts.append(h)
                 if m[2]:

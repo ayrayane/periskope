@@ -1,6 +1,7 @@
 """A throwaway PostgreSQL database per test session (PERISKOPE_TEST_DATABASE_URL, default the local dev container)."""
 import os
 import subprocess
+import sys
 import uuid
 from pathlib import Path
 
@@ -11,6 +12,7 @@ import pytest
 os.environ.setdefault("PERISKOPE_INSTANCES_FILE", str(Path(__file__).with_name("instances.json")))
 ADMIN_URL = os.environ.get("PERISKOPE_TEST_DATABASE_URL", "postgresql://periskope:dev@localhost:55432/periskope")
 ROOT = Path(__file__).parent.parent
+sys.path.insert(0, str(ROOT / "packages/checks/tests"))  # fake_gitlab, for a test file run alone
 
 
 @pytest.fixture(scope="session")
