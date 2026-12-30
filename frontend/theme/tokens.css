@@ -54,6 +54,12 @@
   --color-band-raised: rgb(255 255 255 / 0.1);
   --color-band-line: rgb(255 255 255 / 0.24);
 
+  /* The sidebar: the current entry, the tree line under the current workspace, the glass of a porthole, a filter's match. */
+  --color-nav-current: #ebf3f8;
+  --color-nav-line: #8fb0c4;
+  --color-nav-glass: #f3f7fa;
+  --color-nav-match: #ffe39a;
+
   /* Borders: lines inside and around cards; strong where a field must show (3:1). */
   --color-line: #e3e3e8;
   --color-line-strong: #8e8e96;
@@ -210,7 +216,9 @@
 
   /* ── Layout sizes that recur ── */
   --container-page: 1600px;
-  --container-nav: 280px;
+  --container-nav: 292px;
+  /* The sidebar reduced to its portholes. */
+  --container-rail: 72px;
   --container-report: 1000px;
   --container-login: 440px;
   --container-measure: 75ch;

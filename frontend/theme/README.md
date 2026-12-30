@@ -14,7 +14,7 @@ CSS variables only. A fork restyles Periskope by redefining them in its own file
 
 Write one file of variables, in this order:
 
-1. Surfaces and text: `--color-surface-*`, `--color-band-*` (the band behind the header and the page heads), `--color-ink*`.
+1. Surfaces and text: `--color-surface-*`, `--color-band-*` (the band behind the header and the page heads), `--color-ink*`. The sidebar: `--color-nav-*`.
 2. Borders: `--color-line`, `--color-line-strong`.
 3. Primary action: `--color-primary`, and `--color-on-primary` readable on it. Accent (links, selection): `--color-accent*`.
 4. Status: `--color-success|warning|danger` (fills), their `-ink` (text) and `-soft` (backgrounds); `--color-unknown*`.
@@ -59,6 +59,7 @@ No component takes a `variant` or a `style` prop for this: a different look is a
 | `--color-surface-raised` | white | `#1c1c1e` | Fields, popovers |
 | `--color-surface-inset` | `#f0f0f3` | `#2c2c2e` | Wells, grey badges, hover rows |
 | `--color-line`, `--color-line-strong` | `#e3e3e8`, `#8e8e96` | `#38383a`, `#6e6e73` | Borders; fields (3:1) |
+| `--color-nav-*` | sea tints | night sea tints | The sidebar: current entry, tree line, portholes, a filter's match |
 | `--color-success|warning|danger` | vivid fills | vivid fills | Rings, bars, segments |
 | `…-ink`, `…-soft` | text, background | text, background | Status text and badges |
 | `--color-unknown`, `-soft` | `#8034a8` | `#d48cff` | Unknown is never a failure: its own hue |
@@ -79,7 +80,7 @@ No component takes a `variant` or a `style` prop for this: a different look is a
 | `--radius-xs` … `--radius-dialog`, `--radius-full` | Corners; `card` for cards, `full` for pills |
 | `--border-width-hair|thick|band|tile` | 1, 2, 4 and 6 px |
 | `--shadow-*` | By use: card, panel, bar, field, lift, button, tooltip, popover, menu, float… |
-| `--container-page|nav|report|login|measure` | Content width, group menu, report, sign-in card, reading measure |
+| `--container-page|nav|rail|report|login|measure` | Content width, group menu, report, sign-in card, reading measure |
 | `--min-height-touch|target` | 44 px on a coarse pointer, 24 px elsewhere (WCAG 2.2) |
 | `--z-index-*` | Stacking order |
 | `--ease-*`, `--transition-duration-*`, `--animate-*` | Motion |

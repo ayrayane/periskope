@@ -17,6 +17,8 @@
   --color-band-3: #135049;
   --color-band-glow: transparent;
   --color-band-swell: transparent;
+  --color-nav-current: #ccfbf1;
+  --color-nav-line: #0f766e;
   --color-line: #d9e2ec;
   --color-chart: #0f766e;
   --radius-card: 6px;
@@ -41,6 +43,9 @@
   --color-band-1: #0a1a18;
   --color-band-2: #0d2422;
   --color-band-3: #11302d;
+  --color-nav-current: #123b37;
+  --color-nav-line: #2dd4bf;
+  --color-nav-glass: #17201f;
   --color-line: #27323a;
   --color-chart: #2dd4bf;
 }

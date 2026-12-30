@@ -519,7 +519,7 @@ React 18 + TypeScript + Vite, routage `react-router`, données via TanStack Quer
 10. **Administration** (`/admin`, admin) — par workspace, les outils reliés et l'état de leur clé ; réglages, synchronisation, file, projets exclus.
 11. **Connexion** — redirection Keycloak, rien d'autre.
 
-Chaque page s'ouvre sur un bandeau texturé (le sonar du fond de page) ; la fiche d'une CVE, sur un bloc qui donne l'urgence, les projets, l'échéance et la version qui corrige. La recherche de l'en-tête (`/`) mène à un projet, à une CVE ou à « où est utilisé » un composant ; le retour du navigateur rend la ligne qu'on venait de quitter.
+Chaque page s'ouvre sur un bandeau bleu profond traversé d'une houle ; la fiche d'une CVE, sur un bloc qui donne l'urgence, les projets, l'échéance et la version qui corrige. La recherche de l'en-tête (`/`) mène à un projet, à une CVE ou à « où est utilisé » un composant ; le retour du navigateur rend la ligne qu'on venait de quitter.
 
 **Règles d'interface :**
 

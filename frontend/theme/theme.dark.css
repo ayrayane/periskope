@@ -18,6 +18,10 @@
   --color-surface-inset: #2c2c2e;
   --color-line: #38383a;
   --color-line-strong: #6e6e73;
+  --color-nav-current: #22354a;
+  --color-nav-line: #4d7391;
+  --color-nav-glass: #1b2838;
+  --color-nav-match: #6a5210;
   --color-success: #30d158;
   --color-success-ink: #30d158;
   --color-success-soft: #0e2e18;
